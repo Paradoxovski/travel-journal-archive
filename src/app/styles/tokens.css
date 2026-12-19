@@ -1,0 +1,39 @@
+/* 旅行手账档案馆 V1.1.1 全局 Design Tokens（冷暖材质对比体系） */
+
+:root {
+  /* 深空舞台色系 */
+  --space-bg: #060911;
+  --space-bg-mid: #070b14;
+  --space-bg-core: #0d1829;
+  --space-bg-edge: #03050a;
+
+  /* 纸感档案色系 */
+  --paper-card: #faf6ee;
+  --paper-border: #e3d8c6;
+  --ink-main: #231f1a;
+  --ink-muted: #6c6155;
+
+  /* 强调色 */
+  --coral: #e06247;
+  --gold: #f0b429;
+  --rust: #a9523b;
+
+  /* 液态玻璃控制层 */
+  --glass-bg: rgba(14, 19, 27, 0.78);
+  --glass-border: rgba(255, 255, 255, 0.18);
+  --glass-text: #f8fafc;
+  --glass-text-muted: rgba(248, 250, 252, 0.65);
+
+  /* 字体与圆角 */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-serif: 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif;
+  --radius-pill: 999px;
+  --radius-card: 16px;
+  --shadow-glass: 0 14px 36px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  --shadow-paper: 0 22px 54px rgba(0, 0, 0, 0.5);
+
+  /* 层级常量 */
+  --z-map: 0;
+  --z-hud: 600;
+  --z-notice: 700;
+}
