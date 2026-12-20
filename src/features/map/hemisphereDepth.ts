@@ -11,12 +11,14 @@ export interface HemisphereDepthResult {
   opacity: string;
   filter: string;
   isFarside: boolean;
+  /** 背面深度较大时关闭指针命中，避免误触球体背面卡片（选中态除外） */
+  disablePointer: boolean;
   zIndex: string;
 }
 
 /**
  * 计算单个 Marker 在 Globe / Mercator 下的球面深度视觉样式
- * 使用球面余弦点积在 [-0.12, 0.16] 区间执行 smoothstep 平滑过渡，消除地平线边缘闪烁
+ * 使用球面余弦点积在 [-0.14, 0.16] 区间执行 smoothstep 平滑过渡，消除地平线边缘闪烁
  */
 export function computeHemisphereDepthStyle(
   centerLngLat: [number, number],
@@ -29,6 +31,7 @@ export function computeHemisphereDepthStyle(
       opacity: '1',
       filter: 'none',
       isFarside: false,
+      disablePointer: false,
       zIndex: isSelected ? '40' : '20',
     };
   }
@@ -47,16 +50,18 @@ export function computeHemisphereDepthStyle(
       opacity: '1',
       filter: 'none',
       isFarside: false,
+      disablePointer: false,
       zIndex: isSelected ? '40' : '20',
     };
   }
 
-  const rawT = Math.max(0, Math.min(1, (dot + 0.12) / 0.28));
+  const rawT = Math.max(0, Math.min(1, (dot + 0.14) / 0.3));
   const smooth = rawT * rawT * (3 - 2 * rawT);
-  const opacity = 0.34 + smooth * 0.66;
-  const blurPx = (1 - smooth) * 1.45;
-  const saturation = 0.72 + smooth * 0.28;
+  const opacity = 0.24 + smooth * 0.76;
+  const blurPx = (1 - smooth) * 1.6;
+  const saturation = 0.65 + smooth * 0.35;
   const isFarside = dot < 0.02;
+  const disablePointer = !isSelected && dot < -0.18;
 
   return {
     opacity: opacity.toFixed(3),
@@ -65,6 +70,7 @@ export function computeHemisphereDepthStyle(
         ? `blur(${blurPx.toFixed(2)}px) saturate(${saturation.toFixed(2)})`
         : 'none',
     isFarside,
+    disablePointer,
     zIndex: isFarside ? (isSelected ? '32' : '5') : isSelected ? '40' : '15',
   };
 }
@@ -129,6 +135,7 @@ export class HemisphereDepthController {
       );
       item.inner.style.opacity = next.opacity;
       item.inner.style.filter = next.filter;
+      item.inner.style.pointerEvents = next.disablePointer ? 'none' : '';
       item.inner.classList.toggle('tja-is-farside', next.isFarside);
       item.root.style.zIndex = next.zIndex;
     }

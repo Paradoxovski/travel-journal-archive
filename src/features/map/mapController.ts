@@ -36,8 +36,9 @@ import { TilePrewarmController } from './tilePrewarm';
 
 /** 全局并行图片请求上限（仅调用一次；5.16.0 .d.ts 已核验为顶层函数而非 MapOptions 属性） */
 const MAX_PARALLEL_IMAGE_REQUESTS = 24;
-/** 像素比封顶：兼顾清晰度与高 DPI 设备显存占用 */
-const MAX_PIXEL_RATIO = 1.75;
+/** 像素比封顶：桌面端最高 2.0 保持锐利，移动端维持 1.75 兼顾显存占用 */
+const MAX_PIXEL_RATIO_DESKTOP = 2.0;
+const MAX_PIXEL_RATIO_MOBILE = 1.75;
 /** 地球慢速自转角速度（度/秒）及生效缩放阈值 */
 const AUTO_ROTATE_DEG_PER_SEC = 3.8;
 const AUTO_ROTATE_MAX_ZOOM = 4.5;
@@ -173,7 +174,11 @@ export class MapController {
     acquireInstantSatProtocol();
     this.protocolAcquired = true;
 
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+    const isCompactViewport = window.innerWidth <= 768;
+    const pixelRatioCap = isCompactViewport
+      ? MAX_PIXEL_RATIO_MOBILE
+      : MAX_PIXEL_RATIO_DESKTOP;
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, pixelRatioCap);
 
     let map: MapLibreMap;
     try {

@@ -8,6 +8,8 @@ import type {
   LocationMapCard,
   PublicJournalDetail,
   PublicJournalLocationLink,
+  PublicJournalSearchItem,
+  PublicJournalSearchLocation,
   PublicJournalSummary,
   TripStopPoint,
   TripWithStops,
@@ -80,6 +82,23 @@ interface SupabaseJournalLocationJoinRow {
 interface SupabaseJournalByLocationJoinRow {
   journal_id: string;
   location_id: string;
+}
+
+interface SupabaseJournalSearchLocationJoinRow {
+  journal_id: string;
+  location_id: string;
+  is_primary: boolean;
+  sort_order: number;
+  locations: {
+    name: string;
+    country: string;
+    region: string | null;
+  } | null;
+}
+
+interface SupabaseTripTitleRow {
+  id: string;
+  title: string;
 }
 
 interface SupabaseTripIdLookupRow {
@@ -499,6 +518,114 @@ export class SupabaseArchiveRepository implements PublicArchiveRepository {
     });
 
     return this.sortJournalSummaries(summaries);
+  }
+
+  async listAllPublishedJournals(): Promise<PublicJournalSearchItem[]> {
+    const client = this.getClient();
+
+    const [journalsResp, linksResp, tripsResp] = await Promise.all([
+      client
+        .from('public_journals')
+        .select(
+          'id, public_trip_id, title, slug, subtitle, excerpt, travel_date, node_type, cover_media_id, author_display_mode, display_author_label, flashback_config, published_at'
+        ),
+      client
+        .from('journal_locations')
+        .select('journal_id, location_id, is_primary, sort_order, locations(name, country, region)'),
+      client.from('trips').select('id, title').eq('status', 'published'),
+    ]);
+
+    if (journalsResp.error) {
+      throw formatSupabaseError('读取全部已发布手记', journalsResp.error);
+    }
+    if (linksResp.error) {
+      throw formatSupabaseError('读取手记关联地点索引', linksResp.error);
+    }
+    if (tripsResp.error) {
+      console.warn('读取旅程标题索引失败，已忽略:', tripsResp.error.message);
+    }
+
+    const journals = (journalsResp.data ?? []) as PublicJournalViewRow[];
+    if (journals.length === 0) {
+      return [];
+    }
+
+    const coverIds = journals
+      .map((j) => j.cover_media_id)
+      .filter((id): id is string => isValidUuid(id));
+    const mediaMap = await this.loadMediaMap(client, coverIds);
+
+    const tripTitleMap = new Map<string, string>();
+    for (const t of (tripsResp.data ?? []) as SupabaseTripTitleRow[]) {
+      tripTitleMap.set(t.id, t.title);
+    }
+
+    const locsByJournal = new Map<
+      string,
+      Array<PublicJournalSearchLocation & { isPrimary: boolean; sortOrder: number }>
+    >();
+    for (const raw of (linksResp.data ?? []) as unknown as SupabaseJournalSearchLocationJoinRow[]) {
+      if (!raw.locations) {
+        continue;
+      }
+      const list = locsByJournal.get(raw.journal_id) ?? [];
+      list.push({
+        locationId: raw.location_id,
+        name: raw.locations.name,
+        country: raw.locations.country,
+        region: raw.locations.region,
+        isPrimary: Boolean(raw.is_primary),
+        sortOrder: Number(raw.sort_order ?? 0),
+      });
+      locsByJournal.set(raw.journal_id, list);
+    }
+
+    const items: PublicJournalSearchItem[] = journals.map((j) => {
+      const media = j.cover_media_id ? mediaMap.get(j.cover_media_id) : undefined;
+      const orderedLocs = (locsByJournal.get(j.id) ?? [])
+        .slice()
+        .sort((a, b) => {
+          if (a.isPrimary !== b.isPrimary) {
+            return a.isPrimary ? -1 : 1;
+          }
+          if (a.sortOrder !== b.sortOrder) {
+            return a.sortOrder - b.sortOrder;
+          }
+          return a.locationId.localeCompare(b.locationId);
+        })
+        .map(({ locationId, name, country, region }) => ({
+          locationId,
+          name,
+          country,
+          region,
+        }));
+
+      const rawFb = j.flashback_config;
+      const hasFlashbackItems =
+        isRecord(rawFb) &&
+        Array.isArray(rawFb.items) &&
+        rawFb.items.some((item) => isRecord(item) && isValidUuid(item.media_id));
+
+      return {
+        id: j.id,
+        publicTripId: j.public_trip_id,
+        slug: j.slug,
+        title: j.title,
+        subtitle: j.subtitle,
+        excerpt: j.excerpt,
+        travelDate: j.travel_date,
+        publishedAt: j.published_at,
+        nodeType: j.node_type,
+        coverThumbUrl: media?.thumbUrl ?? FALLBACK_COVER_URL,
+        authorDisplayMode: j.author_display_mode,
+        displayAuthorLabel: j.display_author_label,
+        tripTitle: j.public_trip_id ? (tripTitleMap.get(j.public_trip_id) ?? null) : null,
+        locations: orderedLocs,
+        hasFlashbackItems,
+      };
+    });
+
+    return this.sortJournalSummaries(items) as PublicJournalSearchItem[];
   }
 
   async getPublishedJournalBySlug(slug: string): Promise<PublicJournalDetail | null> {

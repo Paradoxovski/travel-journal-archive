@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArchivalDirectory } from '../features/archive/ArchivalDirectory';
+import { GlobeCoverOverlay } from '../features/cover/GlobeCoverOverlay';
 import { LocationDrawer } from '../features/locations/LocationDrawer';
 import { MapCanvas } from '../features/map/MapCanvas';
 import { MainMenu } from '../features/navigation/MainMenu';
@@ -9,6 +10,7 @@ import { archiveRepository } from '../lib/archive';
 import { useBrowsingStore } from '../stores/useBrowsingStore';
 import type {
   LocationMapCard,
+  PublicJournalSearchItem,
   PublicJournalSummary,
   TripWithStops,
 } from '../types/domain';
@@ -22,9 +24,10 @@ import type { MapBrowsingSnapshot } from '../types/snapshot';
 import styles from './MapPage.module.css';
 
 /**
- * 公开主入口页面（Task 0.4）
- * - 支持 WebGL：挂载 3D 卫星地球 + 双区暖纸地点档案抽屉 + 右上/右下 Liquid Glass 主菜单 + TD-08 快照恢复
- * - 不支持 WebGL 或初始化失败：绝不挂载 MapLibre，自动降级至纸质 ArchivalDirectory 静态档案目录
+ * 公开主入口页面（Phase 4：共享单实例 3D 地球封面 + 主菜单搜索/时间探索 + 档案抽屉 + 快照恢复）
+ * - 首次访问展示 Editorial 地球封面（底层单实例 MapLibre 可直接拖拽旋转）
+ * - 从阅读页带快照返回或直链三级回退时直接进入档案馆视图，绝不重复弹出封面
+ * - 不支持 WebGL 或初始化失败时自动降级至带完整搜索/时间筛选的纸质 ArchivalDirectory
  */
 export function MapPage() {
   const navigate = useNavigate();
@@ -53,6 +56,7 @@ export function MapPage() {
   const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [allLocations, setAllLocations] = useState<LocationMapCard[]>([]);
+  const [allJournals, setAllJournals] = useState<PublicJournalSearchItem[]>([]);
   const [trips, setTrips] = useState<TripWithStops[]>([]);
   const [reducedMotion, setReducedMotion] = useState(false);
 
@@ -62,7 +66,9 @@ export function MapPage() {
   const isGlobe = useBrowsingStore((s) => s.isGlobe);
   const isAutoRotateEnabled = useBrowsingStore((s) => s.isAutoRotateEnabled);
   const activeMapLayers = useBrowsingStore((s) => s.activeMapLayers);
+  const hasEnteredArchive = useBrowsingStore((s) => s.hasEnteredArchive);
 
+  const setHasEnteredArchive = useBrowsingStore((s) => s.setHasEnteredArchive);
   const setSelectedTripId = useBrowsingStore((s) => s.setSelectedTripId);
   const storeSelectLocation = useBrowsingStore((s) => s.selectLocation);
   const closeDrawer = useBrowsingStore((s) => s.closeDrawer);
@@ -74,13 +80,14 @@ export function MapPage() {
   const snapshotHydratedRef = useRef(false);
   const fallbackAppliedRef = useRef(false);
 
-  // 若携带有效快照挂载，先将 Store 中的非相机状态与快照对齐
+  // 若携带有效快照或直链回退目标挂载，跳过封面直接还原现场
   useEffect(() => {
     if (snapshotHydratedRef.current) {
       return;
     }
     snapshotHydratedRef.current = true;
     const snap = mountSnapshotRef.current;
+    const fallbackId = mountFallbackLocationRef.current;
     if (snap) {
       useBrowsingStore.setState({
         selectedTripId: snap.selectedTripId,
@@ -89,24 +96,29 @@ export function MapPage() {
         isGlobe: snap.isGlobe,
         isAutoRotateEnabled: snap.isAutoRotateEnabled,
         activeMapLayers: { ...snap.activeMapLayers },
+        hasEnteredArchive: true,
       });
+    } else if (fallbackId) {
+      useBrowsingStore.setState({ hasEnteredArchive: true });
     }
   }, []);
 
-  // 加载公开档案馆旅程与地点数据
+  // 并行加载公开档案馆旅程、地点与全局已发布手记索引（零新 Migration）
   useEffect(() => {
     let active = true;
 
     Promise.all([
       archiveRepository.listLocationMapCards(null),
       archiveRepository.listPublishedTripsWithStops(),
+      archiveRepository.listAllPublishedJournals(),
     ])
-      .then(([loadedLocations, loadedTrips]) => {
+      .then(([loadedLocations, loadedTrips, loadedJournals]) => {
         if (!active) {
           return;
         }
         setAllLocations(loadedLocations);
         setTrips(loadedTrips);
+        setAllJournals(loadedJournals);
         setArchiveNotice(null);
       })
       .catch((error: unknown) => {
@@ -114,7 +126,9 @@ export function MapPage() {
           return;
         }
         const message =
-          error instanceof Error ? error.message : '加载公开档案馆数据失败，请稍后重试。';
+          error instanceof Error
+            ? error.message
+            : '加载公开档案馆数据失败，请稍后重试。';
         console.error('加载公开档案馆数据失败:', error);
         setArchiveNotice(message);
       });
@@ -182,7 +196,9 @@ export function MapPage() {
     }
     tileNoticeShownRef.current = true;
     const sourceSuffix = info.sourceId ? `（${info.sourceId}）` : '';
-    setTileNotice(`部分在线卫星底图暂未加载${sourceSuffix}，地球交互仍可正常使用。`);
+    setTileNotice(
+      `部分在线卫星底图暂未加载${sourceSuffix}，地球交互仍可正常使用。`
+    );
   }, []);
 
   const handleInteractionStateChange = useCallback(
@@ -193,9 +209,36 @@ export function MapPage() {
     [syncFromMapState]
   );
 
+  const handleEnterArchive = useCallback(
+    (targetTripId: string | null = null) => {
+      setHasEnteredArchive(true);
+      if (targetTripId) {
+        setSelectedTripId(targetTripId);
+        const targetTrip =
+          trips.find((trip) => trip.id === targetTripId) ?? null;
+        if (targetTrip) {
+          mapRef.current?.flyToTrip(targetTrip);
+        }
+      }
+    },
+    [setHasEnteredArchive, setSelectedTripId, trips]
+  );
+
+  const handleReturnToCover = useCallback(() => {
+    setMenuOpen(false);
+    closeDrawer();
+    mapRef.current?.selectLocation(null);
+    mapRef.current?.resetGlobeView();
+    if (!reducedMotion && isGlobe) {
+      mapRef.current?.setAutoRotate(true);
+    }
+    setHasEnteredArchive(false);
+  }, [closeDrawer, isGlobe, reducedMotion, setHasEnteredArchive]);
+
   const handleMapLocationSelect = useCallback(
     (location: LocationMapCard | null) => {
       if (location) {
+        setHasEnteredArchive(true);
         storeSelectLocation(location.id, true);
         if (isMobile) {
           setMenuOpen(false);
@@ -204,7 +247,7 @@ export function MapPage() {
         closeDrawer();
       }
     },
-    [storeSelectLocation, closeDrawer, isMobile]
+    [setHasEnteredArchive, storeSelectLocation, closeDrawer, isMobile]
   );
 
   const handleCloseDrawer = useCallback(() => {
@@ -216,7 +259,6 @@ export function MapPage() {
     (tripId: string | null) => {
       setSelectedTripId(tripId);
       setMenuOpen(false);
-      // 若当前选中的地点不在新筛选旅程内，自动收起抽屉保持一致
       if (
         tripId &&
         selectedLocationId &&
@@ -237,12 +279,13 @@ export function MapPage() {
 
   const handleMenuSelectLocation = useCallback(
     (location: LocationMapCard) => {
+      setHasEnteredArchive(true);
       storeSelectLocation(location.id, true);
       if (status !== 'webgl-unavailable' && status !== 'error') {
         mapRef.current?.focusLocationById(location.id);
       }
     },
-    [storeSelectLocation, status]
+    [setHasEnteredArchive, storeSelectLocation, status]
   );
 
   const handleToggleGlobe = useCallback(() => {
@@ -267,6 +310,7 @@ export function MapPage() {
 
   const handleOpenJournal = useCallback(
     (journal: PublicJournalSummary) => {
+      setHasEnteredArchive(true);
       // 离开地图进入阅读页前，完整捕获并保存 TD-08 MapBrowsingSnapshot
       const camera = mapRef.current?.captureCameraView();
       if (camera) {
@@ -286,6 +330,7 @@ export function MapPage() {
       navigate(`/journals/${journal.slug}`);
     },
     [
+      setHasEnteredArchive,
       saveSnapshot,
       isGlobe,
       selectedTripId,
@@ -305,6 +350,7 @@ export function MapPage() {
       <ArchivalDirectory
         trips={trips}
         locations={allLocations}
+        journals={allJournals}
         selectedTripId={selectedTripId}
         selectedLocation={selectedLocation}
         drawerOpen={Boolean(drawerOpen && selectedLocation)}
@@ -325,10 +371,20 @@ export function MapPage() {
     );
   }
 
-  const isDrawerVisible = Boolean(drawerOpen && selectedLocation);
+  const isCoverVisible = !hasEnteredArchive;
+  const isDrawerVisible = Boolean(
+    hasEnteredArchive && drawerOpen && selectedLocation
+  );
+  const hudVisibilityClass = `${styles.hudLayer} ${
+    isCoverVisible ? styles.hudHidden : ''
+  }`;
 
   return (
-    <main className={styles.page}>
+    <main
+      className={`${styles.page} ${
+        isCoverVisible ? styles.coverMapMask : styles.archiveMapActive
+      }`}
+    >
       <MapCanvas
         ref={mapRef}
         locations={visibleLocations}
@@ -341,14 +397,28 @@ export function MapPage() {
         onLocationSelect={handleMapLocationSelect}
       />
 
-      <header className={styles.brandPill}>
-        <span className={styles.brandTitle}>旅行手账档案馆</span>
-        <span className={styles.brandTag}>
-          {isGlobe ? '3D Globe' : '2D Mercator'}
-        </span>
-      </header>
+      <GlobeCoverOverlay
+        visible={isCoverVisible}
+        trips={trips}
+        locationCount={allLocations.length}
+        journalCount={allJournals.length}
+        onEnterArchive={handleEnterArchive}
+      />
 
-      {status === 'initializing' ? (
+      <button
+        type="button"
+        className={`${styles.brandPill} ${hudVisibilityClass}`}
+        title="返回地球封面"
+        aria-label="旅行手账档案馆，点击返回地球封面"
+        onClick={handleReturnToCover}
+      >
+        <span className={styles.brandDot} aria-hidden="true" />
+        <span className={styles.brandTitle}>旅行手账档案馆</span>
+        <span className={styles.brandDivider} aria-hidden="true" />
+        <span className={styles.brandSub}>返回封面</span>
+      </button>
+
+      {status === 'initializing' && !isCoverVisible ? (
         <div className={styles.statusPill} role="status" aria-live="polite">
           <span className={styles.statusDot} />
           <span>正在初始化 3D 地球…</span>
@@ -367,7 +437,7 @@ export function MapPage() {
             知道了
           </button>
         </div>
-      ) : tileNotice ? (
+      ) : tileNotice && !isCoverVisible ? (
         <div className={styles.tileNotice} role="status" aria-live="polite">
           <span>{tileNotice}</span>
           <button
@@ -382,45 +452,51 @@ export function MapPage() {
       ) : null}
 
       <div
-        className={`${styles.controls} ${
-          isDrawerVisible ? styles.controlsShifted : ''
+        className={`${styles.bottomLeftDock} ${hudVisibilityClass} ${
+          isDrawerVisible ? styles.dockShifted : ''
         }`}
-        aria-label="地图视角控制"
       >
-        <button
-          type="button"
-          className={styles.controlBtn}
-          title="放大"
-          aria-label="放大地球"
-          onClick={() => mapRef.current?.zoomIn()}
-        >
-          +
-        </button>
-        <div className={styles.divider} aria-hidden="true" />
-        <button
-          type="button"
-          className={styles.controlBtn}
-          title="缩小"
-          aria-label="缩小地球"
-          onClick={() => mapRef.current?.zoomOut()}
-        >
-          −
-        </button>
-        <div className={styles.divider} aria-hidden="true" />
-        <button
-          type="button"
-          className={`${styles.controlBtn} ${styles.controlBtnText}`}
-          title="回到默认全球视角"
-          aria-label="回到默认全球视角"
-          onClick={() => mapRef.current?.resetGlobeView()}
-        >
-          地球
-        </button>
+        <div className={styles.statChip} aria-live="polite">
+          已收录 <strong>{allLocations.length}</strong> 处地点 ·{' '}
+          <strong>{allJournals.length}</strong> 篇手记
+        </div>
+
+        <div className={styles.controls} aria-label="地图视角控制">
+          <button
+            type="button"
+            className={styles.controlBtn}
+            title="放大"
+            aria-label="放大地球"
+            onClick={() => mapRef.current?.zoomIn()}
+          >
+            +
+          </button>
+          <div className={styles.divider} aria-hidden="true" />
+          <button
+            type="button"
+            className={styles.controlBtn}
+            title="缩小"
+            aria-label="缩小地球"
+            onClick={() => mapRef.current?.zoomOut()}
+          >
+            −
+          </button>
+          <div className={styles.divider} aria-hidden="true" />
+          <button
+            type="button"
+            className={`${styles.controlBtn} ${styles.controlBtnText}`}
+            title="回到默认全球视角"
+            aria-label="回到默认全球视角"
+            onClick={() => mapRef.current?.resetGlobeView()}
+          >
+            地球
+          </button>
+        </div>
       </div>
 
       {!isDrawerVisible ? (
-        <div className={styles.hintPill}>
-          点击地点挂卡打开档案 · 右上菜单切换旅程与图层
+        <div className={`${styles.hintPill} ${hudVisibilityClass}`}>
+          点击相纸挂卡展开档案 · 右上菜单搜索与时间探索
         </div>
       ) : null}
 
@@ -432,27 +508,33 @@ export function MapPage() {
         onOpenJournal={handleOpenJournal}
       />
 
-      <MainMenu
-        open={menuOpen}
-        isMobile={isMobile}
-        hiddenForSheet={isMobile && isDrawerVisible}
-        trips={trips}
-        locations={visibleLocations}
-        selectedTripId={selectedTripId}
-        isGlobe={isGlobe}
-        isAutoRotateEnabled={isAutoRotateEnabled}
-        reducedMotion={reducedMotion}
-        layers={activeMapLayers}
-        onToggleOpen={() => setMenuOpen((prev) => !prev)}
-        onClose={() => setMenuOpen(false)}
-        onSelectTrip={handleSelectTrip}
-        onToggleGlobe={handleToggleGlobe}
-        onToggleAutoRotate={handleToggleAutoRotate}
-        onTogglePhotos={handleTogglePhotos}
-        onToggleHybrid={handleToggleHybrid}
-        onToggleRoute={handleToggleRoute}
-        onSelectLocation={handleMenuSelectLocation}
-      />
+      <div className={hudVisibilityClass}>
+        <MainMenu
+          open={menuOpen && !isCoverVisible}
+          isMobile={isMobile}
+          hiddenForSheet={isMobile && isDrawerVisible}
+          trips={trips}
+          locations={visibleLocations}
+          allLocations={allLocations}
+          journals={allJournals}
+          selectedTripId={selectedTripId}
+          isGlobe={isGlobe}
+          isAutoRotateEnabled={isAutoRotateEnabled}
+          reducedMotion={reducedMotion}
+          layers={activeMapLayers}
+          onToggleOpen={() => setMenuOpen((prev) => !prev)}
+          onClose={() => setMenuOpen(false)}
+          onSelectTrip={handleSelectTrip}
+          onToggleGlobe={handleToggleGlobe}
+          onToggleAutoRotate={handleToggleAutoRotate}
+          onTogglePhotos={handleTogglePhotos}
+          onToggleHybrid={handleToggleHybrid}
+          onToggleRoute={handleToggleRoute}
+          onSelectLocation={handleMenuSelectLocation}
+          onOpenJournal={handleOpenJournal}
+          onReturnToCover={handleReturnToCover}
+        />
+      </div>
     </main>
   );
 }

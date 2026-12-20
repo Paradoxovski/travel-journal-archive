@@ -95,3 +95,18 @@ export interface PublicJournalDetail extends PublicJournalSummary {
   locations: PublicJournalLocationLink[];
   blocks: JournalBlock[];
 }
+
+/** 检索与时间线视图使用的手记关联地点简表 */
+export interface PublicJournalSearchLocation {
+  locationId: string;
+  name: string;
+  country: string;
+  region: string | null;
+}
+
+/** 公开手记跨地点检索与时间线项（供主菜单搜索、时间探索与无 WebGL 目录复用） */
+export interface PublicJournalSearchItem extends PublicJournalSummary {
+  tripTitle: string | null;
+  locations: PublicJournalSearchLocation[];
+  hasFlashbackItems: boolean;
+}

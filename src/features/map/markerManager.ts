@@ -90,6 +90,11 @@ function buildPhotoCardElements(
   img.alt = label;
   img.draggable = false;
   img.decoding = 'async';
+  img.addEventListener('error', () => {
+    if (!img.src.endsWith(FALLBACK_THUMB_URL)) {
+      img.src = FALLBACK_THUMB_URL;
+    }
+  });
   frame.appendChild(img);
 
   const caption = document.createElement('div');

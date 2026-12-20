@@ -1,42 +1,74 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { JournalBlock } from '../../types/blocks';
 import styles from './BlockRenderer.module.css';
 
 const FALLBACK_IMAGE_URL = '/fallback-cover.svg';
 
+interface LightboxImage {
+  src: string;
+  alt: string;
+  caption?: string;
+}
+
 interface SafeBlockImageProps {
   src: string;
   alt: string;
   aspectRatio?: string;
+  caption?: string;
+  onZoom?: (image: LightboxImage) => void;
 }
 
 /**
  * 带加载失败自动降级的正文图片组件
  * 图片失效时不展示浏览器破图图标，保持版式稳定并提示降级状态
  */
-function SafeBlockImage({ src, alt, aspectRatio }: SafeBlockImageProps) {
+function SafeBlockImage({
+  src,
+  alt,
+  aspectRatio,
+  caption,
+  onZoom,
+}: SafeBlockImageProps) {
   const [failed, setFailed] = useState(false);
   const resolvedSrc = failed || !src.trim() ? FALLBACK_IMAGE_URL : src;
   const aspectStyle =
     aspectRatio && /^\d+(\.\d+)?\s*\/\s*\d+(\.\d+)?$/.test(aspectRatio.trim())
       ? { aspectRatio: aspectRatio.trim() }
       : undefined;
+  const canZoom = Boolean(onZoom && !failed && src.trim());
+
+  const imgEl = (
+    <img
+      className={styles.figureImg}
+      src={resolvedSrc}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      onError={() => {
+        if (!failed) {
+          setFailed(true);
+        }
+      }}
+    />
+  );
 
   return (
     <div className={styles.imgFrame} style={aspectStyle}>
-      <img
-        className={styles.figureImg}
-        src={resolvedSrc}
-        alt={alt}
-        loading="lazy"
-        decoding="async"
-        onError={() => {
-          if (!failed) {
-            setFailed(true);
-          }
-        }}
-      />
-      {failed ? <span className={styles.fallbackBadge}>图片暂时无法加载</span> : null}
+      {canZoom ? (
+        <button
+          type="button"
+          className={styles.imgZoomBtn}
+          aria-label={`放大查看图片：${alt}`}
+          onClick={() => onZoom?.({ src: resolvedSrc, alt, caption })}
+        >
+          {imgEl}
+        </button>
+      ) : (
+        imgEl
+      )}
+      {failed ? (
+        <span className={styles.fallbackBadge}>图片暂时无法加载</span>
+      ) : null}
     </div>
   );
 }
@@ -46,6 +78,8 @@ export interface BlockRendererProps {
   blocks: readonly JournalBlock[];
   /** 手记标题（用于缺少图注时的无障碍 alt 回退） */
   journalTitle: string;
+  /** 是否启用点击图片放大灯箱（公开阅读页开启，编辑器实时预览默认关闭） */
+  enableLightbox?: boolean;
 }
 
 /**
@@ -53,12 +87,34 @@ export interface BlockRendererProps {
  * - 严格按 sortOrder 升序渲染 4 类正式契约块：heading / text / image / dual_image
  * - 对空内容与运行时未知块类型做安全容错，绝不抛出未捕获异常崩溃阅读页
  */
-export function BlockRenderer({ blocks, journalTitle }: BlockRendererProps) {
+export function BlockRenderer({
+  blocks,
+  journalTitle,
+  enableLightbox = false,
+}: BlockRendererProps) {
+  const [lightboxImage, setLightboxImage] = useState<LightboxImage | null>(null);
+
+  useEffect(() => {
+    if (!lightboxImage) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setLightboxImage(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [lightboxImage]);
+
   if (!blocks || blocks.length === 0) {
     return <p className={styles.emptyNotice}>这篇手记暂未录入正文内容。</p>;
   }
 
   const orderedBlocks = blocks.slice().sort((a, b) => a.sortOrder - b.sortOrder);
+  const handleZoom = enableLightbox ? setLightboxImage : undefined;
 
   return (
     <div className={styles.blocks}>
@@ -102,13 +158,19 @@ export function BlockRenderer({ blocks, journalTitle }: BlockRendererProps) {
                   src={block.payload.url}
                   alt={caption || journalTitle}
                   aspectRatio={block.payload.aspectRatio}
+                  caption={caption}
+                  onZoom={handleZoom}
                 />
-                {caption ? <figcaption className={styles.caption}>{caption}</figcaption> : null}
+                {caption ? (
+                  <figcaption className={styles.caption}>{caption}</figcaption>
+                ) : null}
               </figure>
             );
           }
           case 'dual_image': {
-            const items = Array.isArray(block.payload.items) ? block.payload.items : [];
+            const items = Array.isArray(block.payload.items)
+              ? block.payload.items
+              : [];
             if (items.length === 0) {
               return null;
             }
@@ -117,9 +179,21 @@ export function BlockRenderer({ blocks, journalTitle }: BlockRendererProps) {
                 {items.map((item, idx) => {
                   const caption = item.caption?.trim();
                   return (
-                    <figure key={`${block.id}-${item.mediaId || idx}`} className={styles.figure}>
-                      <SafeBlockImage src={item.url} alt={caption || journalTitle} />
-                      {caption ? <figcaption className={styles.caption}>{caption}</figcaption> : null}
+                    <figure
+                      key={`${block.id}-${item.mediaId || idx}`}
+                      className={styles.figure}
+                    >
+                      <SafeBlockImage
+                        src={item.url}
+                        alt={caption || journalTitle}
+                        caption={caption}
+                        onZoom={handleZoom}
+                      />
+                      {caption ? (
+                        <figcaption className={styles.caption}>
+                          {caption}
+                        </figcaption>
+                      ) : null}
                     </figure>
                   );
                 })}
@@ -130,13 +204,50 @@ export function BlockRenderer({ blocks, journalTitle }: BlockRendererProps) {
             // 运行时容错：遇到未知历史/未来扩展块类型时安全降级提示，不中断整页渲染
             const unknownBlock = block as { id?: string; blockType?: string };
             return (
-              <div key={unknownBlock.id ?? Math.random()} className={styles.unsupportedNotice}>
+              <div
+                key={unknownBlock.id ?? Math.random()}
+                className={styles.unsupportedNotice}
+              >
                 暂不支持显示此内容块（{unknownBlock.blockType ?? 'unknown'}）
               </div>
             );
           }
         }
       })}
+
+      {lightboxImage ? (
+        <div
+          className={styles.lightboxBackdrop}
+          role="dialog"
+          aria-modal="true"
+          aria-label="放大图片预览"
+          onClick={() => setLightboxImage(null)}
+        >
+          <button
+            type="button"
+            className={styles.lightboxClose}
+            aria-label="关闭大图预览"
+            onClick={() => setLightboxImage(null)}
+          >
+            ×
+          </button>
+          <figure
+            className={styles.lightboxFigure}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <img
+              className={styles.lightboxImg}
+              src={lightboxImage.src}
+              alt={lightboxImage.alt}
+            />
+            {lightboxImage.caption ? (
+              <figcaption className={styles.lightboxCaption}>
+                {lightboxImage.caption}
+              </figcaption>
+            ) : null}
+          </figure>
+        </div>
+      ) : null}
     </div>
   );
 }

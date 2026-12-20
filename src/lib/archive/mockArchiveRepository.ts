@@ -4,6 +4,8 @@ import type {
   LocationMapCard,
   PublicJournalDetail,
   PublicJournalLocationLink,
+  PublicJournalSearchItem,
+  PublicJournalSearchLocation,
   PublicJournalSummary,
   TripWithStops,
 } from '../../types/domain';
@@ -728,6 +730,65 @@ export class MockArchiveRepository implements PublicArchiveRepository {
       .slice()
       .sort(compareJournalsNewestFirst)
       .map((journal) => toJournalSummary(journal, mediaMap, publishedTripIds));
+  }
+
+  async listAllPublishedJournals(): Promise<PublicJournalSearchItem[]> {
+    const mediaMap = new Map(MOCK_MEDIA.map((media) => [media.id, media]));
+    const locationMap = new Map(MOCK_LOCATIONS.map((loc) => [loc.id, loc]));
+    const publishedTripsById = new Map(
+      MOCK_TRIPS.filter((trip) => trip.status === 'published').map((trip) => [
+        trip.id,
+        trip,
+      ])
+    );
+    const publishedTripIds = new Set(publishedTripsById.keys());
+
+    return MOCK_JOURNALS.filter((journal) => journal.status === 'published')
+      .slice()
+      .sort(compareJournalsNewestFirst)
+      .map((journal) => {
+        const summary = toJournalSummary(journal, mediaMap, publishedTripIds);
+        const locations: PublicJournalSearchLocation[] = MOCK_JOURNAL_LOCATIONS.filter(
+          (rel) => rel.journalId === journal.id
+        )
+          .slice()
+          .sort((a, b) => {
+            if (a.isPrimary !== b.isPrimary) {
+              return a.isPrimary ? -1 : 1;
+            }
+            if (a.sortOrder !== b.sortOrder) {
+              return a.sortOrder - b.sortOrder;
+            }
+            return a.locationId.localeCompare(b.locationId);
+          })
+          .flatMap((rel) => {
+            const loc = locationMap.get(rel.locationId);
+            if (!loc) {
+              return [];
+            }
+            return [
+              {
+                locationId: loc.id,
+                name: loc.name,
+                country: loc.country,
+                region: loc.region,
+              },
+            ];
+          });
+
+        const hasFlashbackItems = Boolean(
+          journal.flashbackConfig.items && journal.flashbackConfig.items.length > 0
+        );
+
+        return {
+          ...summary,
+          tripTitle: summary.publicTripId
+            ? (publishedTripsById.get(summary.publicTripId)?.title ?? null)
+            : null,
+          locations,
+          hasFlashbackItems,
+        };
+      });
   }
 
   async getPublishedJournalBySlug(

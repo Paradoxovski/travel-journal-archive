@@ -35,12 +35,16 @@
   position: absolute;
   right: 8px;
   bottom: 8px;
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(35, 31, 26, 0.68);
-  color: rgba(250, 246, 238, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(10, 14, 22, 0.74);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: rgba(248, 250, 252, 0.94);
+  font-family: var(--font-mono);
   font-size: 10px;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.04em;
 }
 
 .regionMeta {

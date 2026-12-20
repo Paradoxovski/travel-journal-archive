@@ -19,11 +19,14 @@ interface BrowsingStoreState {
   isAutoRotateEnabled: boolean;
   /** 图层显隐状态 */
   activeMapLayers: MapActiveLayersSnapshot;
+  /** 是否已从地球封面进入档案馆主体视图 */
+  hasEnteredArchive: boolean;
   /** 离开地图前往阅读页前暂存的一次性浏览快照 */
   snapshot: MapBrowsingSnapshot | null;
   /** 无快照（直链访问或快照失效）返回地图时的回退聚焦地点 UUID */
   pendingFallbackLocationId: string | null;
 
+  setHasEnteredArchive: (entered: boolean) => void;
   setSelectedTripId: (tripId: string | null) => void;
   selectLocation: (locationId: string | null, openDrawer?: boolean) => void;
   closeDrawer: () => void;
@@ -56,8 +59,13 @@ export const useBrowsingStore = create<BrowsingStoreState>((set, get) => ({
   isGlobe: true,
   isAutoRotateEnabled: true,
   activeMapLayers: { ...DEFAULT_LAYERS },
+  hasEnteredArchive: false,
   snapshot: null,
   pendingFallbackLocationId: null,
+
+  setHasEnteredArchive(entered) {
+    set({ hasEnteredArchive: entered });
+  },
 
   setSelectedTripId(tripId) {
     set({ selectedTripId: tripId });

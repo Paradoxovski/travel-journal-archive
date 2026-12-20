@@ -1,6 +1,7 @@
 import type {
   LocationMapCard,
   PublicJournalDetail,
+  PublicJournalSearchItem,
   PublicJournalSummary,
   TripWithStops,
 } from '../../types/domain';
@@ -21,6 +22,8 @@ export interface PublicArchiveRepository {
   listPublishedJournalsByLocation(
     locationId: string
   ): Promise<PublicJournalSummary[]>;
+  /** 读取全部已发布手记摘要及关联地点/旅程（供搜索、时间线与特殊记忆筛选复用） */
+  listAllPublishedJournals(): Promise<PublicJournalSearchItem[]>;
   /** 根据 slug 读取单篇已发布手记详情（含关联地点与 4 类正文块） */
   getPublishedJournalBySlug(slug: string): Promise<PublicJournalDetail | null>;
 }

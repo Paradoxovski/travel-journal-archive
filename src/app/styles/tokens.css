@@ -1,36 +1,43 @@
-/* 旅行手账档案馆 V1.1.1 全局 Design Tokens（冷暖材质对比体系） */
+/* 旅行手账档案馆 Phase 4 全局 Design Tokens（暗夜黑曜石 HUD × 画廊相纸 × 暖纸阅读） */
 
 :root {
   /* 深空舞台色系 */
-  --space-bg: #060911;
-  --space-bg-mid: #070b14;
-  --space-bg-core: #0d1829;
-  --space-bg-edge: #03050a;
+  --space-bg: #05070c;
+  --space-bg-mid: #080c15;
+  --space-bg-core: #0d1627;
+  --space-bg-edge: #020408;
 
-  /* 纸感档案色系 */
+  /* 纸感档案与阅读色系 */
   --paper-card: #faf6ee;
   --paper-border: #e3d8c6;
   --ink-main: #231f1a;
   --ink-muted: #6c6155;
 
-  /* 强调色 */
+  /* 纯白画廊相纸 */
+  --archival-white: #fafaf8;
+  --archival-ink: #171b22;
+
+  /* 克制强调色 */
+  --vermilion: #e36b55;
   --coral: #e06247;
   --gold: #f0b429;
   --rust: #a9523b;
 
-  /* 液态玻璃控制层 */
-  --glass-bg: rgba(14, 19, 27, 0.78);
-  --glass-border: rgba(255, 255, 255, 0.18);
-  --glass-text: #f8fafc;
-  --glass-text-muted: rgba(248, 250, 252, 0.65);
+  /* 暗夜黑曜石液态玻璃控制层 */
+  --glass-bg: rgba(11, 15, 24, 0.78);
+  --glass-bg-strong: rgba(10, 14, 22, 0.9);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-text: #f3f5f9;
+  --glass-text-muted: rgba(226, 232, 240, 0.68);
 
   /* 字体与圆角 */
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --font-serif: 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --radius-pill: 999px;
   --radius-card: 16px;
-  --shadow-glass: 0 14px 36px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  --shadow-paper: 0 22px 54px rgba(0, 0, 0, 0.5);
+  --shadow-glass: 0 22px 58px rgba(0, 0, 0, 0.62), 0 4px 14px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --shadow-paper: 0 24px 60px rgba(0, 0, 0, 0.52);
 
   /* 层级常量 */
   --z-map: 0;

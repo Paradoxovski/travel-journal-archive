@@ -25,10 +25,11 @@
 }
 
 .cardSpecial {
-  border-color: rgba(240, 180, 41, 0.58);
+  border-left: 3px solid var(--vermilion);
+  border-color: rgba(227, 107, 85, 0.36);
   background: linear-gradient(
     135deg,
-    rgba(255, 251, 238, 0.96) 0%,
+    rgba(255, 247, 244, 0.96) 0%,
     rgba(250, 246, 238, 0.94) 100%
   );
 }
@@ -64,7 +65,7 @@
 }
 
 .specialMark {
-  color: #96670a;
+  color: var(--rust);
   font-size: 10.5px;
   font-weight: 600;
   white-space: nowrap;

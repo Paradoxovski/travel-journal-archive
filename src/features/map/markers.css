@@ -20,32 +20,43 @@
   user-select: none;
   outline: none;
   transform-origin: 50% calc(100% - 4px);
-  transition: opacity 0.16s ease, filter 0.16s ease;
+  transition: opacity 0.18s ease, filter 0.18s ease;
 }
 
+/* 纯白画廊薄边相纸挂卡 */
 .tja-polaroid-frame {
   position: relative;
-  width: 68px;
+  width: 72px;
   padding: 3.5px 3.5px 6px;
-  border-radius: 6px;
-  background: #fbf7ef;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.35);
+  border-radius: 7px;
+  background: var(--archival-white, #fafaf8);
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.58),
+    0 2px 6px rgba(0, 0, 0, 0.34),
+    0 0 0 1px rgba(255, 255, 255, 0.42);
   transform-origin: bottom center;
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
 }
 
 .tja-photo-marker:hover .tja-polaroid-frame,
 .tja-photo-marker:focus-visible .tja-polaroid-frame {
-  transform: translateY(-3px) scale(1.08);
+  transform: translateY(-4px) scale(1.09);
+  box-shadow:
+    0 16px 36px rgba(0, 0, 0, 0.68),
+    0 0 0 1.5px rgba(255, 255, 255, 0.72);
 }
 
 .tja-photo-marker.tja-is-selected .tja-polaroid-frame {
-  transform: translateY(-4px) scale(1.12);
-  box-shadow: 0 14px 32px rgba(240, 180, 41, 0.55), 0 0 0 2px #f0b429;
+  transform: translateY(-5px) scale(1.13);
+  box-shadow:
+    0 16px 36px rgba(227, 107, 85, 0.44),
+    0 0 0 2px #e36b55;
 }
 
 .tja-photo-marker.tja-is-special .tja-polaroid-frame {
-  box-shadow: 0 10px 26px rgba(240, 180, 41, 0.35), 0 0 0 1.5px rgba(240, 180, 41, 0.9);
+  box-shadow:
+    0 12px 28px rgba(227, 107, 85, 0.28),
+    0 0 0 1.5px rgba(227, 107, 85, 0.85);
 }
 
 .tja-photo-marker.tja-is-farside:hover,
@@ -62,9 +73,9 @@
   position: absolute;
   inset: 0;
   z-index: -1;
-  border-radius: 6px;
-  background: #efe7d8;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  border-radius: 7px;
+  background: #ecece8;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
 }
 
 .tja-polaroid-stack::before {
@@ -78,17 +89,17 @@
 .tja-polaroid-img {
   display: block;
   width: 100%;
-  height: 44px;
-  border-radius: 3.5px;
+  height: 46px;
+  border-radius: 4px;
   object-fit: cover;
-  background: #1a2230;
+  background: #131a26;
   pointer-events: none;
 }
 
 .tja-polaroid-caption {
-  margin-top: 3px;
+  margin-top: 3.5px;
   overflow: hidden;
-  color: #26201a;
+  color: var(--archival-ink, #171b22);
   font-size: 9.5px;
   font-weight: 600;
   line-height: 1.15;
@@ -107,10 +118,10 @@
   min-width: 18px;
   height: 18px;
   padding: 0 4px;
-  border: 1.5px solid #fffaf0;
+  border: 1.5px solid #fafaf8;
   border-radius: 999px;
-  background: #f0b429;
-  color: #16120c;
+  background: #e36b55;
+  color: #fffaf8;
   font-size: 9.5px;
   font-weight: 700;
   line-height: 1;
@@ -128,15 +139,15 @@
   min-width: 22px;
   height: 20px;
   padding: 0 6px;
-  border: 1.5px solid #fffdf8;
+  border: 1.5px solid #fafaf8;
   border-radius: 999px;
-  background: #231f1a;
-  color: #faf6ee;
+  background: #111622;
+  color: #f8fafc;
   font-size: 10px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
   pointer-events: none;
 }
 
@@ -145,8 +156,8 @@
   height: 10px;
   background: linear-gradient(
     to bottom,
-    rgba(251, 247, 239, 0.9),
-    rgba(240, 180, 41, 0.85)
+    rgba(250, 250, 248, 0.92),
+    rgba(227, 107, 85, 0.72)
   );
 }
 
@@ -155,13 +166,13 @@
   height: 8px;
   border: 1.5px solid #ffffff;
   border-radius: 999px;
-  background: #e06247;
-  box-shadow: 0 0 10px rgba(224, 98, 71, 0.9);
+  background: #e36b55;
+  box-shadow: 0 0 12px rgba(227, 107, 85, 0.92);
 }
 
 .tja-photo-marker.tja-is-special .tja-polaroid-anchor {
-  background: #f0b429;
-  box-shadow: 0 0 12px rgba(240, 180, 41, 0.95);
+  background: #e36b55;
+  box-shadow: 0 0 14px rgba(227, 107, 85, 0.98);
 }
 
 /* 极简点模式：圆点严格对齐经纬度，文字标签位于右侧 */
@@ -184,19 +195,19 @@
   height: 14px;
   border: 2px solid #ffffff;
   border-radius: 999px;
-  background: #e06247;
-  color: #18130a;
+  background: #e36b55;
+  color: #fffaf8;
   font-size: 8px;
   line-height: 1;
-  box-shadow: 0 0 12px rgba(224, 98, 71, 0.8);
+  box-shadow: 0 0 12px rgba(227, 107, 85, 0.85);
   transition: transform 0.2s ease;
 }
 
 .tja-pin-dot.tja-is-special {
   width: 18px;
   height: 18px;
-  background: #f0b429;
-  box-shadow: 0 0 16px rgba(240, 180, 41, 0.95);
+  background: #e36b55;
+  box-shadow: 0 0 16px rgba(227, 107, 85, 0.98);
 }
 
 .tja-pin-dot.tja-is-selected,
@@ -209,16 +220,16 @@
   position: absolute;
   top: 50%;
   left: calc(100% + 6px);
-  padding: 2px 7px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  padding: 2.5px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 999px;
-  background: rgba(12, 17, 25, 0.82);
-  color: #f8fafc;
+  background: rgba(10, 14, 22, 0.84);
+  color: #f3f5f9;
   font-size: 11px;
   font-weight: 500;
   line-height: 1.2;
   white-space: nowrap;
   transform: translateY(-50%);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }

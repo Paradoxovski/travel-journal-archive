@@ -1,0 +1,337 @@
+/* 共享单实例 3D 地球封面叠加层：主体 pointer-events: none 让底层地球可直接拖拽旋转 */
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 680;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 0.62s cubic-bezier(0.22, 1, 0.36, 1), transform 0.62s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.overlayHidden {
+  opacity: 0;
+  transform: translateY(-10px);
+  pointer-events: none;
+}
+
+.topScrim {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 54%;
+  background: linear-gradient(
+    180deg,
+    rgba(4, 6, 12, 0.86) 0%,
+    rgba(4, 6, 12, 0.54) 48%,
+    rgba(4, 6, 12, 0) 100%
+  );
+  pointer-events: none;
+}
+
+.bottomScrim {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 28%;
+  background: linear-gradient(
+    0deg,
+    rgba(4, 6, 12, 0.72) 0%,
+    rgba(4, 6, 12, 0) 100%
+  );
+  pointer-events: none;
+}
+
+/* 极简顶栏 */
+.nav {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 24px 36px 0;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: rgba(248, 250, 252, 0.94);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  user-select: none;
+}
+
+.brandDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--vermilion);
+  box-shadow: 0 0 12px rgba(227, 107, 85, 0.9);
+}
+
+.navLinks {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  pointer-events: auto;
+}
+
+.navBtn {
+  padding: 5px 2px;
+  border: none;
+  background: transparent;
+  color: rgba(226, 232, 240, 0.78);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.18s ease;
+}
+
+.navBtn:hover {
+  color: #ffffff;
+}
+
+/* 左上叙事文案区 */
+.editorial {
+  position: relative;
+  z-index: 10;
+  max-width: 540px;
+  padding: 36px 36px 0;
+  margin-bottom: auto;
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(206, 220, 242, 0.68);
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(28px, 4.4vw, 44px);
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: 0.02em;
+  color: #f8fafc;
+  text-shadow: 0 4px 28px rgba(0, 0, 0, 0.55);
+}
+
+.desc {
+  margin: 14px 0 0;
+  max-width: 440px;
+  font-size: 14px;
+  line-height: 1.68;
+  color: rgba(226, 232, 240, 0.78);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.5);
+}
+
+.ctaRow {
+  margin-top: 22px;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  pointer-events: auto;
+}
+
+.enterBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 20px 11px 22px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  background: rgba(248, 250, 252, 0.94);
+  color: #090d16;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.enterBtn:hover {
+  transform: translateY(-1px);
+  background: #ffffff;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+.enterArrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #090d16;
+  color: #f8fafc;
+  font-size: 12px;
+  transition: transform 0.2s ease;
+}
+
+.enterBtn:hover .enterArrow {
+  transform: translateX(2px);
+}
+
+.statMeta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: rgba(226, 232, 240, 0.72);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 底部克制交互提示 */
+.footerHint {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 20px max(24px, env(safe-area-inset-bottom));
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  color: rgba(226, 232, 240, 0.62);
+}
+
+.hintPulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(248, 250, 252, 0.7);
+}
+
+/* 封面内嵌关于浮层 */
+.aboutModal {
+  position: absolute;
+  top: 66px;
+  right: 36px;
+  z-index: 30;
+  width: min(348px, calc(100vw - 32px));
+  padding: 20px;
+  border-radius: 18px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg-strong);
+  box-shadow: var(--shadow-glass);
+  backdrop-filter: blur(26px) saturate(165%);
+  -webkit-backdrop-filter: blur(26px) saturate(165%);
+  color: var(--glass-text);
+  pointer-events: auto;
+}
+
+.aboutHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.aboutTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.aboutClose {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(248, 250, 252, 0.75);
+  font-size: 14px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aboutClose:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.aboutBody {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: rgba(226, 232, 240, 0.78);
+}
+
+.aboutFooter {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: rgba(226, 232, 240, 0.56);
+}
+
+.aboutEnterLink {
+  border: none;
+  background: transparent;
+  color: #f8fafc;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 0;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+@media (max-width: 768px) {
+  .nav {
+    padding: 18px 18px 0;
+  }
+
+  .navLinks {
+    gap: 12px;
+  }
+
+  .hideOnMobile {
+    display: none;
+  }
+
+  .editorial {
+    padding: 24px 18px 0;
+  }
+
+  .title {
+    font-size: 26px;
+  }
+
+  .desc {
+    font-size: 13px;
+    line-height: 1.6;
+  }
+
+  .ctaRow {
+    margin-top: 18px;
+  }
+
+  .aboutModal {
+    top: 58px;
+    right: 16px;
+    left: 16px;
+    width: auto;
+  }
+}
