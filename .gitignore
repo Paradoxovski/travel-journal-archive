@@ -27,3 +27,6 @@ Thumbs.db
 # Supabase CLI 本地临时状态
 supabase/.temp/
 supabase/.branches/
+
+# 本地数据与媒体备份（严禁提交至 Git）
+backups/
