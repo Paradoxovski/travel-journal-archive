@@ -1,6 +1,7 @@
 import {
   Map as MapLibreMap,
   setMaxParallelImageRequests,
+  type CameraOptions,
   type ErrorEvent as MapLibreErrorEvent,
 } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -30,6 +31,9 @@ const MAX_PIXEL_RATIO = 1.75;
 /** 地球慢速自转角速度（度/秒）及生效缩放阈值 */
 const AUTO_ROTATE_DEG_PER_SEC = 3.8;
 const AUTO_ROTATE_MAX_ZOOM = 4.5;
+/** 相机目标状态比对容差（用于跳过已处目标位置时的无效空动画） */
+const CAMERA_ZOOM_EPSILON = 1e-4;
+const CAMERA_ANGLE_EPSILON = 1e-3;
 
 let parallelRequestsConfigured = false;
 
@@ -79,6 +83,8 @@ export class MapController {
   private resizeRafId: number | null = null;
   private spinRafId: number | null = null;
   private lastSpinTimestamp = 0;
+  private isCameraAnimating = false;
+  private hasCameraMoveEndListener = false;
   private canvasEl: HTMLCanvasElement | null = null;
   private reducedMotionQuery: MediaQueryList | null = null;
   private readonly prewarmController = new TilePrewarmController();
@@ -258,6 +264,8 @@ export class MapController {
     if (this.destroyed) {
       return;
     }
+    this.clearCameraAnimationListener();
+    this.isCameraAnimating = false;
     this.stopAutoRotateLoop();
     this.callbacks.onStatusChange?.('error', 'WebGL 图形上下文已丢失，请刷新页面恢复。');
   };
@@ -312,6 +320,57 @@ export class MapController {
     }
   }
 
+  private clearCameraAnimationListener(): void {
+    if (this.hasCameraMoveEndListener && this.map) {
+      this.map.off('moveend', this.handleCameraMoveEnd);
+    }
+    this.hasCameraMoveEndListener = false;
+  }
+
+  private readonly handleCameraMoveEnd = (): void => {
+    this.clearCameraAnimationListener();
+    this.isCameraAnimating = false;
+    if (this.destroyed) {
+      return;
+    }
+    // 相机缓动结束或被外部中断后，按当前最新状态决定是否恢复自动旋转：
+    // 若动画期间用户已拖拽、手动关闭自转、切换至 Mercator 或启用减弱动态，syncAutoRotateLoop 将保持停止
+    this.syncAutoRotateLoop();
+  };
+
+  /**
+   * 协调相机缓动动画与地球自动旋转循环：
+   * - 启动 easeTo 前先暂停 rAF 自转循环（绝不修改用户 isAutoRotateEnabled 设置）
+   * - 复用单一 moveend 监听并在连续动画时先摘除旧监听，防止中止旧动画的同步 moveend 误触发恢复
+   * - 借助已核验的 MapLibre 5.16.0 map.isEasing() 兜底处理同步完成的动画，防止永久暂停
+   */
+  private runCameraTransition(cameraOptions: CameraOptions, duration: number): void {
+    if (this.destroyed || !this.map) {
+      return;
+    }
+
+    if (this.reducedMotion) {
+      this.clearCameraAnimationListener();
+      this.isCameraAnimating = false;
+      this.map.jumpTo(cameraOptions);
+      return;
+    }
+
+    this.clearCameraAnimationListener();
+    this.isCameraAnimating = true;
+    this.stopAutoRotateLoop();
+
+    this.map.easeTo({ ...cameraOptions, duration });
+
+    if (this.map.isEasing()) {
+      this.hasCameraMoveEndListener = true;
+      this.map.on('moveend', this.handleCameraMoveEnd);
+    } else {
+      this.isCameraAnimating = false;
+      this.syncAutoRotateLoop();
+    }
+  }
+
   private syncAutoRotateLoop(): void {
     this.stopAutoRotateLoop();
 
@@ -321,7 +380,8 @@ export class MapController {
       !this.styleLoaded ||
       this.reducedMotion ||
       !this.isAutoRotateEnabled ||
-      this.projection !== 'globe'
+      this.projection !== 'globe' ||
+      this.isCameraAnimating
     ) {
       return;
     }
@@ -334,7 +394,8 @@ export class MapController {
         !this.map ||
         !this.isAutoRotateEnabled ||
         this.reducedMotion ||
-        this.projection !== 'globe'
+        this.projection !== 'globe' ||
+        this.isCameraAnimating
       ) {
         this.spinRafId = null;
         return;
@@ -417,41 +478,61 @@ export class MapController {
     if (this.destroyed || !this.map) {
       return;
     }
-    const targetZoom = Math.min(this.map.getZoom() + 1, MAP_ZOOM_LIMITS.maxZoom);
-    if (this.reducedMotion) {
-      this.map.jumpTo({ zoom: targetZoom });
-    } else {
-      this.map.easeTo({ zoom: targetZoom, duration: 280 });
+    const currentZoom = this.map.getZoom();
+    const targetZoom = Math.min(currentZoom + 1, MAP_ZOOM_LIMITS.maxZoom);
+    if (Math.abs(targetZoom - currentZoom) <= CAMERA_ZOOM_EPSILON) {
+      return;
     }
+    this.runCameraTransition({ zoom: targetZoom }, 280);
   }
 
   zoomOut(): void {
     if (this.destroyed || !this.map) {
       return;
     }
-    const targetZoom = Math.max(this.map.getZoom() - 1, MAP_ZOOM_LIMITS.minZoom);
-    if (this.reducedMotion) {
-      this.map.jumpTo({ zoom: targetZoom });
-    } else {
-      this.map.easeTo({ zoom: targetZoom, duration: 280 });
+    const currentZoom = this.map.getZoom();
+    const targetZoom = Math.max(currentZoom - 1, MAP_ZOOM_LIMITS.minZoom);
+    if (Math.abs(targetZoom - currentZoom) <= CAMERA_ZOOM_EPSILON) {
+      return;
     }
+    this.runCameraTransition({ zoom: targetZoom }, 280);
   }
 
   resetGlobeView(): void {
     if (this.destroyed || !this.map) {
       return;
     }
-    const options = {
-      center: DEFAULT_GLOBE_VIEW.center,
-      zoom: DEFAULT_GLOBE_VIEW.zoom,
-      pitch: DEFAULT_GLOBE_VIEW.pitch,
-      bearing: DEFAULT_GLOBE_VIEW.bearing,
-    };
-    if (this.reducedMotion) {
-      this.map.jumpTo(options);
-    } else {
-      this.map.easeTo({ ...options, duration: 650 });
+    const center = this.map.getCenter();
+    const lngDiff = Math.abs(
+      (((center.lng - DEFAULT_GLOBE_VIEW.center[0] + 540) % 360) - 180)
+    );
+    const latDiff = Math.abs(center.lat - DEFAULT_GLOBE_VIEW.center[1]);
+    const zoomDiff = Math.abs(this.map.getZoom() - DEFAULT_GLOBE_VIEW.zoom);
+    const pitchDiff = Math.abs(this.map.getPitch() - DEFAULT_GLOBE_VIEW.pitch);
+    const bearingDiff = Math.abs(
+      (((this.map.getBearing() - DEFAULT_GLOBE_VIEW.bearing + 540) % 360) - 180)
+    );
+
+    const alreadyAtDefaultView =
+      lngDiff <= CAMERA_ANGLE_EPSILON &&
+      latDiff <= CAMERA_ANGLE_EPSILON &&
+      zoomDiff <= CAMERA_ZOOM_EPSILON &&
+      pitchDiff <= CAMERA_ANGLE_EPSILON &&
+      bearingDiff <= CAMERA_ANGLE_EPSILON;
+
+    if (alreadyAtDefaultView && !this.isCameraAnimating && !this.map.isEasing()) {
+      return;
     }
+
+    this.runCameraTransition(
+      {
+        center: DEFAULT_GLOBE_VIEW.center,
+        zoom: DEFAULT_GLOBE_VIEW.zoom,
+        pitch: DEFAULT_GLOBE_VIEW.pitch,
+        bearing: DEFAULT_GLOBE_VIEW.bearing,
+      },
+      650
+    );
   }
 
   destroy(): void {
@@ -459,8 +540,10 @@ export class MapController {
       return;
     }
     this.destroyed = true;
+    this.isCameraAnimating = false;
 
     this.prewarmController.destroy();
+    this.clearCameraAnimationListener();
     this.stopAutoRotateLoop();
 
     if (this.resizeRafId !== null) {
