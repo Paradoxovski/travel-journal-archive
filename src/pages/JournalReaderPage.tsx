@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { StampBadge } from '../components/StampBadge';
+import { BlockRenderer } from '../features/journals/BlockRenderer';
+import { JournalMetaHeader } from '../features/journals/JournalMetaHeader';
 import { archiveRepository } from '../lib/archive';
 import { useBrowsingStore } from '../stores/useBrowsingStore';
 import type { PublicJournalDetail } from '../types/domain';
@@ -8,8 +9,9 @@ import { resolveDirectReturnLocationId } from '../types/snapshot';
 import styles from './JournalReaderPage.module.css';
 
 /**
- * 全屏纸感手记阅读页（阶段 0 快照往返闭环验证）
+ * 全屏纸感手记阅读页（阶段 1 真实数据接入与可复用正文渲染器）
  * - 支持从地图/目录带快照进入，也支持通过 URL 直链刷新访问
+ * - 区分「未找到/草稿不可见」与「网络/配置读取失败（可重试）」
  * - 点击「返回地图」时：有有效快照直接还原现场；无快照严格按三级回退定位
  */
 export function JournalReaderPage() {
@@ -18,6 +20,8 @@ export function JournalReaderPage() {
   const [journal, setJournal] = useState<PublicJournalDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   const isGlobe = useBrowsingStore((s) => s.isGlobe);
   const peekValidSnapshot = useBrowsingStore((s) => s.peekValidSnapshot);
@@ -27,6 +31,8 @@ export function JournalReaderPage() {
 
   useEffect(() => {
     if (!slug) {
+      setJournal(null);
+      setErrorMsg(null);
       setNotFound(true);
       setLoading(false);
       return;
@@ -35,6 +41,7 @@ export function JournalReaderPage() {
     let cancelled = false;
     setLoading(true);
     setNotFound(false);
+    setErrorMsg(null);
 
     archiveRepository
       .getPublishedJournalBySlug(slug)
@@ -50,10 +57,13 @@ export function JournalReaderPage() {
         }
         setLoading(false);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!cancelled) {
           setJournal(null);
-          setNotFound(true);
+          setNotFound(false);
+          setErrorMsg(
+            error instanceof Error ? error.message : '读取公开手记失败，请稍后重试。'
+          );
           setLoading(false);
         }
       });
@@ -61,7 +71,11 @@ export function JournalReaderPage() {
     return () => {
       cancelled = true;
     };
-  }, [slug]);
+  }, [slug, reloadTick]);
+
+  const handleRetry = useCallback(() => {
+    setReloadTick((t) => t + 1);
+  }, []);
 
   const handleBackToMap = () => {
     const validSnapshot = peekValidSnapshot();
@@ -82,8 +96,6 @@ export function JournalReaderPage() {
       ? '返回地图'
       : '返回平面地图';
 
-  const primaryLocation = journal?.locations[0] ?? null;
-
   return (
     <main className={styles.page}>
       <header className={styles.topbar}>
@@ -98,6 +110,22 @@ export function JournalReaderPage() {
       <div className={styles.scrollArea}>
         {loading ? (
           <div className={styles.notice}>正在展开手记档案…</div>
+        ) : errorMsg ? (
+          <div className={styles.notice} role="alert">
+            <p>{errorMsg}</p>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
+              <button type="button" className={styles.backBtn} onClick={handleRetry}>
+                重新加载
+              </button>
+              <button
+                type="button"
+                className={styles.backBtn}
+                onClick={() => navigate('/')}
+              >
+                返回首页
+              </button>
+            </div>
+          </div>
         ) : notFound || !journal ? (
           <div className={styles.notice}>
             <p>未找到对应的已发布手记，或该内容仍处于草稿状态。</p>
@@ -111,96 +139,8 @@ export function JournalReaderPage() {
           </div>
         ) : (
           <article className={styles.article}>
-            <div className={styles.metaRow}>
-              <div className={styles.metaLeft}>
-                {primaryLocation ? (
-                  <span>
-                    {primaryLocation.country} · {primaryLocation.name}
-                  </span>
-                ) : null}
-                <span>· {journal.travelDate}</span>
-                {journal.tripTitle ? <span>· {journal.tripTitle}</span> : null}
-              </div>
-              <div className={styles.metaLeft}>
-                {journal.nodeType === 'special' ? (
-                  <StampBadge label="★ 特殊记忆手记" variant="special" />
-                ) : (
-                  <StampBadge label="旅行手记" variant="normal" />
-                )}
-                {primaryLocation?.stampCode ? (
-                  <StampBadge label={primaryLocation.stampCode} variant="stamp" />
-                ) : null}
-              </div>
-            </div>
-
-            <h1 className={styles.title}>{journal.title}</h1>
-
-            {journal.displayAuthorLabel ? (
-              <div className={styles.authorRow}>
-                记录者：{journal.displayAuthorLabel}
-              </div>
-            ) : null}
-
-            {journal.subtitle ? (
-              <p className={styles.subtitle}>{journal.subtitle}</p>
-            ) : null}
-
-            <div className={styles.blocks}>
-              {journal.blocks.map((block) => {
-                switch (block.blockType) {
-                  case 'heading':
-                    return block.payload.level === 2 ? (
-                      <h2 key={block.id} className={styles.heading2}>
-                        {block.payload.text}
-                      </h2>
-                    ) : (
-                      <h3 key={block.id} className={styles.heading3}>
-                        {block.payload.text}
-                      </h3>
-                    );
-                  case 'text':
-                    return (
-                      <p key={block.id} className={styles.paragraph}>
-                        {block.payload.content}
-                      </p>
-                    );
-                  case 'image':
-                    return (
-                      <figure key={block.id} className={styles.figure}>
-                        <img
-                          className={styles.figureImg}
-                          src={block.payload.url}
-                          alt={block.payload.caption ?? journal.title}
-                        />
-                        {block.payload.caption ? (
-                          <figcaption className={styles.caption}>
-                            {block.payload.caption}
-                          </figcaption>
-                        ) : null}
-                      </figure>
-                    );
-                  case 'dual_image':
-                    return (
-                      <div key={block.id} className={styles.dualGrid}>
-                        {block.payload.items.map((item) => (
-                          <figure key={item.mediaId} className={styles.figure}>
-                            <img
-                              className={styles.figureImg}
-                              src={item.url}
-                              alt={item.caption ?? journal.title}
-                            />
-                            {item.caption ? (
-                              <figcaption className={styles.caption}>
-                                {item.caption}
-                              </figcaption>
-                            ) : null}
-                          </figure>
-                        ))}
-                      </div>
-                    );
-                }
-              })}
-            </div>
+            <JournalMetaHeader journal={journal} />
+            <BlockRenderer blocks={journal.blocks} journalTitle={journal.title} />
           </article>
         )}
       </div>

@@ -50,6 +50,7 @@ export function MapPage() {
   const [status, setStatus] = useState<MapLifecycleStatus>('initializing');
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [tileNotice, setTileNotice] = useState<string | null>(null);
+  const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [allLocations, setAllLocations] = useState<LocationMapCard[]>([]);
   const [trips, setTrips] = useState<TripWithStops[]>([]);
@@ -106,12 +107,16 @@ export function MapPage() {
         }
         setAllLocations(loadedLocations);
         setTrips(loadedTrips);
+        setArchiveNotice(null);
       })
       .catch((error: unknown) => {
         if (!active) {
           return;
         }
-        console.error('加载公开档案馆模拟数据失败:', error);
+        const message =
+          error instanceof Error ? error.message : '加载公开档案馆数据失败，请稍后重试。';
+        console.error('加载公开档案馆数据失败:', error);
+        setArchiveNotice(message);
       });
 
     return () => {
@@ -350,7 +355,19 @@ export function MapPage() {
         </div>
       ) : null}
 
-      {tileNotice ? (
+      {archiveNotice ? (
+        <div className={styles.tileNotice} role="alert">
+          <span>{archiveNotice}</span>
+          <button
+            type="button"
+            className={styles.tileNoticeClose}
+            onClick={() => setArchiveNotice(null)}
+            aria-label="关闭档案加载提示"
+          >
+            知道了
+          </button>
+        </div>
+      ) : tileNotice ? (
         <div className={styles.tileNotice} role="status" aria-live="polite">
           <span>{tileNotice}</span>
           <button

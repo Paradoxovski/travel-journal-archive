@@ -37,6 +37,10 @@ jobs:
       # 当前 package.json 尚未定义 npm test 脚本；后续接入正式测试脚本后可在此处追加 `npm test`
 
       - name: Build production bundle
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_MEDIA_BUCKET: ${{ vars.VITE_MEDIA_BUCKET || 'journal-media' }}
         run: npm run build
 
       - name: Verify dist output
@@ -101,6 +105,10 @@ jobs:
       # 当前 package.json 尚未定义 npm test 脚本；后续接入正式测试脚本后可在此处追加 `npm test`
 
       - name: Build production bundle
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_MEDIA_BUCKET: ${{ vars.VITE_MEDIA_BUCKET || 'journal-media' }}
         run: npm run build
 
       - name: Verify dist output

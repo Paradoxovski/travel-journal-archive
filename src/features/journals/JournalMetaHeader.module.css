@@ -1,0 +1,44 @@
+.metaHeader {
+  margin-bottom: 24px;
+}
+
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.metaLeft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: #8a7c6b;
+  font-size: 12px;
+}
+
+.title {
+  margin: 0 0 10px;
+  font-family: var(--font-serif);
+  font-size: clamp(26px, 4vw, 36px);
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ink-main);
+  word-break: break-word;
+}
+
+.authorRow {
+  margin-bottom: 12px;
+  color: #7c6d5c;
+  font-size: 12.5px;
+}
+
+.subtitle {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 15px;
+  line-height: 1.7;
+}

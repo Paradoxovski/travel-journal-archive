@@ -23,3 +23,7 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Supabase CLI 本地临时状态
+supabase/.temp/
+supabase/.branches/

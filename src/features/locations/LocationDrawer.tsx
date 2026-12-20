@@ -102,9 +102,15 @@ export function LocationDrawer({
             <div className={styles.coverWrap}>
               <img
                 className={styles.coverImg}
-                src={location.resolvedStorageUrl}
+                src={location.resolvedStorageUrl || '/fallback-cover.svg'}
                 alt={`${location.name}代表照片`}
                 decoding="async"
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  if (!img.src.endsWith('/fallback-cover.svg')) {
+                    img.src = '/fallback-cover.svg';
+                  }
+                }}
               />
               <span className={styles.coordsTag}>
                 {formatWgs84(location.lng, location.lat)}
