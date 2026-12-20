@@ -3,20 +3,32 @@ import { ErrorNotice } from '../components/ErrorNotice';
 import { MapCanvas } from '../features/map/MapCanvas';
 import type {
   MapCanvasHandle,
+  MapInteractionState,
   MapLifecycleStatus,
   MapTileErrorInfo,
 } from '../types/map';
 import styles from './MapPage.module.css';
 
+const INITIAL_INTERACTION_STATE: MapInteractionState = {
+  projection: 'globe',
+  isAutoRotateEnabled: false,
+  reducedMotion: false,
+  layers: {
+    showHybrid: true,
+  },
+};
+
 /**
- * 公开主入口页面（Task 0.1 最小里程碑）
- * 仅负责挂载 3D 卫星地球容器与基础视角控件，不直接引入 maplibre-gl
+ * 公开主入口页面（Task 0.2 阶段：接入基础地图交互控件，不直接引入 maplibre-gl）
  */
 export function MapPage() {
   const mapRef = useRef<MapCanvasHandle | null>(null);
   const [status, setStatus] = useState<MapLifecycleStatus>('initializing');
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [tileNotice, setTileNotice] = useState<string | null>(null);
+  const [interaction, setInteraction] = useState<MapInteractionState>(
+    INITIAL_INTERACTION_STATE
+  );
   const tileErrorCountRef = useRef(0);
   const tileNoticeShownRef = useRef(false);
 
@@ -43,6 +55,26 @@ export function MapPage() {
     setTileNotice(`部分在线卫星底图暂未加载${sourceSuffix}，地球交互仍可正常使用。`);
   }, []);
 
+  const handleInteractionStateChange = useCallback(
+    (nextState: MapInteractionState) => {
+      setInteraction(nextState);
+    },
+    []
+  );
+
+  const handleToggleProjection = useCallback(() => {
+    const nextProjection = interaction.projection === 'globe' ? 'mercator' : 'globe';
+    mapRef.current?.setProjection(nextProjection);
+  }, [interaction.projection]);
+
+  const handleToggleAutoRotate = useCallback(() => {
+    mapRef.current?.setAutoRotate(!interaction.isAutoRotateEnabled);
+  }, [interaction.isAutoRotateEnabled]);
+
+  const handleToggleHybrid = useCallback(() => {
+    mapRef.current?.setHybridLayerVisible(!interaction.layers.showHybrid);
+  }, [interaction.layers.showHybrid]);
+
   const handleReload = useCallback(() => {
     window.location.reload();
   }, []);
@@ -50,6 +82,8 @@ export function MapPage() {
   const isUnavailable = status === 'webgl-unavailable';
   const isError = status === 'error';
   const canInteract = status === 'ready' || status === 'initializing';
+  const isGlobe = interaction.projection === 'globe';
+  const autoRotateDisabled = interaction.reducedMotion || !isGlobe;
 
   return (
     <main className={styles.page}>
@@ -57,11 +91,14 @@ export function MapPage() {
         ref={mapRef}
         onStatusChange={handleStatusChange}
         onTileError={handleTileError}
+        onInteractionStateChange={handleInteractionStateChange}
       />
 
       <header className={styles.brandPill}>
         <span className={styles.brandTitle}>旅行手账档案馆</span>
-        <span className={styles.brandTag}>3D Globe</span>
+        <span className={styles.brandTag}>
+          {isGlobe ? '3D Globe' : '2D Mercator'}
+        </span>
       </header>
 
       {status === 'initializing' ? (
@@ -69,6 +106,56 @@ export function MapPage() {
           <span className={styles.statusDot} />
           <span>正在初始化 3D 地球…</span>
         </div>
+      ) : null}
+
+      {canInteract && status === 'ready' ? (
+        <section className={styles.quickBar} aria-label="基础地图交互控制">
+          <button
+            type="button"
+            className={`${styles.quickBtn} ${isGlobe ? styles.quickBtnActive : ''}`}
+            aria-pressed={isGlobe}
+            aria-label="切换 3D 球体与 2D 平面投影"
+            onClick={handleToggleProjection}
+          >
+            {isGlobe ? '3D 球体' : '2D 平面'}
+          </button>
+
+          <button
+            type="button"
+            className={`${styles.quickBtn} ${
+              interaction.isAutoRotateEnabled ? styles.quickBtnActive : ''
+            }`}
+            aria-pressed={interaction.isAutoRotateEnabled}
+            aria-label="开关地球自转"
+            disabled={autoRotateDisabled}
+            title={
+              interaction.reducedMotion
+                ? '已遵循系统减弱动态设置，停用自动旋转'
+                : !isGlobe
+                  ? '2D 平面模式下不启用地球自转'
+                  : '切换地球慢速自转'
+            }
+            onClick={handleToggleAutoRotate}
+          >
+            {interaction.reducedMotion
+              ? '自转：已停用'
+              : interaction.isAutoRotateEnabled
+                ? '自转：开'
+                : '自转：关'}
+          </button>
+
+          <button
+            type="button"
+            className={`${styles.quickBtn} ${
+              interaction.layers.showHybrid ? styles.quickBtnActive : ''
+            }`}
+            aria-pressed={interaction.layers.showHybrid}
+            aria-label="开关路网与地名标注图层"
+            onClick={handleToggleHybrid}
+          >
+            {interaction.layers.showHybrid ? '标注：开' : '标注：关'}
+          </button>
+        </section>
       ) : null}
 
       {tileNotice && canInteract ? (
@@ -120,7 +207,7 @@ export function MapPage() {
           </div>
 
           <div className={styles.hintPill}>
-            拖拽旋转地球 · 滚轮或双指缩放 · Task 0.1 原型
+            拖拽旋转（自动暂停自转）· 支持 3D/2D 与标注切换 · Task 0.2
           </div>
         </>
       ) : null}

@@ -4,27 +4,43 @@ import {
   type ErrorEvent as MapLibreErrorEvent,
 } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import type { MapLifecycleStatus, MapTileErrorInfo } from '../../types/map';
+import type {
+  MapInteractionState,
+  MapLifecycleStatus,
+  MapProjectionType,
+  MapTileErrorInfo,
+} from '../../types/map';
+import {
+  acquireInstantSatProtocol,
+  releaseInstantSatProtocol,
+} from './instantSatProtocol';
 import {
   createGlobeStyle,
   DEFAULT_GLOBE_VIEW,
   GLOBE_SKY_SPEC,
+  MAP_LAYER_IDS,
   MAP_ZOOM_LIMITS,
 } from './styleConfig';
+import { TilePrewarmController } from './tilePrewarm';
 
 /** 全局并行图片请求上限（仅调用一次；5.16.0 .d.ts 已核验为顶层函数而非 MapOptions 属性） */
 const MAX_PARALLEL_IMAGE_REQUESTS = 24;
 /** 像素比封顶：兼顾清晰度与高 DPI 设备显存占用 */
 const MAX_PIXEL_RATIO = 1.75;
+/** 地球慢速自转角速度（度/秒）及生效缩放阈值 */
+const AUTO_ROTATE_DEG_PER_SEC = 3.8;
+const AUTO_ROTATE_MAX_ZOOM = 4.5;
+
 let parallelRequestsConfigured = false;
 
 export interface MapControllerCallbacks {
   onStatusChange?: (status: MapLifecycleStatus, message?: string) => void;
   onTileError?: (info: MapTileErrorInfo) => void;
+  onInteractionStateChange?: (state: MapInteractionState) => void;
 }
 
-/** 仅在明确支持减少动态偏好时跳过平滑过渡动画 */
-function prefersReducedMotion(): boolean {
+/** 查询当前系统是否启用减弱动态效果偏好 */
+function readReducedMotionPreference(): boolean {
   if (typeof window === 'undefined' || !window.matchMedia) {
     return false;
   }
@@ -53,17 +69,29 @@ function isFatalMapError(event: MapLibreErrorEvent): boolean {
 }
 
 /**
- * MapLibre 3D Globe 生命周期控制器
- * 与 React 彻底解耦，确保单实例创建、命令式控制与完整卸载清理
+ * MapLibre 3D Globe 生命周期与基础交互控制器
+ * - 与 React 彻底解耦，确保单实例创建、命令式控制与完整卸载清理
+ * - 统一管理 instant-sat:// 协议引用、按需预热器、投影切换、自转与图层显隐
  */
 export class MapController {
   private map: MapLibreMap | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private resizeRafId: number | null = null;
+  private spinRafId: number | null = null;
+  private lastSpinTimestamp = 0;
   private canvasEl: HTMLCanvasElement | null = null;
+  private reducedMotionQuery: MediaQueryList | null = null;
+  private readonly prewarmController = new TilePrewarmController();
+  private protocolAcquired = false;
   private destroyed = false;
+  private styleLoaded = false;
   private hasEmittedReady = false;
   private readonly callbacks: MapControllerCallbacks;
+
+  private projection: MapProjectionType = 'globe';
+  private reducedMotion = readReducedMotionPreference();
+  private isAutoRotateEnabled = !this.reducedMotion;
+  private showHybridLayer = true;
 
   constructor(container: HTMLElement, callbacks: MapControllerCallbacks = {}) {
     this.callbacks = callbacks;
@@ -74,23 +102,35 @@ export class MapController {
       parallelRequestsConfigured = true;
     }
 
+    // 先以引用计数安全获取 instant-sat:// 协议，再初始化 MapLibre 实例
+    acquireInstantSatProtocol();
+    this.protocolAcquired = true;
+
     const pixelRatio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
 
-    const map = new MapLibreMap({
-      container,
-      center: DEFAULT_GLOBE_VIEW.center,
-      zoom: DEFAULT_GLOBE_VIEW.zoom,
-      minZoom: MAP_ZOOM_LIMITS.minZoom,
-      maxZoom: MAP_ZOOM_LIMITS.maxZoom,
-      pitch: DEFAULT_GLOBE_VIEW.pitch,
-      bearing: DEFAULT_GLOBE_VIEW.bearing,
-      pixelRatio,
-      fadeDuration: 60,
-      refreshExpiredTiles: false,
-      maxTileCacheSize: 512,
-      attributionControl: { compact: true },
-      style: createGlobeStyle(),
-    });
+    let map: MapLibreMap;
+    try {
+      map = new MapLibreMap({
+        container,
+        center: DEFAULT_GLOBE_VIEW.center,
+        zoom: DEFAULT_GLOBE_VIEW.zoom,
+        minZoom: MAP_ZOOM_LIMITS.minZoom,
+        maxZoom: MAP_ZOOM_LIMITS.maxZoom,
+        pitch: DEFAULT_GLOBE_VIEW.pitch,
+        bearing: DEFAULT_GLOBE_VIEW.bearing,
+        pixelRatio,
+        fadeDuration: 60,
+        refreshExpiredTiles: false,
+        maxTileCacheSize: 512,
+        attributionControl: { compact: true },
+        style: createGlobeStyle(),
+      });
+    } catch (error) {
+      // 实例化失败时立刻释放已获取的协议引用，避免计数泄漏
+      releaseInstantSatProtocol();
+      this.protocolAcquired = false;
+      throw error;
+    }
 
     this.map = map;
     this.canvasEl = map.getCanvas();
@@ -98,7 +138,20 @@ export class MapController {
     map.on('style.load', this.handleStyleLoad);
     map.on('load', this.handleMapLoad);
     map.on('error', this.handleMapError);
+    map.on('dragstart', this.handleUserInteraction);
+    map.on('mousedown', this.handleUserInteraction);
+    map.on('touchstart', this.handleUserInteraction);
+    map.on('wheel', this.handleUserInteraction);
     this.canvasEl.addEventListener('webglcontextlost', this.handleContextLost, false);
+
+    if (typeof window !== 'undefined' && window.matchMedia) {
+      this.reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      this.reducedMotion = this.reducedMotionQuery.matches;
+      if (this.reducedMotion) {
+        this.isAutoRotateEnabled = false;
+      }
+      this.reducedMotionQuery.addEventListener('change', this.handleReducedMotionChange);
+    }
 
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => {
@@ -106,14 +159,36 @@ export class MapController {
       });
       this.resizeObserver.observe(container);
     }
+
+    this.emitInteractionState();
+  }
+
+  getInteractionState(): MapInteractionState {
+    return {
+      projection: this.projection,
+      isAutoRotateEnabled: this.isAutoRotateEnabled,
+      reducedMotion: this.reducedMotion,
+      layers: {
+        showHybrid: this.showHybridLayer,
+      },
+    };
+  }
+
+  private emitInteractionState(): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.callbacks.onInteractionStateChange?.(this.getInteractionState());
   }
 
   private readonly handleStyleLoad = (): void => {
     if (this.destroyed || !this.map) {
       return;
     }
-    this.map.setProjection({ type: 'globe' });
-    this.map.setSky(GLOBE_SKY_SPEC);
+    this.styleLoaded = true;
+    this.applyProjectionToMap();
+    this.applyHybridVisibilityToMap();
+    this.syncAutoRotateLoop();
     this.markReady();
   };
 
@@ -135,7 +210,7 @@ export class MapController {
     const message = event.error?.message ?? '地图资源加载异常';
     const lowerMessage = message.toLowerCase();
 
-    // 忽略因缩放/拖拽或 StrictMode 卸载取消请求而触发的正常中止错误
+    // 忽略因缩放/拖拽、按需预热取消或 StrictMode 卸载触发的正常中止错误
     if (
       errorName === 'aborterror' ||
       lowerMessage.includes('abort') ||
@@ -156,11 +231,34 @@ export class MapController {
     });
   };
 
+  private readonly handleUserInteraction = (): void => {
+    if (this.destroyed || !this.isAutoRotateEnabled) {
+      return;
+    }
+    // 用户拖拽、按压或滚轮缩放时立即暂停自转并通知 UI 同步状态
+    this.isAutoRotateEnabled = false;
+    this.stopAutoRotateLoop();
+    this.emitInteractionState();
+  };
+
+  private readonly handleReducedMotionChange = (event: MediaQueryListEvent): void => {
+    if (this.destroyed) {
+      return;
+    }
+    this.reducedMotion = event.matches;
+    if (this.reducedMotion && this.isAutoRotateEnabled) {
+      this.isAutoRotateEnabled = false;
+      this.stopAutoRotateLoop();
+    }
+    this.emitInteractionState();
+  };
+
   private readonly handleContextLost = (event: Event): void => {
     event.preventDefault();
     if (this.destroyed) {
       return;
     }
+    this.stopAutoRotateLoop();
     this.callbacks.onStatusChange?.('error', 'WebGL 图形上下文已丢失，请刷新页面恢复。');
   };
 
@@ -184,12 +282,143 @@ export class MapController {
     });
   }
 
+  private applyProjectionToMap(): void {
+    if (this.destroyed || !this.map || !this.styleLoaded) {
+      return;
+    }
+    this.map.setProjection({ type: this.projection });
+    if (this.projection === 'globe') {
+      this.map.setSky(GLOBE_SKY_SPEC);
+    }
+  }
+
+  private applyHybridVisibilityToMap(): void {
+    if (this.destroyed || !this.map || !this.styleLoaded) {
+      return;
+    }
+    const visibility = this.showHybridLayer ? 'visible' : 'none';
+    if (this.map.getLayer(MAP_LAYER_IDS.roads)) {
+      this.map.setLayoutProperty(MAP_LAYER_IDS.roads, 'visibility', visibility);
+    }
+    if (this.map.getLayer(MAP_LAYER_IDS.labels)) {
+      this.map.setLayoutProperty(MAP_LAYER_IDS.labels, 'visibility', visibility);
+    }
+  }
+
+  private stopAutoRotateLoop(): void {
+    if (this.spinRafId !== null) {
+      window.cancelAnimationFrame(this.spinRafId);
+      this.spinRafId = null;
+    }
+  }
+
+  private syncAutoRotateLoop(): void {
+    this.stopAutoRotateLoop();
+
+    if (
+      this.destroyed ||
+      !this.map ||
+      !this.styleLoaded ||
+      this.reducedMotion ||
+      !this.isAutoRotateEnabled ||
+      this.projection !== 'globe'
+    ) {
+      return;
+    }
+
+    this.lastSpinTimestamp = performance.now();
+
+    const step = (now: number) => {
+      if (
+        this.destroyed ||
+        !this.map ||
+        !this.isAutoRotateEnabled ||
+        this.reducedMotion ||
+        this.projection !== 'globe'
+      ) {
+        this.spinRafId = null;
+        return;
+      }
+
+      const dt = Math.min(Math.max((now - this.lastSpinTimestamp) / 1000, 0), 0.1);
+      this.lastSpinTimestamp = now;
+
+      if (this.map.getZoom() < AUTO_ROTATE_MAX_ZOOM) {
+        const center = this.map.getCenter();
+        const nextLng = ((center.lng + dt * AUTO_ROTATE_DEG_PER_SEC + 180) % 360) - 180;
+        this.map.jumpTo({ center: [nextLng, center.lat] });
+      }
+
+      this.spinRafId = window.requestAnimationFrame(step);
+    };
+
+    this.spinRafId = window.requestAnimationFrame(step);
+  }
+
+  /** 在 Globe 与 Mercator 之间原地切换投影，不重建样式 */
+  setProjection(nextProjection: MapProjectionType): void {
+    if (this.destroyed || this.projection === nextProjection) {
+      return;
+    }
+    this.projection = nextProjection;
+    if (nextProjection === 'mercator' && this.isAutoRotateEnabled) {
+      // 切换至 2D 平面投影时自动暂停地球自转，保持状态一致
+      this.isAutoRotateEnabled = false;
+      this.stopAutoRotateLoop();
+    }
+    this.applyProjectionToMap();
+    this.syncAutoRotateLoop();
+    this.emitInteractionState();
+  }
+
+  /** 控制地球慢速自转开关（严格遵守 prefers-reduced-motion 与 Globe 投影前提） */
+  setAutoRotate(enabled: boolean): void {
+    if (this.destroyed) {
+      return;
+    }
+    if (enabled && (this.reducedMotion || this.projection !== 'globe')) {
+      this.isAutoRotateEnabled = false;
+      this.stopAutoRotateLoop();
+      this.emitInteractionState();
+      return;
+    }
+    if (this.isAutoRotateEnabled === enabled) {
+      return;
+    }
+    this.isAutoRotateEnabled = enabled;
+    this.syncAutoRotateLoop();
+    this.emitInteractionState();
+  }
+
+  /** 通过 setLayoutProperty 原地切换路网与地名标注显隐，绝不重建样式 */
+  setHybridLayerVisible(visible: boolean): void {
+    if (this.destroyed || this.showHybridLayer === visible) {
+      return;
+    }
+    this.showHybridLayer = visible;
+    this.applyHybridVisibilityToMap();
+    this.emitInteractionState();
+  }
+
+  /** 按需预热指定坐标周边 Z6–Z7 瓦片（仅由交互触发，初始化阶段绝不调用） */
+  prewarmAt(lng: number, lat: number): void {
+    if (this.destroyed) {
+      return;
+    }
+    void this.prewarmController.prewarmAt(lng, lat);
+  }
+
+  /** 取消当前尚未完成的预热任务 */
+  cancelPrewarm(): void {
+    this.prewarmController.cancel();
+  }
+
   zoomIn(): void {
     if (this.destroyed || !this.map) {
       return;
     }
     const targetZoom = Math.min(this.map.getZoom() + 1, MAP_ZOOM_LIMITS.maxZoom);
-    if (prefersReducedMotion()) {
+    if (this.reducedMotion) {
       this.map.jumpTo({ zoom: targetZoom });
     } else {
       this.map.easeTo({ zoom: targetZoom, duration: 280 });
@@ -201,7 +430,7 @@ export class MapController {
       return;
     }
     const targetZoom = Math.max(this.map.getZoom() - 1, MAP_ZOOM_LIMITS.minZoom);
-    if (prefersReducedMotion()) {
+    if (this.reducedMotion) {
       this.map.jumpTo({ zoom: targetZoom });
     } else {
       this.map.easeTo({ zoom: targetZoom, duration: 280 });
@@ -218,7 +447,7 @@ export class MapController {
       pitch: DEFAULT_GLOBE_VIEW.pitch,
       bearing: DEFAULT_GLOBE_VIEW.bearing,
     };
-    if (prefersReducedMotion()) {
+    if (this.reducedMotion) {
       this.map.jumpTo(options);
     } else {
       this.map.easeTo({ ...options, duration: 650 });
@@ -231,6 +460,9 @@ export class MapController {
     }
     this.destroyed = true;
 
+    this.prewarmController.destroy();
+    this.stopAutoRotateLoop();
+
     if (this.resizeRafId !== null) {
       window.cancelAnimationFrame(this.resizeRafId);
       this.resizeRafId = null;
@@ -239,6 +471,14 @@ export class MapController {
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;
+    }
+
+    if (this.reducedMotionQuery) {
+      this.reducedMotionQuery.removeEventListener(
+        'change',
+        this.handleReducedMotionChange
+      );
+      this.reducedMotionQuery = null;
     }
 
     if (this.canvasEl) {
@@ -250,8 +490,18 @@ export class MapController {
       this.map.off('style.load', this.handleStyleLoad);
       this.map.off('load', this.handleMapLoad);
       this.map.off('error', this.handleMapError);
+      this.map.off('dragstart', this.handleUserInteraction);
+      this.map.off('mousedown', this.handleUserInteraction);
+      this.map.off('touchstart', this.handleUserInteraction);
+      this.map.off('wheel', this.handleUserInteraction);
       this.map.remove();
       this.map = null;
+    }
+
+    // 先完成 map.remove() 再释放协议引用，避免销毁瞬间回调异常
+    if (this.protocolAcquired) {
+      releaseInstantSatProtocol();
+      this.protocolAcquired = false;
     }
   }
 }
