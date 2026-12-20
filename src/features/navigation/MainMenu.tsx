@@ -1,5 +1,7 @@
 import { useEffect, useId } from 'react';
+import { Link } from 'react-router-dom';
 import { GlassMenuButton } from '../../components/GlassMenuButton';
+import { useAuthStore } from '../../stores/useAuthStore';
 import type { LocationMapCard, TripWithStops } from '../../types/domain';
 import type { MapActiveLayersSnapshot } from '../../types/snapshot';
 import styles from './MainMenu.module.css';
@@ -91,6 +93,7 @@ export function MainMenu({
   onSelectLocation,
 }: MainMenuProps) {
   const panelId = useId();
+  const isAdmin = useAuthStore((s) => s.isAdmin);
 
   useEffect(() => {
     if (!open) {
@@ -264,12 +267,26 @@ export function MainMenu({
           </div>
         </section>
 
-        {/* 后续功能扩展预留（阶段 4 内容发现 / 时间探索 / 阶段 2 管理入口） */}
-        <section className={styles.group}>
-          <p className={styles.futureNote}>
-            搜索、时间线筛选、关于档案馆及管理员入口将按 V1.1.1 阶段规划陆续接入。
-          </p>
-        </section>
+        {/* 阶段 2：仅当服务端探测为管理员时展示后台入口（前端隐藏仅作体验引导） */}
+        {isAdmin ? (
+          <section className={styles.group}>
+            <div className={styles.groupLabel}>管理后台 · Admin</div>
+            <Link
+              to="/admin"
+              className={styles.tripChip}
+              style={{ display: 'inline-flex', textDecoration: 'none' }}
+              onClick={onClose}
+            >
+              进入管理后台 →
+            </Link>
+          </section>
+        ) : (
+          <section className={styles.group}>
+            <p className={styles.futureNote}>
+              搜索、时间线筛选与关于档案馆将按 V1.1.1 阶段规划陆续接入。
+            </p>
+          </section>
+        )}
       </nav>
     </div>
   );

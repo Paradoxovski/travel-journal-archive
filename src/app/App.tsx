@@ -1,5 +1,6 @@
-import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react';
 import { ErrorNotice } from '../components/ErrorNotice';
+import { useAuthStore } from '../stores/useAuthStore';
 import { AppRouter } from './router';
 
 interface ErrorBoundaryState {
@@ -43,8 +44,12 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
   }
 }
 
-/** 应用根组件 */
+/** 应用根组件：挂载时初始化 Supabase Auth 会话派生监听 */
 export function App() {
+  useEffect(() => {
+    return useAuthStore.getState().initAuth();
+  }, []);
+
   return (
     <AppErrorBoundary>
       <AppRouter />

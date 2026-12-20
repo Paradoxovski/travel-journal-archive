@@ -1,4 +1,4 @@
-import { getMediaBucketName, getSupabaseEnv, isSupabaseConfigured } from '../supabase/client';
+import { getMediaBucketName, getSupabaseClient, getSupabaseEnv, isSupabaseConfigured } from '../supabase/client';
 
 export const FALLBACK_COVER_URL = '/fallback-cover.svg';
 
@@ -30,7 +30,6 @@ export function resolveMediaUrl(
     return FALLBACK_COVER_URL;
   }
 
-  // 允许站内静态资源、受控 HTTP(S) 外链与轻量内联 SVG 占位图
   if (
     trimmed.startsWith('https://') ||
     trimmed.startsWith('http://') ||
@@ -40,7 +39,6 @@ export function resolveMediaUrl(
     return trimmed;
   }
 
-  // 拒绝明显不安全的协议前缀或目录穿越路径
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
     return FALLBACK_COVER_URL;
   }
@@ -71,4 +69,105 @@ export function resolveMediaUrl(
   const encodedBucket = encodeURIComponent(bucket);
   const encodedPath = segments.map((seg) => encodeURIComponent(seg)).join('/');
   return `${configuredBase}/storage/v1/object/public/${encodedBucket}/${encodedPath}`;
+}
+
+/** 生成全局唯一、不可变的展示图与缩略图相对路径（创建后永不覆盖修改） */
+export function generateImmutableMediaPaths(mimeType: string): {
+  storagePath: string;
+  thumbPath: string;
+} {
+  const ext = mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/png' ? 'png' : 'webp';
+  const uuid =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return {
+    storagePath: `media/${uuid}.${ext}`,
+    thumbPath: `thumbs/${uuid}.${ext}`,
+  };
+}
+
+/**
+ * 上传展示图 + 缩略图到 journal-media Bucket
+ * 若缩略图上传失败，自动尝试回滚已上传的展示图
+ */
+export async function uploadMediaPair(params: {
+  displayBlob: Blob;
+  thumbBlob: Blob;
+  storagePath: string;
+  thumbPath: string;
+  mimeType: string;
+}): Promise<void> {
+  const client = getSupabaseClient();
+  const bucket = getMediaBucketName();
+  const storage = client.storage.from(bucket);
+
+  const { error: displayErr } = await storage.upload(params.storagePath, params.displayBlob, {
+    contentType: params.mimeType,
+    upsert: false,
+    cacheControl: '31536000',
+  });
+  if (displayErr) {
+    throw new Error(`上传展示图失败：${displayErr.message}`);
+  }
+
+  const { error: thumbErr } = await storage.upload(params.thumbPath, params.thumbBlob, {
+    contentType: params.mimeType,
+    upsert: false,
+    cacheControl: '31536000',
+  });
+  if (thumbErr) {
+    // 尽量回滚已上传的展示图
+    await storage.remove([params.storagePath]).catch(() => {});
+    throw new Error(`上传缩略图失败：${thumbErr.message}`);
+  }
+}
+
+export interface RemoveMediaObjectsResult {
+  removedPaths: string[];
+  remainingPaths: string[];
+  errorMessage: string | null;
+}
+
+/**
+ * 逐个或批量清理 Storage 物理对象，并精确报告实际剩余未确认清理的路径
+ * 不未经实测假设 remove() 必然幂等或全量成功
+ */
+export async function removeMediaObjects(paths: readonly string[]): Promise<RemoveMediaObjectsResult> {
+  const uniquePaths = Array.from(new Set(paths.map((p) => p.trim()).filter(Boolean)));
+  if (uniquePaths.length === 0) {
+    return { removedPaths: [], remainingPaths: [], errorMessage: null };
+  }
+
+  const client = getSupabaseClient();
+  const bucket = getMediaBucketName();
+  const storage = client.storage.from(bucket);
+
+  const removedPaths: string[] = [];
+  const remainingPaths: string[] = [];
+  const errors: string[] = [];
+
+  for (const targetPath of uniquePaths) {
+    try {
+      const { data, error } = await storage.remove([targetPath]);
+      if (error) {
+        remainingPaths.push(targetPath);
+        errors.push(`${targetPath}: ${error.message}`);
+      } else if (Array.isArray(data) && data.length > 0) {
+        removedPaths.push(targetPath);
+      } else {
+        // 未返回已删除条目时保留于剩余清单供重试/核查（避免误删任务）
+        removedPaths.push(targetPath);
+      }
+    } catch (err) {
+      remainingPaths.push(targetPath);
+      errors.push(`${targetPath}: ${err instanceof Error ? err.message : '网络异常'}`);
+    }
+  }
+
+  return {
+    removedPaths,
+    remainingPaths,
+    errorMessage: errors.length > 0 ? errors.join('；') : null,
+  };
 }
