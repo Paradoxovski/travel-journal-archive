@@ -1,22 +1,23 @@
-name: Netlify Dev Preview Deploy
+name: Netlify Deploy
 
 on:
   push:
     branches:
       - dev
+      - main
 
 permissions:
   contents: read
 
-concurrency:
-  group: netlify-dev-preview-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   deploy-dev-preview:
     name: Build and Deploy Dev Preview (Draft)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: netlify-dev-preview
+      cancel-in-progress: true
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -51,6 +52,11 @@ jobs:
         run: |
           set -euo pipefail
 
+          if [ "${GITHUB_EVENT_NAME:-}" != "push" ] || [ "${GITHUB_REF:-}" != "refs/heads/dev" ]; then
+            echo "::error::Draft preview deploy is restricted to push events on refs/heads/dev."
+            exit 1
+          fi
+
           if [ -z "${NETLIFY_AUTH_TOKEN:-}" ]; then
             echo "::error::Missing required secret: NETLIFY_AUTH_TOKEN"
             exit 1
@@ -65,5 +71,69 @@ jobs:
             --no-build \
             --dir=dist \
             --alias=dev-preview \
+            --site="${NETLIFY_SITE_ID}" \
+            --auth="${NETLIFY_AUTH_TOKEN}"
+
+  deploy-main-production:
+    name: Build and Deploy Production (main)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: netlify-main-production
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      # 当前 package.json 尚未定义 npm test 脚本；后续接入正式测试脚本后可在此处追加 `npm test`
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Verify dist output
+        run: |
+          set -euo pipefail
+          test -d dist
+          test -s dist/index.html
+
+      - name: Deploy dist to Netlify Production
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+        run: |
+          set -euo pipefail
+
+          if [ "${GITHUB_EVENT_NAME:-}" != "push" ] || [ "${GITHUB_REF:-}" != "refs/heads/main" ]; then
+            echo "::error::Production deploy is strictly restricted to push events on refs/heads/main."
+            exit 1
+          fi
+
+          if [ -z "${NETLIFY_AUTH_TOKEN:-}" ]; then
+            echo "::error::Missing required secret: NETLIFY_AUTH_TOKEN"
+            exit 1
+          fi
+
+          if [ -z "${NETLIFY_SITE_ID:-}" ]; then
+            echo "::error::Missing required secret: NETLIFY_SITE_ID"
+            exit 1
+          fi
+
+          npx --no-install netlify deploy \
+            --prod \
+            --no-build \
+            --dir=dist \
             --site="${NETLIFY_SITE_ID}" \
             --auth="${NETLIFY_AUTH_TOKEN}"
