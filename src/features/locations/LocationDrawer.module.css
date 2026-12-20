@@ -1,0 +1,98 @@
+.profileSection {
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--paper-border);
+}
+
+.badgeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 34px;
+  margin-bottom: 12px;
+}
+
+.coverWrap {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--paper-border);
+  border-radius: 12px;
+  aspect-ratio: 4 / 3;
+  background: #e9e0d0;
+  margin-bottom: 12px;
+  box-shadow: 0 3px 10px rgba(35, 31, 26, 0.08);
+}
+
+.coverImg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.coordsTag {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(35, 31, 26, 0.68);
+  color: rgba(250, 246, 238, 0.94);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+}
+
+.regionMeta {
+  margin-bottom: 4px;
+  color: #8a7c6b;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.locationTitle {
+  margin: 0 0 8px;
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ink-main);
+}
+
+.description {
+  margin: 0;
+  color: #5c5146;
+  font-size: 12.5px;
+  line-height: 1.62;
+}
+
+.journalsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.sectionLabel {
+  color: #7c6d5c;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.journalCount {
+  color: var(--rust);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.errorBox {
+  padding: 12px;
+  border: 1px solid rgba(169, 82, 59, 0.3);
+  border-radius: 10px;
+  background: rgba(169, 82, 59, 0.08);
+  color: var(--rust);
+  font-size: 12px;
+  line-height: 1.5;
+}

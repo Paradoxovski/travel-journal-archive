@@ -47,12 +47,12 @@
 .statusPill {
   position: absolute;
   top: 16px;
-  right: 16px;
+  right: 74px;
   z-index: var(--z-hud);
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  max-width: min(320px, calc(100vw - 32px));
+  max-width: min(280px, calc(100vw - 110px));
   padding: 7px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--glass-border);
@@ -73,56 +73,9 @@
   flex-shrink: 0;
 }
 
-.quickBar {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-  z-index: var(--z-hud);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--glass-border);
-  background: var(--glass-bg);
-  box-shadow: var(--shadow-glass);
-  backdrop-filter: blur(14px) saturate(150%);
-  -webkit-backdrop-filter: blur(14px) saturate(150%);
-}
-
-.quickBtn {
-  height: 30px;
-  padding: 0 11px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--glass-text-muted);
-  font-size: 11.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
-}
-
-.quickBtn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.16);
-  color: var(--glass-text);
-}
-
-.quickBtnActive {
-  background: rgba(240, 180, 41, 0.2);
-  border-color: rgba(240, 180, 41, 0.55);
-  color: #ffe39a;
-}
-
-.quickBtn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .tileNotice {
   position: absolute;
-  top: 60px;
+  top: 64px;
   left: 50%;
   transform: translateX(-50%);
   z-index: var(--z-hud);
@@ -153,7 +106,7 @@
 
 .controls {
   position: absolute;
-  bottom: 28px;
+  bottom: 24px;
   left: 16px;
   z-index: var(--z-hud);
   display: flex;
@@ -167,6 +120,12 @@
   box-shadow: var(--shadow-glass);
   backdrop-filter: blur(14px) saturate(150%);
   -webkit-backdrop-filter: blur(14px) saturate(150%);
+  transition: opacity 0.2s ease;
+}
+
+/* 桌面端地点抽屉展开时位于左侧，将缩放控制条移至右侧避免遮挡 */
+.controlsShifted {
+  left: 394px;
 }
 
 .controlBtn {
@@ -204,76 +163,9 @@
   background: rgba(255, 255, 255, 0.16);
 }
 
-.selectionChip {
-  position: absolute;
-  bottom: 28px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: var(--z-hud);
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: min(420px, calc(100vw - 116px));
-  padding: 7px 12px 7px 14px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--paper-border);
-  background: var(--paper-card);
-  color: var(--ink-main);
-  box-shadow: var(--shadow-paper);
-  font-size: 12px;
-  line-height: 1.25;
-}
-
-.selectionDot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--coral);
-  flex-shrink: 0;
-}
-
-.selectionDotSpecial {
-  background: var(--gold);
-}
-
-.selectionName {
-  font-family: var(--font-serif);
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.selectionMeta {
-  color: var(--ink-muted);
-  font-size: 11px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.selectionClose {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: rgba(35, 31, 26, 0.08);
-  color: var(--ink-muted);
-  font-size: 11px;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.selectionClose:hover {
-  background: rgba(35, 31, 26, 0.16);
-  color: var(--ink-main);
-}
-
 .hintPill {
   position: absolute;
-  bottom: 28px;
+  bottom: 26px;
   left: 50%;
   transform: translateX(-50%);
   z-index: var(--z-hud);
@@ -291,7 +183,7 @@
   user-select: none;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 768px) {
   .brandPill {
     top: 12px;
     left: 12px;
@@ -303,41 +195,19 @@
   }
 
   .statusPill {
-    top: 12px;
-    right: 12px;
-    padding: 6px 10px;
-  }
-
-  .quickBar {
-    top: 56px;
+    top: 52px;
     left: 12px;
-    right: 12px;
-    flex-wrap: wrap;
-    border-radius: 14px;
-    gap: 4px;
-    padding: 4px;
-  }
-
-  .quickBtn {
-    height: 28px;
-    padding: 0 9px;
-    font-size: 11px;
-  }
-
-  .tileNotice {
-    top: 130px;
-  }
-
-  .selectionChip {
-    bottom: 34px;
-    max-width: calc(100vw - 120px);
-    padding: 6px 10px 6px 12px;
-    font-size: 11.5px;
+    right: auto;
   }
 
   .controls {
-    bottom: 34px;
+    bottom: 22px;
     left: 12px;
+  }
+
+  .controlsShifted {
+    opacity: 0;
+    pointer-events: none;
   }
 
   .hintPill {

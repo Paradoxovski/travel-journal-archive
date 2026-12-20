@@ -1,4 +1,9 @@
-import type { LocationMapCard, TripWithStops } from '../../types/domain';
+import type {
+  LocationMapCard,
+  PublicJournalDetail,
+  PublicJournalSummary,
+  TripWithStops,
+} from '../../types/domain';
 
 /**
  * 公开档案馆只读数据访问接口（阶段 0 Mock 与阶段 1+ Supabase 共享契约）
@@ -12,4 +17,10 @@ export interface PublicArchiveRepository {
    * 传入 tripId 时仅返回关联该已发布旅程的地点挂卡
    */
   listLocationMapCards(tripId?: string | null): Promise<LocationMapCard[]>;
+  /** 读取指定地点关联的全部已发布手记（按 travelDate DESC, publishedAt DESC, id ASC 排序） */
+  listPublishedJournalsByLocation(
+    locationId: string
+  ): Promise<PublicJournalSummary[]>;
+  /** 根据 slug 读取单篇已发布手记详情（含关联地点与 4 类正文块） */
+  getPublishedJournalBySlug(slug: string): Promise<PublicJournalDetail | null>;
 }

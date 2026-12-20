@@ -1,0 +1,230 @@
+/* 无 WebGL 降级档案目录：纯暖米白纸质档案风格，零 MapLibre 依赖 */
+
+.page {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 100dvh;
+  overflow-y: auto;
+  background-color: var(--paper-card);
+  background-image: radial-gradient(rgba(110, 95, 75, 0.06) 1px, transparent 0);
+  background-size: 16px 16px;
+  color: var(--ink-main);
+}
+
+.container {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 28px 20px 64px;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding-bottom: 18px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--paper-border);
+}
+
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--ink-main);
+}
+
+.subtitle {
+  margin: 8px 0 0;
+  max-width: 680px;
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.filterRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+
+.filterBtn {
+  padding: 6px 14px;
+  border: 1px solid var(--paper-border);
+  border-radius: 999px;
+  background: rgba(255, 253, 248, 0.9);
+  color: #4b4036;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.filterBtn:hover {
+  border-color: #c9b597;
+  background: #f2e9da;
+}
+
+.filterBtnActive {
+  border-color: var(--ink-main);
+  background: var(--ink-main);
+  color: var(--paper-card);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 18px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--paper-border);
+  border-radius: 16px;
+  background: rgba(255, 253, 248, 0.96);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(35, 31, 26, 0.06);
+  transition: transform 0.18s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.card:hover {
+  transform: translateY(-2px);
+  border-color: #b99b73;
+  box-shadow: 0 12px 26px rgba(35, 31, 26, 0.1);
+}
+
+.cardSpecial {
+  border-color: rgba(240, 180, 41, 0.65);
+}
+
+.coverWrap {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: #e9e0d0;
+}
+
+.coverImg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.badgesTop {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.countPill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(35, 31, 26, 0.8);
+  color: #faf6ee;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.specialPill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--gold);
+  color: #16120c;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cardBody {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 15px 16px;
+}
+
+.metaRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #8a7c6b;
+  font-size: 11px;
+}
+
+.cardTitle {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink-main);
+}
+
+.cardDesc {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.cardAction {
+  margin-top: auto;
+  padding-top: 8px;
+  color: var(--rust);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-notice) - 1);
+  border: none;
+  padding: 0;
+  background: rgba(35, 31, 26, 0.34);
+  cursor: pointer;
+}
+
+.empty {
+  padding: 40px 18px;
+  border: 1px dashed var(--paper-border);
+  border-radius: 16px;
+  text-align: center;
+  color: var(--ink-muted);
+  font-size: 13.5px;
+}
+
+@media (max-width: 640px) {
+  .container {
+    padding: 20px 14px 48px;
+  }
+
+  .title {
+    font-size: 22px;
+  }
+}

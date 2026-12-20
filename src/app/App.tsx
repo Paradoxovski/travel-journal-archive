@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { ErrorNotice } from '../components/ErrorNotice';
-import { MapPage } from '../pages/MapPage';
+import { AppRouter } from './router';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -43,11 +43,11 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
   }
 }
 
-/** 应用根组件：Task 0.1 阶段直接挂载公开 MapPage */
+/** 应用根组件 */
 export function App() {
   return (
     <AppErrorBoundary>
-      <MapPage />
+      <AppRouter />
     </AppErrorBoundary>
   );
 }

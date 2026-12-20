@@ -1,46 +1,98 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ErrorNotice } from '../components/ErrorNotice';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { ArchivalDirectory } from '../features/archive/ArchivalDirectory';
+import { LocationDrawer } from '../features/locations/LocationDrawer';
 import { MapCanvas } from '../features/map/MapCanvas';
+import { MainMenu } from '../features/navigation/MainMenu';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { archiveRepository } from '../lib/archive';
-import type { LocationMapCard, TripWithStops } from '../types/domain';
+import { useBrowsingStore } from '../stores/useBrowsingStore';
+import type {
+  LocationMapCard,
+  PublicJournalSummary,
+  TripWithStops,
+} from '../types/domain';
 import type {
   MapCanvasHandle,
   MapInteractionState,
   MapLifecycleStatus,
   MapTileErrorInfo,
 } from '../types/map';
+import type { MapBrowsingSnapshot } from '../types/snapshot';
 import styles from './MapPage.module.css';
 
-const INITIAL_INTERACTION_STATE: MapInteractionState = {
-  projection: 'globe',
-  isAutoRotateEnabled: false,
-  reducedMotion: false,
-  selectedLocationId: null,
-  layers: {
-    showPhotos: true,
-    showHybrid: true,
-    showRoute: true,
-  },
-};
-
 /**
- * 公开主入口页面（Task 0.3：接入 Mock 地点挂卡、动态聚合、旅程轨迹与预热交互，不直接引入 maplibre-gl）
+ * 公开主入口页面（Task 0.4）
+ * - 支持 WebGL：挂载 3D 卫星地球 + 双区暖纸地点档案抽屉 + 右上/右下 Liquid Glass 主菜单 + TD-08 快照恢复
+ * - 不支持 WebGL 或初始化失败：绝不挂载 MapLibre，自动降级至纸质 ArchivalDirectory 静态档案目录
  */
 export function MapPage() {
+  const navigate = useNavigate();
+  const isMobile = useMediaQuery('(max-width: 768px)');
   const mapRef = useRef<MapCanvasHandle | null>(null);
+
+  // 仅在首次挂载时消费一次性快照与直链回退目标，避免重渲染重复消费
+  const mountSnapshotRef = useRef<MapBrowsingSnapshot | null | undefined>(
+    undefined
+  );
+  const mountFallbackLocationRef = useRef<string | null | undefined>(undefined);
+  if (mountSnapshotRef.current === undefined) {
+    mountSnapshotRef.current = useBrowsingStore.getState().consumeSnapshot();
+  }
+  if (mountFallbackLocationRef.current === undefined) {
+    mountFallbackLocationRef.current = useBrowsingStore
+      .getState()
+      .consumePendingFallbackLocationId();
+  }
+
+  const initialSnapshot = mountSnapshotRef.current;
+
   const [status, setStatus] = useState<MapLifecycleStatus>('initializing');
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [tileNotice, setTileNotice] = useState<string | null>(null);
-  const [locations, setLocations] = useState<LocationMapCard[]>([]);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [allLocations, setAllLocations] = useState<LocationMapCard[]>([]);
   const [trips, setTrips] = useState<TripWithStops[]>([]);
-  const [selectedLocation, setSelectedLocation] =
-    useState<LocationMapCard | null>(null);
-  const [interaction, setInteraction] = useState<MapInteractionState>(
-    INITIAL_INTERACTION_STATE
-  );
+  const [reducedMotion, setReducedMotion] = useState(false);
+
+  const selectedTripId = useBrowsingStore((s) => s.selectedTripId);
+  const selectedLocationId = useBrowsingStore((s) => s.selectedLocationId);
+  const drawerOpen = useBrowsingStore((s) => s.drawerOpen);
+  const isGlobe = useBrowsingStore((s) => s.isGlobe);
+  const isAutoRotateEnabled = useBrowsingStore((s) => s.isAutoRotateEnabled);
+  const activeMapLayers = useBrowsingStore((s) => s.activeMapLayers);
+
+  const setSelectedTripId = useBrowsingStore((s) => s.setSelectedTripId);
+  const storeSelectLocation = useBrowsingStore((s) => s.selectLocation);
+  const closeDrawer = useBrowsingStore((s) => s.closeDrawer);
+  const syncFromMapState = useBrowsingStore((s) => s.syncFromMapState);
+  const saveSnapshot = useBrowsingStore((s) => s.saveSnapshot);
+
   const tileErrorCountRef = useRef(0);
   const tileNoticeShownRef = useRef(false);
+  const snapshotHydratedRef = useRef(false);
+  const fallbackAppliedRef = useRef(false);
 
+  // 若携带有效快照挂载，先将 Store 中的非相机状态与快照对齐
+  useEffect(() => {
+    if (snapshotHydratedRef.current) {
+      return;
+    }
+    snapshotHydratedRef.current = true;
+    const snap = mountSnapshotRef.current;
+    if (snap) {
+      useBrowsingStore.setState({
+        selectedTripId: snap.selectedTripId,
+        selectedLocationId: snap.selectedLocationId,
+        drawerOpen: snap.drawerOpen,
+        isGlobe: snap.isGlobe,
+        isAutoRotateEnabled: snap.isAutoRotateEnabled,
+        activeMapLayers: { ...snap.activeMapLayers },
+      });
+    }
+  }, []);
+
+  // 加载公开档案馆旅程与地点数据
   useEffect(() => {
     let active = true;
 
@@ -52,14 +104,14 @@ export function MapPage() {
         if (!active) {
           return;
         }
-        setLocations(loadedLocations);
+        setAllLocations(loadedLocations);
         setTrips(loadedTrips);
       })
       .catch((error: unknown) => {
         if (!active) {
           return;
         }
-        console.error('加载阶段 0 模拟档案数据失败:', error);
+        console.error('加载公开档案馆模拟数据失败:', error);
       });
 
     return () => {
@@ -67,11 +119,50 @@ export function MapPage() {
     };
   }, []);
 
+  // 按当前筛选旅程过滤地点（null = 全球视角显示全部地点）
+  const visibleLocations = useMemo(() => {
+    if (!selectedTripId) {
+      return allLocations;
+    }
+    return allLocations.filter((loc) => loc.tripIds.includes(selectedTripId));
+  }, [allLocations, selectedTripId]);
+
+  const selectedLocation = useMemo(() => {
+    if (!selectedLocationId) {
+      return null;
+    }
+    return allLocations.find((loc) => loc.id === selectedLocationId) ?? null;
+  }, [allLocations, selectedLocationId]);
+
+  // 无快照但存在直链三级回退地点时，待数据与地图就绪后聚焦并打开该地点档案抽屉
+  useEffect(() => {
+    if (fallbackAppliedRef.current || allLocations.length === 0) {
+      return;
+    }
+    const fallbackId = mountFallbackLocationRef.current;
+    if (!fallbackId) {
+      fallbackAppliedRef.current = true;
+      return;
+    }
+    if (status === 'ready') {
+      fallbackAppliedRef.current = true;
+      const focused = mapRef.current?.focusLocationById(fallbackId) ?? false;
+      if (focused) {
+        storeSelectLocation(fallbackId, true);
+      }
+    } else if (status === 'webgl-unavailable' || status === 'error') {
+      fallbackAppliedRef.current = true;
+      if (allLocations.some((loc) => loc.id === fallbackId)) {
+        storeSelectLocation(fallbackId, true);
+      }
+    }
+  }, [allLocations, status, storeSelectLocation]);
+
   const handleStatusChange = useCallback(
     (nextStatus: MapLifecycleStatus, message?: string) => {
       setStatus(nextStatus);
       if (nextStatus === 'error') {
-        setFatalError(message ?? '地图引擎初始化失败，请检查浏览器 WebGL 环境。');
+        setFatalError(message ?? '地图引擎初始化失败，已切换至档案目录模式。');
       } else {
         setFatalError(null);
       }
@@ -91,61 +182,158 @@ export function MapPage() {
 
   const handleInteractionStateChange = useCallback(
     (nextState: MapInteractionState) => {
-      setInteraction(nextState);
+      setReducedMotion(nextState.reducedMotion);
+      syncFromMapState(nextState);
     },
-    []
+    [syncFromMapState]
   );
 
-  const handleLocationSelect = useCallback((location: LocationMapCard | null) => {
-    setSelectedLocation(location);
-  }, []);
+  const handleMapLocationSelect = useCallback(
+    (location: LocationMapCard | null) => {
+      if (location) {
+        storeSelectLocation(location.id, true);
+        if (isMobile) {
+          setMenuOpen(false);
+        }
+      } else {
+        closeDrawer();
+      }
+    },
+    [storeSelectLocation, closeDrawer, isMobile]
+  );
 
-  const handleToggleProjection = useCallback(() => {
-    const nextProjection = interaction.projection === 'globe' ? 'mercator' : 'globe';
-    mapRef.current?.setProjection(nextProjection);
-  }, [interaction.projection]);
+  const handleCloseDrawer = useCallback(() => {
+    closeDrawer();
+    mapRef.current?.selectLocation(null);
+  }, [closeDrawer]);
+
+  const handleSelectTrip = useCallback(
+    (tripId: string | null) => {
+      setSelectedTripId(tripId);
+      setMenuOpen(false);
+      // 若当前选中的地点不在新筛选旅程内，自动收起抽屉保持一致
+      if (
+        tripId &&
+        selectedLocationId &&
+        !allLocations.some(
+          (loc) => loc.id === selectedLocationId && loc.tripIds.includes(tripId)
+        )
+      ) {
+        closeDrawer();
+        mapRef.current?.selectLocation(null);
+      }
+      const targetTrip = tripId
+        ? (trips.find((trip) => trip.id === tripId) ?? null)
+        : null;
+      mapRef.current?.flyToTrip(targetTrip);
+    },
+    [setSelectedTripId, selectedLocationId, allLocations, closeDrawer, trips]
+  );
+
+  const handleMenuSelectLocation = useCallback(
+    (location: LocationMapCard) => {
+      storeSelectLocation(location.id, true);
+      if (status !== 'webgl-unavailable' && status !== 'error') {
+        mapRef.current?.focusLocationById(location.id);
+      }
+    },
+    [storeSelectLocation, status]
+  );
+
+  const handleToggleGlobe = useCallback(() => {
+    mapRef.current?.setProjection(isGlobe ? 'mercator' : 'globe');
+  }, [isGlobe]);
 
   const handleToggleAutoRotate = useCallback(() => {
-    mapRef.current?.setAutoRotate(!interaction.isAutoRotateEnabled);
-  }, [interaction.isAutoRotateEnabled]);
+    mapRef.current?.setAutoRotate(!isAutoRotateEnabled);
+  }, [isAutoRotateEnabled]);
 
   const handleTogglePhotos = useCallback(() => {
-    mapRef.current?.setPhotosVisible(!interaction.layers.showPhotos);
-  }, [interaction.layers.showPhotos]);
+    mapRef.current?.setPhotosVisible(!activeMapLayers.showPhotos);
+  }, [activeMapLayers.showPhotos]);
 
   const handleToggleHybrid = useCallback(() => {
-    mapRef.current?.setHybridLayerVisible(!interaction.layers.showHybrid);
-  }, [interaction.layers.showHybrid]);
+    mapRef.current?.setHybridLayerVisible(!activeMapLayers.showHybrid);
+  }, [activeMapLayers.showHybrid]);
 
   const handleToggleRoute = useCallback(() => {
-    mapRef.current?.setRouteVisible(!interaction.layers.showRoute);
-  }, [interaction.layers.showRoute]);
+    mapRef.current?.setRouteVisible(!activeMapLayers.showRoute);
+  }, [activeMapLayers.showRoute]);
 
-  const handleClearSelection = useCallback(() => {
-    mapRef.current?.selectLocation(null);
-  }, []);
+  const handleOpenJournal = useCallback(
+    (journal: PublicJournalSummary) => {
+      // 离开地图进入阅读页前，完整捕获并保存 TD-08 MapBrowsingSnapshot
+      const camera = mapRef.current?.captureCameraView();
+      if (camera) {
+        saveSnapshot({
+          center: camera.center,
+          zoom: camera.zoom,
+          pitch: camera.pitch,
+          bearing: camera.bearing,
+          isGlobe,
+          selectedTripId,
+          selectedLocationId,
+          isAutoRotateEnabled,
+          activeMapLayers: { ...activeMapLayers },
+          drawerOpen,
+        });
+      }
+      navigate(`/journals/${journal.slug}`);
+    },
+    [
+      saveSnapshot,
+      isGlobe,
+      selectedTripId,
+      selectedLocationId,
+      isAutoRotateEnabled,
+      activeMapLayers,
+      drawerOpen,
+      navigate,
+    ]
+  );
 
-  const handleReload = useCallback(() => {
-    window.location.reload();
-  }, []);
+  const isFallbackMode = status === 'webgl-unavailable' || status === 'error';
 
-  const isUnavailable = status === 'webgl-unavailable';
-  const isError = status === 'error';
-  const canInteract = status === 'ready' || status === 'initializing';
-  const isGlobe = interaction.projection === 'globe';
-  const autoRotateDisabled = interaction.reducedMotion || !isGlobe;
+  // 无 WebGL 或渲染上下文失败：直接切换至静态纸质 ArchivalDirectory，不再挂载 MapCanvas
+  if (isFallbackMode) {
+    return (
+      <ArchivalDirectory
+        trips={trips}
+        locations={allLocations}
+        selectedTripId={selectedTripId}
+        selectedLocation={selectedLocation}
+        drawerOpen={Boolean(drawerOpen && selectedLocation)}
+        isMobile={isMobile}
+        reasonMessage={
+          status === 'error' && fatalError
+            ? `地图引擎未能正常运行（${fatalError}）。已自动切换为纸质静态档案目录，您仍可完整浏览全部地点档案与手记。`
+            : undefined
+        }
+        onSelectTrip={(tripId) => {
+          setSelectedTripId(tripId);
+          closeDrawer();
+        }}
+        onSelectLocation={(location) => storeSelectLocation(location.id, true)}
+        onCloseDrawer={closeDrawer}
+        onOpenJournal={handleOpenJournal}
+      />
+    );
+  }
+
+  const isDrawerVisible = Boolean(drawerOpen && selectedLocation);
 
   return (
     <main className={styles.page}>
       <MapCanvas
         ref={mapRef}
-        locations={locations}
+        locations={visibleLocations}
         trips={trips}
-        selectedTripId={null}
+        selectedTripId={selectedTripId}
+        initialSnapshot={initialSnapshot}
         onStatusChange={handleStatusChange}
         onTileError={handleTileError}
         onInteractionStateChange={handleInteractionStateChange}
-        onLocationSelect={handleLocationSelect}
+        onLocationSelect={handleMapLocationSelect}
       />
 
       <header className={styles.brandPill}>
@@ -162,81 +350,7 @@ export function MapPage() {
         </div>
       ) : null}
 
-      {canInteract && status === 'ready' ? (
-        <section className={styles.quickBar} aria-label="基础地图交互控制">
-          <button
-            type="button"
-            className={`${styles.quickBtn} ${isGlobe ? styles.quickBtnActive : ''}`}
-            aria-pressed={isGlobe}
-            aria-label="切换 3D 球体与 2D 平面投影"
-            onClick={handleToggleProjection}
-          >
-            {isGlobe ? '3D 球体' : '2D 平面'}
-          </button>
-
-          <button
-            type="button"
-            className={`${styles.quickBtn} ${
-              interaction.isAutoRotateEnabled ? styles.quickBtnActive : ''
-            }`}
-            aria-pressed={interaction.isAutoRotateEnabled}
-            aria-label="开关地球自转"
-            disabled={autoRotateDisabled}
-            title={
-              interaction.reducedMotion
-                ? '已遵循系统减弱动态设置，停用自动旋转'
-                : !isGlobe
-                  ? '2D 平面模式下不启用地球自转'
-                  : '切换地球慢速自转'
-            }
-            onClick={handleToggleAutoRotate}
-          >
-            {interaction.reducedMotion
-              ? '自转：已停用'
-              : interaction.isAutoRotateEnabled
-                ? '自转：开'
-                : '自转：关'}
-          </button>
-
-          <button
-            type="button"
-            className={`${styles.quickBtn} ${
-              interaction.layers.showPhotos ? styles.quickBtnActive : ''
-            }`}
-            aria-pressed={interaction.layers.showPhotos}
-            aria-label="切换照片挂卡与极简点模式"
-            onClick={handleTogglePhotos}
-          >
-            {interaction.layers.showPhotos ? '照片卡' : '极简点'}
-          </button>
-
-          <button
-            type="button"
-            className={`${styles.quickBtn} ${
-              interaction.layers.showHybrid ? styles.quickBtnActive : ''
-            }`}
-            aria-pressed={interaction.layers.showHybrid}
-            aria-label="开关路网与地名标注图层"
-            onClick={handleToggleHybrid}
-          >
-            {interaction.layers.showHybrid ? '标注：开' : '标注：关'}
-          </button>
-
-          <button
-            type="button"
-            className={`${styles.quickBtn} ${
-              interaction.layers.showRoute ? styles.quickBtnActive : ''
-            }`}
-            aria-pressed={interaction.layers.showRoute}
-            aria-label="开关旅程轨迹虚线"
-            onClick={handleToggleRoute}
-          >
-            {interaction.layers.showRoute ? '轨迹：开' : '轨迹：关'}
-          </button>
-        </section>
-      ) : null}
-
-      {tileNotice && canInteract ? (
+      {tileNotice ? (
         <div className={styles.tileNotice} role="status" aria-live="polite">
           <span>{tileNotice}</span>
           <button
@@ -250,97 +364,78 @@ export function MapPage() {
         </div>
       ) : null}
 
-      {selectedLocation && canInteract ? (
-        <div
-          className={styles.selectionChip}
-          role="status"
-          aria-live="polite"
-          aria-label={`当前选中地点：${selectedLocation.name}`}
+      <div
+        className={`${styles.controls} ${
+          isDrawerVisible ? styles.controlsShifted : ''
+        }`}
+        aria-label="地图视角控制"
+      >
+        <button
+          type="button"
+          className={styles.controlBtn}
+          title="放大"
+          aria-label="放大地球"
+          onClick={() => mapRef.current?.zoomIn()}
         >
-          <span
-            className={`${styles.selectionDot} ${
-              selectedLocation.hasSpecialJournal ? styles.selectionDotSpecial : ''
-            }`}
-            aria-hidden="true"
-          />
-          <span className={styles.selectionName}>
-            {selectedLocation.name}
-            {selectedLocation.hasSpecialJournal ? ' ★' : ''}
-          </span>
-          <span className={styles.selectionMeta}>
-            {selectedLocation.country} · {selectedLocation.publishedJournalCount} 篇
-          </span>
-          <button
-            type="button"
-            className={styles.selectionClose}
-            onClick={handleClearSelection}
-            aria-label="清除选中地点"
-          >
-            ✕
-          </button>
+          +
+        </button>
+        <div className={styles.divider} aria-hidden="true" />
+        <button
+          type="button"
+          className={styles.controlBtn}
+          title="缩小"
+          aria-label="缩小地球"
+          onClick={() => mapRef.current?.zoomOut()}
+        >
+          −
+        </button>
+        <div className={styles.divider} aria-hidden="true" />
+        <button
+          type="button"
+          className={`${styles.controlBtn} ${styles.controlBtnText}`}
+          title="回到默认全球视角"
+          aria-label="回到默认全球视角"
+          onClick={() => mapRef.current?.resetGlobeView()}
+        >
+          地球
+        </button>
+      </div>
+
+      {!isDrawerVisible ? (
+        <div className={styles.hintPill}>
+          点击地点挂卡打开档案 · 右上菜单切换旅程与图层
         </div>
       ) : null}
 
-      {canInteract ? (
-        <>
-          <div className={styles.controls} aria-label="地图视角控制">
-            <button
-              type="button"
-              className={styles.controlBtn}
-              title="放大"
-              aria-label="放大地球"
-              onClick={() => mapRef.current?.zoomIn()}
-            >
-              +
-            </button>
-            <div className={styles.divider} aria-hidden="true" />
-            <button
-              type="button"
-              className={styles.controlBtn}
-              title="缩小"
-              aria-label="缩小地球"
-              onClick={() => mapRef.current?.zoomOut()}
-            >
-              −
-            </button>
-            <div className={styles.divider} aria-hidden="true" />
-            <button
-              type="button"
-              className={`${styles.controlBtn} ${styles.controlBtnText}`}
-              title="回到默认全球视角"
-              aria-label="回到默认全球视角"
-              onClick={() => mapRef.current?.resetGlobeView()}
-            >
-              地球
-            </button>
-          </div>
+      <LocationDrawer
+        open={isDrawerVisible}
+        location={selectedLocation}
+        isMobile={isMobile}
+        onClose={handleCloseDrawer}
+        onOpenJournal={handleOpenJournal}
+      />
 
-          {!selectedLocation ? (
-            <div className={styles.hintPill}>
-              悬停/按压地点卡按需预热瓦片 · 点击叠卡展开 · Task 0.3
-            </div>
-          ) : null}
-        </>
-      ) : null}
-
-      {isUnavailable ? (
-        <ErrorNotice
-          badge="无 WebGL 环境"
-          title="当前浏览器未启用 WebGL"
-          description="3D 地球视图依赖 WebGL 渲染（注：MapLibre 2D 投影同样依赖 WebGL）。当前设备暂时无法初始化地球画布，完整无 WebGL 档案目录将在后续任务中接入。"
-        />
-      ) : null}
-
-      {isError ? (
-        <ErrorNotice
-          badge="渲染异常"
-          title="3D 地球初始化遇到问题"
-          description="地图引擎未能正常创建或图形上下文已中断，可以尝试刷新页面重新加载。"
-          detail={fatalError ?? undefined}
-          actionLabel="刷新重试"
-          onAction={handleReload}
-        />
-      ) : null}
+      <MainMenu
+        open={menuOpen}
+        isMobile={isMobile}
+        hiddenForSheet={isMobile && isDrawerVisible}
+        trips={trips}
+        locations={visibleLocations}
+        selectedTripId={selectedTripId}
+        isGlobe={isGlobe}
+        isAutoRotateEnabled={isAutoRotateEnabled}
+        reducedMotion={reducedMotion}
+        layers={activeMapLayers}
+        onToggleOpen={() => setMenuOpen((prev) => !prev)}
+        onClose={() => setMenuOpen(false)}
+        onSelectTrip={handleSelectTrip}
+        onToggleGlobe={handleToggleGlobe}
+        onToggleAutoRotate={handleToggleAutoRotate}
+        onTogglePhotos={handleTogglePhotos}
+        onToggleHybrid={handleToggleHybrid}
+        onToggleRoute={handleToggleRoute}
+        onSelectLocation={handleMenuSelectLocation}
+      />
     </main>
   );
 }

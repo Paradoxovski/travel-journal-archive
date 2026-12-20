@@ -7,11 +7,16 @@ import {
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { LocationMapCard, TripWithStops } from '../../types/domain';
 import type {
+  MapCameraView,
   MapInteractionState,
   MapLifecycleStatus,
   MapProjectionType,
   MapTileErrorInfo,
 } from '../../types/map';
+import {
+  isValidMapBrowsingSnapshot,
+  type MapBrowsingSnapshot,
+} from '../../types/snapshot';
 import type { ClusterMarkerItem } from './clusterEngine';
 import { HemisphereDepthController } from './hemisphereDepth';
 import {
@@ -47,6 +52,11 @@ export interface MapControllerCallbacks {
   onTileError?: (info: MapTileErrorInfo) => void;
   onInteractionStateChange?: (state: MapInteractionState) => void;
   onLocationSelect?: (location: LocationMapCard | null) => void;
+}
+
+export interface MapControllerOptions extends MapControllerCallbacks {
+  /** 挂载时直接一步恢复的有效快照（避免先闪默认全球视角再跳回） */
+  initialSnapshot?: MapBrowsingSnapshot | null;
 }
 
 /** 查询当前系统是否启用减弱动态效果偏好 */
@@ -112,10 +122,31 @@ export class MapController {
   private currentLocations: LocationMapCard[] = [];
   private currentTrips: TripWithStops[] = [];
   private currentSelectedTripId: string | null = null;
+  private pendingSnapshot: MapBrowsingSnapshot | null = null;
 
-  constructor(container: HTMLElement, callbacks: MapControllerCallbacks = {}) {
+  constructor(container: HTMLElement, options: MapControllerOptions = {}) {
+    const { initialSnapshot, ...callbacks } = options;
     this.callbacks = callbacks;
     this.callbacks.onStatusChange?.('initializing');
+
+    const validInitialSnapshot =
+      initialSnapshot && isValidMapBrowsingSnapshot(initialSnapshot)
+        ? initialSnapshot
+        : null;
+
+    if (validInitialSnapshot) {
+      this.projection = validInitialSnapshot.isGlobe ? 'globe' : 'mercator';
+      this.showPhotos = validInitialSnapshot.activeMapLayers.showPhotos;
+      this.showHybridLayer = validInitialSnapshot.activeMapLayers.showHybrid;
+      this.showRouteLayer = validInitialSnapshot.activeMapLayers.showRoute;
+      this.selectedLocationId = validInitialSnapshot.selectedLocationId;
+      this.currentSelectedTripId = validInitialSnapshot.selectedTripId;
+      this.isAutoRotateEnabled =
+        !this.reducedMotion &&
+        this.projection === 'globe' &&
+        validInitialSnapshot.isAutoRotateEnabled;
+      this.pendingSnapshot = validInitialSnapshot;
+    }
 
     this.markerManager = new MarkerManager({
       onLocationClick: (location) => this.handleMarkerLocationClick(location),
@@ -148,12 +179,12 @@ export class MapController {
     try {
       map = new MapLibreMap({
         container,
-        center: DEFAULT_GLOBE_VIEW.center,
-        zoom: DEFAULT_GLOBE_VIEW.zoom,
+        center: validInitialSnapshot?.center ?? DEFAULT_GLOBE_VIEW.center,
+        zoom: validInitialSnapshot?.zoom ?? DEFAULT_GLOBE_VIEW.zoom,
         minZoom: MAP_ZOOM_LIMITS.minZoom,
         maxZoom: MAP_ZOOM_LIMITS.maxZoom,
-        pitch: DEFAULT_GLOBE_VIEW.pitch,
-        bearing: DEFAULT_GLOBE_VIEW.bearing,
+        pitch: validInitialSnapshot?.pitch ?? DEFAULT_GLOBE_VIEW.pitch,
+        bearing: validInitialSnapshot?.bearing ?? DEFAULT_GLOBE_VIEW.bearing,
         pixelRatio,
         fadeDuration: 60,
         refreshExpiredTiles: false,
@@ -228,11 +259,17 @@ export class MapController {
       return;
     }
     this.styleLoaded = true;
-    this.applyProjectionToMap();
-    this.applyHybridVisibilityToMap();
-    this.syncRoutesToMap();
-    this.syncMarkersToMap(true);
-    this.syncAutoRotateLoop();
+    if (this.pendingSnapshot) {
+      const snap = this.pendingSnapshot;
+      this.pendingSnapshot = null;
+      this.applySnapshotToMap(snap);
+    } else {
+      this.applyProjectionToMap();
+      this.applyHybridVisibilityToMap();
+      this.syncRoutesToMap();
+      this.syncMarkersToMap(true);
+      this.syncAutoRotateLoop();
+    }
     this.markReady();
   };
 
@@ -605,7 +642,9 @@ export class MapController {
     this.currentTrips = trips.slice();
     this.currentSelectedTripId = selectedTripId;
 
+    // 数据已加载但尚无选中通知时保持既有快照选择，避免在数据到达前误清 selectedLocationId
     if (
+      this.currentLocations.length > 0 &&
       this.selectedLocationId &&
       !this.currentLocations.some((loc) => loc.id === this.selectedLocationId)
     ) {
@@ -616,6 +655,133 @@ export class MapController {
 
     this.syncRoutesToMap();
     this.syncMarkersToMap(false);
+  }
+
+  /** 捕获当前地图相机参数（供离开页面前拼装 TD-08 MapBrowsingSnapshot） */
+  captureCameraView(): MapCameraView | null {
+    if (this.destroyed || !this.map) {
+      return null;
+    }
+    const center = this.map.getCenter();
+    return {
+      center: [center.lng, center.lat],
+      zoom: this.map.getZoom(),
+      pitch: this.map.getPitch(),
+      bearing: this.map.getBearing(),
+    };
+  }
+
+  private applySnapshotToMap(snapshot: MapBrowsingSnapshot): void {
+    if (this.destroyed || !this.map) {
+      return;
+    }
+    this.clearCameraAnimationListener();
+    this.isCameraAnimating = false;
+    this.stopAutoRotateLoop();
+
+    this.projection = snapshot.isGlobe ? 'globe' : 'mercator';
+    this.showPhotos = snapshot.activeMapLayers.showPhotos;
+    this.showHybridLayer = snapshot.activeMapLayers.showHybrid;
+    this.showRouteLayer = snapshot.activeMapLayers.showRoute;
+    this.currentSelectedTripId = snapshot.selectedTripId;
+    this.selectedLocationId = snapshot.selectedLocationId;
+    this.isAutoRotateEnabled =
+      !this.reducedMotion &&
+      this.projection === 'globe' &&
+      snapshot.isAutoRotateEnabled;
+
+    this.applyProjectionToMap();
+    this.map.jumpTo({
+      center: snapshot.center,
+      zoom: snapshot.zoom,
+      pitch: snapshot.pitch,
+      bearing: snapshot.bearing,
+    });
+    this.applyHybridVisibilityToMap();
+    this.syncRoutesToMap();
+    this.syncMarkersToMap(true);
+    this.hemisphereDepth.updateNow();
+    this.syncAutoRotateLoop();
+    this.emitInteractionState();
+  }
+
+  /** 校验并一次性恢复 TD-08 浏览状态快照 */
+  restoreSnapshot(snapshot: MapBrowsingSnapshot): boolean {
+    if (this.destroyed || !isValidMapBrowsingSnapshot(snapshot)) {
+      return false;
+    }
+    if (!this.map || !this.styleLoaded) {
+      this.pendingSnapshot = snapshot;
+      return true;
+    }
+    this.applySnapshotToMap(snapshot);
+    return true;
+  }
+
+  /** 按地点 UUID 选中并平滑聚焦该地点（找不到则返回 false 交由调用方回退） */
+  focusLocationById(locationId: string): boolean {
+    if (this.destroyed || !this.map) {
+      return false;
+    }
+    const target = this.currentLocations.find((loc) => loc.id === locationId);
+    if (!target) {
+      return false;
+    }
+    this.handleMarkerLocationClick(target);
+    return true;
+  }
+
+  /** 切换旅程筛选后平滑飞向旅程站点范围（null 则重置全球视角） */
+  flyToTrip(trip: TripWithStops | null): void {
+    if (this.destroyed || !this.map) {
+      return;
+    }
+    if (!trip || trip.stops.length === 0) {
+      this.resetGlobeView();
+      return;
+    }
+
+    if (this.isAutoRotateEnabled) {
+      this.isAutoRotateEnabled = false;
+      this.stopAutoRotateLoop();
+      this.emitInteractionState();
+    }
+
+    let sumSinLng = 0;
+    let sumCosLng = 0;
+    let sumLat = 0;
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    let minLng = Infinity;
+    let maxLng = -Infinity;
+
+    for (const stop of trip.stops) {
+      const rad = (stop.lng * Math.PI) / 180;
+      sumSinLng += Math.sin(rad);
+      sumCosLng += Math.cos(rad);
+      sumLat += stop.lat;
+      minLat = Math.min(minLat, stop.lat);
+      maxLat = Math.max(maxLat, stop.lat);
+      minLng = Math.min(minLng, stop.lng);
+      maxLng = Math.max(maxLng, stop.lng);
+    }
+
+    const centerLng = (Math.atan2(sumSinLng, sumCosLng) * 180) / Math.PI;
+    const centerLat = sumLat / trip.stops.length;
+    const latSpan = maxLat - minLat;
+    const lngSpan = Math.min(maxLng - minLng, 360 - (maxLng - minLng));
+    const maxSpan = Math.max(latSpan, lngSpan);
+    const targetZoom =
+      maxSpan > 60 ? 2.15 : maxSpan > 20 ? 3.2 : maxSpan > 6 ? 4.8 : 6.0;
+
+    this.runCameraTransition(
+      {
+        center: [centerLng, centerLat],
+        zoom: targetZoom,
+        pitch: maxSpan > 20 ? 12 : 20,
+      },
+      650
+    );
   }
 
   /** 切换球面照片挂卡模式与极简点模式 */

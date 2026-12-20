@@ -6,6 +6,7 @@ import type {
   MapLifecycleStatus,
   MapTileErrorInfo,
 } from '../../types/map';
+import type { MapBrowsingSnapshot } from '../../types/snapshot';
 import { MapController } from './mapController';
 import { checkWebGLSupport } from './webglCheck';
 import styles from './MapCanvas.module.css';
@@ -14,6 +15,7 @@ interface MapCanvasProps {
   locations?: readonly LocationMapCard[];
   trips?: readonly TripWithStops[];
   selectedTripId?: string | null;
+  initialSnapshot?: MapBrowsingSnapshot | null;
   onStatusChange?: (status: MapLifecycleStatus, message?: string) => void;
   onTileError?: (info: MapTileErrorInfo) => void;
   onInteractionStateChange?: (state: MapInteractionState) => void;
@@ -25,7 +27,7 @@ const EMPTY_TRIPS: readonly TripWithStops[] = [];
 
 /**
  * 极薄 React 地图容器包装组件
- * 仅负责挂载稳定 DOM 容器、单次初始化 MapController 与命令式数据同步
+ * 仅负责挂载稳定 DOM 容器、单次初始化 MapController 与命令式数据/快照同步
  */
 export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
   function MapCanvas(
@@ -33,6 +35,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
       locations = EMPTY_LOCATIONS,
       trips = EMPTY_TRIPS,
       selectedTripId = null,
+      initialSnapshot = null,
       onStatusChange,
       onTileError,
       onInteractionStateChange,
@@ -46,6 +49,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
     const tileErrorCallbackRef = useRef(onTileError);
     const interactionCallbackRef = useRef(onInteractionStateChange);
     const locationSelectCallbackRef = useRef(onLocationSelect);
+    const initialSnapshotRef = useRef<MapBrowsingSnapshot | null>(initialSnapshot);
     const latestDataRef = useRef({ locations, trips, selectedTripId });
 
     // 同步最新回调引用与数据引用，避免父组件重渲染触发 MapController 重建
@@ -85,6 +89,18 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
         selectLocation(locationId) {
           controllerRef.current?.selectLocation(locationId);
         },
+        focusLocationById(locationId) {
+          return controllerRef.current?.focusLocationById(locationId) ?? false;
+        },
+        flyToTrip(trip) {
+          controllerRef.current?.flyToTrip(trip);
+        },
+        captureCameraView() {
+          return controllerRef.current?.captureCameraView() ?? null;
+        },
+        restoreSnapshot(snapshot) {
+          return controllerRef.current?.restoreSnapshot(snapshot) ?? false;
+        },
         prewarmAt(lng, lat) {
           controllerRef.current?.prewarmAt(lng, lat);
         },
@@ -109,6 +125,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
       let controller: MapController | null = null;
       try {
         controller = new MapController(container, {
+          initialSnapshot: initialSnapshotRef.current,
           onStatusChange: (status, message) => {
             statusCallbackRef.current?.(status, message);
           },
@@ -123,7 +140,6 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
           },
         });
         controllerRef.current = controller;
-        // 挂载后立刻同步一次已有数据（若数据已在加载完成前到达）
         const initial = latestDataRef.current;
         controller.syncData(initial.locations, initial.trips, initial.selectedTripId);
       } catch (error) {

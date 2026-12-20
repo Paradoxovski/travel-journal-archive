@@ -1,0 +1,41 @@
+.stamp {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px dashed rgba(169, 82, 59, 0.55);
+  border-radius: 5px;
+  background: rgba(169, 82, 59, 0.06);
+  color: var(--rust);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.special {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border: 1px solid rgba(240, 180, 41, 0.55);
+  border-radius: 999px;
+  background: rgba(240, 180, 41, 0.18);
+  color: #8f6206;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.normal {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border: 1px solid rgba(169, 82, 59, 0.25);
+  border-radius: 999px;
+  background: rgba(169, 82, 59, 0.09);
+  color: var(--rust);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}

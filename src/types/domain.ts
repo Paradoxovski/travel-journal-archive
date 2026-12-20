@@ -1,5 +1,7 @@
 /* 阶段 0 前端领域模型定义（严格对齐 V1.1.1 DATABASE_SCHEMA 与 UUID 契约，不依赖 maplibre-gl） */
 
+import type { FlashbackConfig, JournalBlock } from './blocks';
+
 /** 公开地图地点挂卡模型（对齐 public.location_map_cards 视图字段） */
 export interface LocationMapCard {
   /** locations.id（UUID） */
@@ -51,4 +53,45 @@ export interface TripWithStops {
   description: string | null;
   status: 'published';
   stops: TripStopPoint[];
+}
+
+/** 手记作者署名展示模式（对齐 journals.author_display_mode） */
+export type AuthorDisplayMode = 'name' | 'nickname' | 'anonymous' | 'hidden';
+
+/** 公开手记列表摘要模型（供双区地点档案抽屉下半区渲染） */
+export interface PublicJournalSummary {
+  /** journals.id（UUID） */
+  id: string;
+  /** 关联已发布旅程 ID（UUID）；若原旅程为草稿或未归属则为 null */
+  publicTripId: string | null;
+  slug: string;
+  title: string;
+  subtitle: string | null;
+  excerpt: string | null;
+  travelDate: string;
+  publishedAt: string | null;
+  nodeType: 'normal' | 'special';
+  coverThumbUrl: string;
+  authorDisplayMode: AuthorDisplayMode;
+  displayAuthorLabel: string | null;
+}
+
+/** 手记与地点的公开关联元数据（用于直链返回地图三级回退） */
+export interface PublicJournalLocationLink {
+  locationId: string;
+  slug: string;
+  name: string;
+  country: string;
+  stampCode: string | null;
+  isPrimary: boolean;
+  sortOrder: number;
+}
+
+/** 公开手记详情模型（供全屏纸感阅读页渲染） */
+export interface PublicJournalDetail extends PublicJournalSummary {
+  coverStorageUrl: string;
+  tripTitle: string | null;
+  flashbackConfig: FlashbackConfig;
+  locations: PublicJournalLocationLink[];
+  blocks: JournalBlock[];
 }

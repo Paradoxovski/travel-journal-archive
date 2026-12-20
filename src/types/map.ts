@@ -1,3 +1,6 @@
+import type { TripWithStops } from './domain';
+import type { MapBrowsingSnapshot } from './snapshot';
+
 /* 地图模块对外暴露的纯 TypeScript 契约（禁止在此文件引入 maplibre-gl） */
 
 /** WGS-84 相机视角参数 */
@@ -54,6 +57,10 @@ export interface MapCanvasHandle {
   setHybridLayerVisible(visible: boolean): void;
   setRouteVisible(visible: boolean): void;
   selectLocation(locationId: string | null): void;
+  focusLocationById(locationId: string): boolean;
+  flyToTrip(trip: TripWithStops | null): void;
+  captureCameraView(): MapCameraView | null;
+  restoreSnapshot(snapshot: MapBrowsingSnapshot): boolean;
   prewarmAt(lng: number, lat: number): void;
   cancelPrewarm(): void;
 }
