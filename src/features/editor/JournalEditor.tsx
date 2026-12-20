@@ -36,6 +36,7 @@ import {
 import { BlockListEditor, type ImagePickRequest } from './BlockListEditor';
 import {
   compareSnapshotWithCloud,
+  hasMeaningfulSnapshotDiff,
   indexedDbCrashRecoveryStore,
   type JournalCrashSnapshot,
   type JournalEditorFormDraft,
@@ -48,7 +49,14 @@ interface JournalEditorProps {
   journalId: string;
 }
 
-type SaveIndicator = 'clean' | 'dirty' | 'local_saved' | 'saving' | 'cloud_saved' | 'error';
+type SaveIndicator =
+  | 'clean'
+  | 'dirty'
+  | 'local_saved'
+  | 'idb_error'
+  | 'saving'
+  | 'cloud_saved'
+  | 'error';
 
 /**
  * 旅行手账 4 块编辑器主容器（Task 3.1–3.4）：
@@ -84,9 +92,37 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
   // 共用选图/上传弹窗
   const [pickRequest, setPickRequest] = useState<ImagePickRequest | null>(null);
 
-  // 标记是否已完成首轮加载，防止首轮加载触发无意义的自动快照写入
+  // 标记首轮加载完成、云端基线与最新编辑态引用（用于 pagehide/visibilitychange 紧急落盘）
   const hydratedRef = useRef(false);
   const debounceRef = useRef<number | null>(null);
+  const cloudBaselineRef = useRef<{
+    form: JournalEditorFormDraft;
+    blocks: EditableBlock[];
+  } | null>(null);
+  const latestStateRef = useRef<{
+    journalId: string;
+    form: JournalEditorFormDraft | null;
+    blocks: EditableBlock[];
+    cloudUpdatedAt: string;
+    hasUnsavedChanges: boolean;
+    pendingSnapshot: JournalCrashSnapshot | null;
+  }>({
+    journalId,
+    form: null,
+    blocks: [],
+    cloudUpdatedAt: '',
+    hasUnsavedChanges: false,
+    pendingSnapshot: null,
+  });
+
+  latestStateRef.current = {
+    journalId,
+    form,
+    blocks,
+    cloudUpdatedAt,
+    hasUnsavedChanges,
+    pendingSnapshot,
+  };
 
   const mediaMap = useMemo(() => {
     const m = new Map<string, MediaRow>();
@@ -128,7 +164,7 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
         setCloudUpdatedAt(j.updated_at);
         setExistingPublishedAt(j.published_at);
 
-        setForm({
+        const nextForm: JournalEditorFormDraft = {
           title: j.title,
           slug: j.slug,
           subtitle: j.subtitle ?? '',
@@ -150,19 +186,32 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
             sort_order: l.sort_order,
           })),
           flashbackConfig: fromDbFlashbackConfig(j.flashback_config),
-        });
-        setBlocks(fromDbBlocks(data.blocks));
+        };
+        const nextBlocks = fromDbBlocks(data.blocks);
+
+        cloudBaselineRef.current = { form: nextForm, blocks: nextBlocks };
+        setForm(nextForm);
+        setBlocks(nextBlocks);
 
         if (localSnap && localSnap.journalId === journalId) {
-          setPendingSnapshot(localSnap);
-          setSnapshotRelation(compareSnapshotWithCloud(localSnap, j.updated_at));
+          const hasDiff = hasMeaningfulSnapshotDiff(
+            localSnap.form,
+            localSnap.blocks,
+            nextForm,
+            nextBlocks
+          );
+          if (hasDiff) {
+            setPendingSnapshot(localSnap);
+            setSnapshotRelation(compareSnapshotWithCloud(localSnap, j.updated_at));
+          } else {
+            // 本地快照与云端当前内容完全一致，静默清理无意义残留快照
+            void indexedDbCrashRecoveryStore.remove(journalId);
+          }
         }
 
+        // 消除原先 50ms setTimeout 竞态，首轮装载结束即同步启用自动暂存
+        hydratedRef.current = true;
         setLoading(false);
-        // 延迟一拍打开自动暂存标记，避免刚加载完立即覆盖旧快照
-        window.setTimeout(() => {
-          hydratedRef.current = true;
-        }, 50);
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -179,7 +228,7 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
     };
   }, [journalId]);
 
-  // 变更防抖自动写入 IndexedDB 本地崩溃快照（仅在用户真实改动后触发，绝不覆盖未决的待恢复快照）
+  // 变更防抖自动写入 IndexedDB 本地崩溃快照；若内容改回与云端一致则自动清理无效快照
   useEffect(() => {
     if (!hydratedRef.current || !hasUnsavedChanges || !form || pendingSnapshot) {
       return;
@@ -189,8 +238,17 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
       window.clearTimeout(debounceRef.current);
     }
 
+    const baseline = cloudBaselineRef.current;
+    if (baseline && !hasMeaningfulSnapshotDiff(form, blocks, baseline.form, baseline.blocks)) {
+      void indexedDbCrashRecoveryStore.remove(journalId);
+      setSaveState('clean');
+      setHasUnsavedChanges(false);
+      return;
+    }
+
     setSaveState('dirty');
     debounceRef.current = window.setTimeout(() => {
+      debounceRef.current = null;
       const snapshot: JournalCrashSnapshot = {
         journalId,
         savedAt: new Date().toISOString(),
@@ -204,7 +262,8 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
           setSaveState('local_saved');
         })
         .catch(() => {
-          // 隐私模式或配额满时降级不阻塞正常云端保存
+          // 写入失败时明确提示用户，但绝不阻塞正常云端保存
+          setSaveState('idb_error');
         });
     }, 350);
 
@@ -215,8 +274,56 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
     };
   }, [form, blocks, hasUnsavedChanges, journalId, cloudUpdatedAt, pendingSnapshot]);
 
+  // 防抖窗口内用户直接刷新 / 关页 / 切后台时，立即紧急落盘未保存修改
+  useEffect(() => {
+    const flushNow = () => {
+      const s = latestStateRef.current;
+      const baseline = cloudBaselineRef.current;
+      if (!hydratedRef.current || !s.hasUnsavedChanges || !s.form || s.pendingSnapshot) {
+        return;
+      }
+      if (baseline && !hasMeaningfulSnapshotDiff(s.form, s.blocks, baseline.form, baseline.blocks)) {
+        return;
+      }
+      if (debounceRef.current !== null) {
+        window.clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
+      const snap: JournalCrashSnapshot = {
+        journalId: s.journalId,
+        savedAt: new Date().toISOString(),
+        baseCloudUpdatedAt: s.cloudUpdatedAt,
+        form: s.form,
+        blocks: s.blocks,
+      };
+      if (indexedDbCrashRecoveryStore.putImmediate) {
+        indexedDbCrashRecoveryStore.putImmediate(snap);
+      } else {
+        void indexedDbCrashRecoveryStore.put(snap).catch(() => {});
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushNow();
+      }
+    };
+
+    window.addEventListener('beforeunload', flushNow);
+    window.addEventListener('pagehide', flushNow);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('beforeunload', flushNow);
+      window.removeEventListener('pagehide', flushNow);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
   const patchForm = useCallback((partial: Partial<JournalEditorFormDraft>) => {
     setForm((prev) => (prev ? { ...prev, ...partial } : prev));
+    // 用户在未决恢复横幅存在时主动继续编辑，解除横幅阻塞让新编辑正常触发本地暂存
+    setPendingSnapshot(null);
+    setSnapshotRelation(null);
     setHasUnsavedChanges(true);
     setOkMsg(null);
   }, []);
@@ -224,6 +331,8 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
   const handleBlocksChange = useCallback((next: EditableBlock[]) => {
     setBlocks(next);
     setBlockErrors([]);
+    setPendingSnapshot(null);
+    setSnapshotRelation(null);
     setHasUnsavedChanges(true);
     setOkMsg(null);
   }, []);
@@ -337,12 +446,20 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
       // 云端保存全部成功后才清理本地崩溃恢复快照
       await indexedDbCrashRecoveryStore.remove(journalId);
 
+      const nextSavedForm: JournalEditorFormDraft = {
+        ...form,
+        slug: cleanSlug,
+        status: updatedJournal.status,
+      };
+      const nextSavedBlocks = fromDbBlocks(refreshedBlocks);
+      cloudBaselineRef.current = { form: nextSavedForm, blocks: nextSavedBlocks };
+
       setPendingSnapshot(null);
       setSnapshotRelation(null);
       setCloudUpdatedAt(updatedJournal.updated_at);
       setExistingPublishedAt(updatedJournal.published_at);
-      setForm({ ...form, slug: cleanSlug, status: updatedJournal.status });
-      setBlocks(fromDbBlocks(refreshedBlocks));
+      setForm(nextSavedForm);
+      setBlocks(nextSavedBlocks);
       setHasUnsavedChanges(false);
       setSaveState('cloud_saved');
       setOkMsg(
@@ -443,25 +560,32 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
         ? '已保存至云端'
         : saveState === 'local_saved'
           ? '本地已自动暂存'
-          : saveState === 'dirty'
-            ? '有未保存修改'
-            : saveState === 'error'
-              ? '保存未成功（快照已保留）'
-              : '与云端同步';
+          : saveState === 'idb_error'
+            ? '本地暂存不可用（请及时保存至云端）'
+            : saveState === 'dirty'
+              ? '有未保存修改'
+              : saveState === 'error'
+                ? '保存未成功（快照已保留）'
+                : '与云端同步';
 
   const statusClass =
     saveState === 'saving'
       ? styles.statusSaving
       : saveState === 'cloud_saved'
         ? styles.statusSaved
-        : saveState === 'dirty' || saveState === 'local_saved' || saveState === 'error'
+        : saveState === 'dirty' ||
+            saveState === 'local_saved' ||
+            saveState === 'idb_error' ||
+            saveState === 'error'
           ? styles.statusDirty
           : '';
 
   return (
     <div className={styles.editorRoot}>
-      {/* 顶部工具栏 */}
-      <div className={styles.toolbar}>
+      {/* 吸顶头部容器：确保滚动编辑长手记时保存按钮与恢复提示横幅始终清晰可见 */}
+      <div className={styles.stickyHeader}>
+        {/* 顶部工具栏 */}
+        <div className={styles.toolbar}>
         <div className={styles.toolbarLeft}>
           <Link to="/admin/journals" className={`${adminStyles.btn} ${adminStyles.btnSmall}`}>
             ← 手记列表
@@ -551,6 +675,7 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
           </div>
         </div>
       ) : null}
+      </div>
 
       {errorMsg ? (
         <div className={adminStyles.noticeError} role="alert">
