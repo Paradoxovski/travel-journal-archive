@@ -1,6 +1,8 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErrorNotice } from '../components/ErrorNotice';
 import { MapCanvas } from '../features/map/MapCanvas';
+import { archiveRepository } from '../lib/archive';
+import type { LocationMapCard, TripWithStops } from '../types/domain';
 import type {
   MapCanvasHandle,
   MapInteractionState,
@@ -13,24 +15,57 @@ const INITIAL_INTERACTION_STATE: MapInteractionState = {
   projection: 'globe',
   isAutoRotateEnabled: false,
   reducedMotion: false,
+  selectedLocationId: null,
   layers: {
+    showPhotos: true,
     showHybrid: true,
+    showRoute: true,
   },
 };
 
 /**
- * 公开主入口页面（Task 0.2 阶段：接入基础地图交互控件，不直接引入 maplibre-gl）
+ * 公开主入口页面（Task 0.3：接入 Mock 地点挂卡、动态聚合、旅程轨迹与预热交互，不直接引入 maplibre-gl）
  */
 export function MapPage() {
   const mapRef = useRef<MapCanvasHandle | null>(null);
   const [status, setStatus] = useState<MapLifecycleStatus>('initializing');
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [tileNotice, setTileNotice] = useState<string | null>(null);
+  const [locations, setLocations] = useState<LocationMapCard[]>([]);
+  const [trips, setTrips] = useState<TripWithStops[]>([]);
+  const [selectedLocation, setSelectedLocation] =
+    useState<LocationMapCard | null>(null);
   const [interaction, setInteraction] = useState<MapInteractionState>(
     INITIAL_INTERACTION_STATE
   );
   const tileErrorCountRef = useRef(0);
   const tileNoticeShownRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+
+    Promise.all([
+      archiveRepository.listLocationMapCards(null),
+      archiveRepository.listPublishedTripsWithStops(),
+    ])
+      .then(([loadedLocations, loadedTrips]) => {
+        if (!active) {
+          return;
+        }
+        setLocations(loadedLocations);
+        setTrips(loadedTrips);
+      })
+      .catch((error: unknown) => {
+        if (!active) {
+          return;
+        }
+        console.error('加载阶段 0 模拟档案数据失败:', error);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleStatusChange = useCallback(
     (nextStatus: MapLifecycleStatus, message?: string) => {
@@ -45,7 +80,6 @@ export function MapPage() {
   );
 
   const handleTileError = useCallback((info: MapTileErrorInfo) => {
-    // 过滤偶发单瓦片抖动，累计失败达到阈值后才提示一次，避免正常浏览时误打扰
     tileErrorCountRef.current += 1;
     if (tileNoticeShownRef.current || tileErrorCountRef.current < 4) {
       return;
@@ -62,6 +96,10 @@ export function MapPage() {
     []
   );
 
+  const handleLocationSelect = useCallback((location: LocationMapCard | null) => {
+    setSelectedLocation(location);
+  }, []);
+
   const handleToggleProjection = useCallback(() => {
     const nextProjection = interaction.projection === 'globe' ? 'mercator' : 'globe';
     mapRef.current?.setProjection(nextProjection);
@@ -71,9 +109,21 @@ export function MapPage() {
     mapRef.current?.setAutoRotate(!interaction.isAutoRotateEnabled);
   }, [interaction.isAutoRotateEnabled]);
 
+  const handleTogglePhotos = useCallback(() => {
+    mapRef.current?.setPhotosVisible(!interaction.layers.showPhotos);
+  }, [interaction.layers.showPhotos]);
+
   const handleToggleHybrid = useCallback(() => {
     mapRef.current?.setHybridLayerVisible(!interaction.layers.showHybrid);
   }, [interaction.layers.showHybrid]);
+
+  const handleToggleRoute = useCallback(() => {
+    mapRef.current?.setRouteVisible(!interaction.layers.showRoute);
+  }, [interaction.layers.showRoute]);
+
+  const handleClearSelection = useCallback(() => {
+    mapRef.current?.selectLocation(null);
+  }, []);
 
   const handleReload = useCallback(() => {
     window.location.reload();
@@ -89,9 +139,13 @@ export function MapPage() {
     <main className={styles.page}>
       <MapCanvas
         ref={mapRef}
+        locations={locations}
+        trips={trips}
+        selectedTripId={null}
         onStatusChange={handleStatusChange}
         onTileError={handleTileError}
         onInteractionStateChange={handleInteractionStateChange}
+        onLocationSelect={handleLocationSelect}
       />
 
       <header className={styles.brandPill}>
@@ -147,6 +201,18 @@ export function MapPage() {
           <button
             type="button"
             className={`${styles.quickBtn} ${
+              interaction.layers.showPhotos ? styles.quickBtnActive : ''
+            }`}
+            aria-pressed={interaction.layers.showPhotos}
+            aria-label="切换照片挂卡与极简点模式"
+            onClick={handleTogglePhotos}
+          >
+            {interaction.layers.showPhotos ? '照片卡' : '极简点'}
+          </button>
+
+          <button
+            type="button"
+            className={`${styles.quickBtn} ${
               interaction.layers.showHybrid ? styles.quickBtnActive : ''
             }`}
             aria-pressed={interaction.layers.showHybrid}
@@ -154,6 +220,18 @@ export function MapPage() {
             onClick={handleToggleHybrid}
           >
             {interaction.layers.showHybrid ? '标注：开' : '标注：关'}
+          </button>
+
+          <button
+            type="button"
+            className={`${styles.quickBtn} ${
+              interaction.layers.showRoute ? styles.quickBtnActive : ''
+            }`}
+            aria-pressed={interaction.layers.showRoute}
+            aria-label="开关旅程轨迹虚线"
+            onClick={handleToggleRoute}
+          >
+            {interaction.layers.showRoute ? '轨迹：开' : '轨迹：关'}
           </button>
         </section>
       ) : null}
@@ -168,6 +246,37 @@ export function MapPage() {
             aria-label="关闭底图提示"
           >
             知道了
+          </button>
+        </div>
+      ) : null}
+
+      {selectedLocation && canInteract ? (
+        <div
+          className={styles.selectionChip}
+          role="status"
+          aria-live="polite"
+          aria-label={`当前选中地点：${selectedLocation.name}`}
+        >
+          <span
+            className={`${styles.selectionDot} ${
+              selectedLocation.hasSpecialJournal ? styles.selectionDotSpecial : ''
+            }`}
+            aria-hidden="true"
+          />
+          <span className={styles.selectionName}>
+            {selectedLocation.name}
+            {selectedLocation.hasSpecialJournal ? ' ★' : ''}
+          </span>
+          <span className={styles.selectionMeta}>
+            {selectedLocation.country} · {selectedLocation.publishedJournalCount} 篇
+          </span>
+          <button
+            type="button"
+            className={styles.selectionClose}
+            onClick={handleClearSelection}
+            aria-label="清除选中地点"
+          >
+            ✕
           </button>
         </div>
       ) : null}
@@ -206,9 +315,11 @@ export function MapPage() {
             </button>
           </div>
 
-          <div className={styles.hintPill}>
-            拖拽旋转（自动暂停自转）· 支持 3D/2D 与标注切换 · Task 0.2
-          </div>
+          {!selectedLocation ? (
+            <div className={styles.hintPill}>
+              悬停/按压地点卡按需预热瓦片 · 点击叠卡展开 · Task 0.3
+            </div>
+          ) : null}
         </>
       ) : null}
 

@@ -24,10 +24,14 @@ export interface MapTileErrorInfo {
 /** 地图投影类型（Globe 3D 球体 / Mercator 2D 平面） */
 export type MapProjectionType = 'globe' | 'mercator';
 
-/** 基础地图图层显隐状态（后续任务将按需扩展照片挂卡与旅程轨迹） */
+/** 地图图层显隐状态 */
 export interface MapLayerVisibility {
+  /** 是否显示球面照片挂卡（false 时切换为极简点模式） */
+  showPhotos: boolean;
   /** 是否显示路网与地名标注（roads-layer + labels-layer） */
   showHybrid: boolean;
+  /** 是否显示旅程轨迹虚线（route-line） */
+  showRoute: boolean;
 }
 
 /** 地图基础交互状态快照（由 MapController 同步至展示层） */
@@ -35,6 +39,7 @@ export interface MapInteractionState {
   projection: MapProjectionType;
   isAutoRotateEnabled: boolean;
   reducedMotion: boolean;
+  selectedLocationId: string | null;
   layers: MapLayerVisibility;
 }
 
@@ -45,7 +50,10 @@ export interface MapCanvasHandle {
   resetGlobeView(): void;
   setProjection(projection: MapProjectionType): void;
   setAutoRotate(enabled: boolean): void;
+  setPhotosVisible(visible: boolean): void;
   setHybridLayerVisible(visible: boolean): void;
+  setRouteVisible(visible: boolean): void;
+  selectLocation(locationId: string | null): void;
   prewarmAt(lng: number, lat: number): void;
   cancelPrewarm(): void;
 }

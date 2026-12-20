@@ -16,11 +16,20 @@ export const MAP_ZOOM_LIMITS = {
   maxZoom: 17.5,
 } as const;
 
+/** 地图数据源 ID 常量 */
+export const MAP_SOURCE_IDS = {
+  satellite: 'esri-satellite',
+  roads: 'esri-roads',
+  labels: 'esri-labels',
+  route: 'trip-routes',
+} as const;
+
 /** 地图图层 ID 常量：供 MapController 安全切换 visibility，避免硬编码魔法字符串 */
 export const MAP_LAYER_IDS = {
   satellite: 'satellite-layer',
   roads: 'roads-layer',
   labels: 'labels-layer',
+  route: 'route-line',
 } as const;
 
 /** Globe 大气层样式配置（低缩放显示大气晕染，放大后平滑褪去） */
@@ -68,19 +77,26 @@ export function createGlobeStyle(): StyleSpecification {
         maxzoom: 18,
         attribution: '© Esri',
       },
-      'esri-labels': {
+      [MAP_SOURCE_IDS.labels]: {
         type: 'raster',
         tiles: ESRI_LABELS_TILES,
         tileSize: 256,
         maxzoom: 18,
         attribution: '© Esri',
       },
+      [MAP_SOURCE_IDS.route]: {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: [],
+        },
+      },
     },
     layers: [
       {
         id: MAP_LAYER_IDS.satellite,
         type: 'raster',
-        source: 'esri-satellite',
+        source: MAP_SOURCE_IDS.satellite,
         paint: {
           'raster-brightness-max': 0.92,
           'raster-contrast': 0.08,
@@ -91,7 +107,7 @@ export function createGlobeStyle(): StyleSpecification {
       {
         id: MAP_LAYER_IDS.roads,
         type: 'raster',
-        source: 'esri-roads',
+        source: MAP_SOURCE_IDS.roads,
         minzoom: 9,
         paint: {
           'raster-opacity': 0.88,
@@ -101,10 +117,21 @@ export function createGlobeStyle(): StyleSpecification {
       {
         id: MAP_LAYER_IDS.labels,
         type: 'raster',
-        source: 'esri-labels',
+        source: MAP_SOURCE_IDS.labels,
         paint: {
           'raster-opacity': 0.92,
           'raster-fade-duration': 60,
+        },
+      },
+      {
+        id: MAP_LAYER_IDS.route,
+        type: 'line',
+        source: MAP_SOURCE_IDS.route,
+        paint: {
+          'line-color': '#f5d487',
+          'line-width': 2.4,
+          'line-opacity': 0.88,
+          'line-dasharray': [3, 3],
         },
       },
     ],

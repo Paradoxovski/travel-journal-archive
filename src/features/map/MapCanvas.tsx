@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import type { LocationMapCard, TripWithStops } from '../../types/domain';
 import type {
   MapCanvasHandle,
   MapInteractionState,
@@ -10,18 +11,33 @@ import { checkWebGLSupport } from './webglCheck';
 import styles from './MapCanvas.module.css';
 
 interface MapCanvasProps {
+  locations?: readonly LocationMapCard[];
+  trips?: readonly TripWithStops[];
+  selectedTripId?: string | null;
   onStatusChange?: (status: MapLifecycleStatus, message?: string) => void;
   onTileError?: (info: MapTileErrorInfo) => void;
   onInteractionStateChange?: (state: MapInteractionState) => void;
+  onLocationSelect?: (location: LocationMapCard | null) => void;
 }
+
+const EMPTY_LOCATIONS: readonly LocationMapCard[] = [];
+const EMPTY_TRIPS: readonly TripWithStops[] = [];
 
 /**
  * 极薄 React 地图容器包装组件
- * 仅负责挂载稳定 DOM 容器、单次初始化 MapController 与卸载销毁
+ * 仅负责挂载稳定 DOM 容器、单次初始化 MapController 与命令式数据同步
  */
 export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
   function MapCanvas(
-    { onStatusChange, onTileError, onInteractionStateChange },
+    {
+      locations = EMPTY_LOCATIONS,
+      trips = EMPTY_TRIPS,
+      selectedTripId = null,
+      onStatusChange,
+      onTileError,
+      onInteractionStateChange,
+      onLocationSelect,
+    },
     ref
   ) {
     const containerRef = useRef<HTMLDivElement | null>(null);
@@ -29,11 +45,15 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
     const statusCallbackRef = useRef(onStatusChange);
     const tileErrorCallbackRef = useRef(onTileError);
     const interactionCallbackRef = useRef(onInteractionStateChange);
+    const locationSelectCallbackRef = useRef(onLocationSelect);
+    const latestDataRef = useRef({ locations, trips, selectedTripId });
 
-    // 同步最新回调引用，避免父组件重渲染触发 MapController 重建
+    // 同步最新回调引用与数据引用，避免父组件重渲染触发 MapController 重建
     statusCallbackRef.current = onStatusChange;
     tileErrorCallbackRef.current = onTileError;
     interactionCallbackRef.current = onInteractionStateChange;
+    locationSelectCallbackRef.current = onLocationSelect;
+    latestDataRef.current = { locations, trips, selectedTripId };
 
     useImperativeHandle(
       ref,
@@ -53,8 +73,17 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
         setAutoRotate(enabled) {
           controllerRef.current?.setAutoRotate(enabled);
         },
+        setPhotosVisible(visible) {
+          controllerRef.current?.setPhotosVisible(visible);
+        },
         setHybridLayerVisible(visible) {
           controllerRef.current?.setHybridLayerVisible(visible);
+        },
+        setRouteVisible(visible) {
+          controllerRef.current?.setRouteVisible(visible);
+        },
+        selectLocation(locationId) {
+          controllerRef.current?.selectLocation(locationId);
         },
         prewarmAt(lng, lat) {
           controllerRef.current?.prewarmAt(lng, lat);
@@ -89,8 +118,14 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
           onInteractionStateChange: (state) => {
             interactionCallbackRef.current?.(state);
           },
+          onLocationSelect: (location) => {
+            locationSelectCallbackRef.current?.(location);
+          },
         });
         controllerRef.current = controller;
+        // 挂载后立刻同步一次已有数据（若数据已在加载完成前到达）
+        const initial = latestDataRef.current;
+        controller.syncData(initial.locations, initial.trips, initial.selectedTripId);
       } catch (error) {
         const message =
           error instanceof Error ? error.message : '无法初始化 WebGL 地图引擎';
@@ -104,6 +139,11 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
         controllerRef.current = null;
       };
     }, []);
+
+    // 数据变更时原地更新 Marker 与旅程轨迹数据源，绝不重建 Map 实例
+    useEffect(() => {
+      controllerRef.current?.syncData(locations, trips, selectedTripId);
+    }, [locations, trips, selectedTripId]);
 
     return (
       <div className={styles.stage}>

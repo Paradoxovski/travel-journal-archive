@@ -1,0 +1,68 @@
+import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
+import type { TripWithStops } from '../../types/domain';
+import { MAP_LAYER_IDS, MAP_SOURCE_IDS } from './styleConfig';
+
+/**
+ * 将已发布旅程的有序站点动态转换为 GeoJSON LineString 集合
+ * 仅保留 >= 2 个站点的旅程；支持包含尚无已发布手记的途经站点坐标
+ */
+export function buildTripRoutesGeoJSON(
+  trips: readonly TripWithStops[],
+  selectedTripId?: string | null
+): GeoJSON.FeatureCollection<GeoJSON.LineString> {
+  const targetTrips = selectedTripId
+    ? trips.filter((trip) => trip.id === selectedTripId)
+    : trips;
+
+  const features: Array<GeoJSON.Feature<GeoJSON.LineString>> = [];
+
+  for (const trip of targetTrips) {
+    const orderedStops = trip.stops
+      .slice()
+      .sort((a, b) => a.stopOrder - b.stopOrder);
+
+    if (orderedStops.length < 2) {
+      continue;
+    }
+
+    features.push({
+      type: 'Feature',
+      properties: {
+        tripId: trip.id,
+        title: trip.title,
+      },
+      geometry: {
+        type: 'LineString',
+        coordinates: orderedStops.map((stop) => [stop.lng, stop.lat]),
+      },
+    });
+  }
+
+  return {
+    type: 'FeatureCollection',
+    features,
+  };
+}
+
+/**
+ * 原地更新旅程轨迹 GeoJSON 数据源与图层显隐，绝不重建 MapLibre 样式
+ */
+export function syncRouteLayer(
+  map: MapLibreMap,
+  trips: readonly TripWithStops[],
+  selectedTripId: string | null,
+  visible: boolean
+): void {
+  const source = map.getSource(MAP_SOURCE_IDS.route) as GeoJSONSource | undefined;
+  if (source && typeof source.setData === 'function') {
+    source.setData(buildTripRoutesGeoJSON(trips, selectedTripId));
+  }
+
+  if (map.getLayer(MAP_LAYER_IDS.route)) {
+    map.setLayoutProperty(
+      MAP_LAYER_IDS.route,
+      'visibility',
+      visible ? 'visible' : 'none'
+    );
+  }
+}
