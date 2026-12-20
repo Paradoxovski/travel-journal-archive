@@ -1,72 +1,69 @@
-name: Netlify Build Hooks
+name: Netlify Dev Preview Deploy
 
 on:
   push:
     branches:
-      - main
       - dev
 
 permissions:
   contents: read
 
+concurrency:
+  group: netlify-dev-preview-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  trigger-main-deploy:
-    name: Trigger Netlify Production Deploy (main)
-    if: github.ref == 'refs/heads/main'
+  deploy-dev-preview:
+    name: Build and Deploy Dev Preview (Draft)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Trigger Netlify main build hook
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      # 当前 package.json 尚未定义 npm test 脚本；后续接入正式测试脚本后可在此处追加 `npm test`
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Verify dist output
+        run: |
+          set -euo pipefail
+          test -d dist
+          test -s dist/index.html
+
+      - name: Deploy dist to Netlify Draft Preview
         env:
-          NETLIFY_HOOK_URL: ${{ secrets.NETLIFY_MAIN_BUILD_HOOK }}
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
         run: |
           set -euo pipefail
 
-          if [ -z "${NETLIFY_HOOK_URL:-}" ]; then
-            echo "::error::Missing required secret: NETLIFY_MAIN_BUILD_HOOK"
+          if [ -z "${NETLIFY_AUTH_TOKEN:-}" ]; then
+            echo "::error::Missing required secret: NETLIFY_AUTH_TOKEN"
             exit 1
           fi
 
-          HTTP_STATUS="$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 -X POST -d '{}' "${NETLIFY_HOOK_URL}")" || {
-            echo "::error::Failed to send POST request to Netlify main build hook."
-            exit 1
-          }
-
-          if [ "${HTTP_STATUS}" -lt 200 ] || [ "${HTTP_STATUS}" -ge 300 ]; then
-            echo "::error::Netlify main build hook returned HTTP ${HTTP_STATUS}."
+          if [ -z "${NETLIFY_SITE_ID:-}" ]; then
+            echo "::error::Missing required secret: NETLIFY_SITE_ID"
             exit 1
           fi
 
-          echo "Triggered Netlify main build hook successfully (HTTP ${HTTP_STATUS})."
-
-  trigger-dev-deploy:
-    name: Trigger Netlify Branch Deploy (dev)
-    if: github.ref == 'refs/heads/dev'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Trigger Netlify dev build hook
-        env:
-          NETLIFY_HOOK_URL: ${{ secrets.NETLIFY_DEV_BUILD_HOOK }}
-        run: |
-          set -euo pipefail
-
-          if [ -z "${NETLIFY_HOOK_URL:-}" ]; then
-            echo "::error::Missing required secret: NETLIFY_DEV_BUILD_HOOK"
-            exit 1
-          fi
-
-          case "${NETLIFY_HOOK_URL}" in
-            *\?*) TARGET_URL="${NETLIFY_HOOK_URL}&trigger_branch=dev" ;;
-            *) TARGET_URL="${NETLIFY_HOOK_URL}?trigger_branch=dev" ;;
-          esac
-
-          HTTP_STATUS="$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 -X POST -d '{}' "${TARGET_URL}")" || {
-            echo "::error::Failed to send POST request to Netlify dev build hook."
-            exit 1
-          }
-
-          if [ "${HTTP_STATUS}" -lt 200 ] || [ "${HTTP_STATUS}" -ge 300 ]; then
-            echo "::error::Netlify dev build hook returned HTTP ${HTTP_STATUS}."
-            exit 1
-          fi
-
-          echo "Triggered Netlify dev build hook successfully for branch dev (HTTP ${HTTP_STATUS})."
+          npx --no-install netlify deploy \
+            --no-build \
+            --dir=dist \
+            --alias=dev-preview \
+            --site="${NETLIFY_SITE_ID}" \
+            --auth="${NETLIFY_AUTH_TOKEN}"
