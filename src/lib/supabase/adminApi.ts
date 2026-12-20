@@ -1,9 +1,12 @@
 import type {
   DeleteMediaCheckedResult,
+  JournalBlockRow,
+  JournalBlockType,
   JournalLocationRow,
   JournalNodeType,
   JournalRow,
   JournalStatus,
+  Json,
   LocationRow,
   MediaRow,
   PermissionStatus,
@@ -320,6 +323,7 @@ export interface JournalUpsertInput {
   contributor_note: string | null;
   permission_status: PermissionStatus;
   permission_note: string | null;
+  flashback_config?: Json;
 }
 
 export async function createJournal(input: JournalUpsertInput): Promise<JournalRow> {
@@ -412,6 +416,150 @@ export async function syncJournalLocations(
 
   const { error: insError } = await client.from('journal_locations').insert(rows);
   if (insError) throw insError;
+}
+
+export interface AdminJournalEditorData {
+  journal: JournalRow;
+  locationLinks: JournalLocationRow[];
+  blocks: JournalBlockRow[];
+  trips: AdminTripWithStops[];
+  locations: LocationRow[];
+  media: MediaRow[];
+}
+
+/** 一次性读取编辑器所需的手记详情、关联地点、有序正文块与可选资源列表 */
+export async function getAdminJournalEditorData(
+  journalId: string
+): Promise<AdminJournalEditorData | null> {
+  const client = getSupabaseClient();
+  const [jResp, jlResp, bResp, trips, locations, media] = await Promise.all([
+    client.from('journals').select('*').eq('id', journalId).maybeSingle(),
+    client
+      .from('journal_locations')
+      .select('*')
+      .eq('journal_id', journalId)
+      .order('sort_order', { ascending: true }),
+    client
+      .from('journal_blocks')
+      .select('*')
+      .eq('journal_id', journalId)
+      .order('sort_order', { ascending: true }),
+    listAdminTripsWithStops(),
+    listAdminLocations(),
+    listAdminMedia(),
+  ]);
+
+  if (jResp.error) throw jResp.error;
+  if (jlResp.error) throw jlResp.error;
+  if (bResp.error) throw bResp.error;
+
+  if (!jResp.data) {
+    return null;
+  }
+
+  return {
+    journal: jResp.data,
+    locationLinks: (jlResp.data ?? []).sort((a, b) => a.sort_order - b.sort_order),
+    blocks: (bResp.data ?? []).sort((a, b) => a.sort_order - b.sort_order),
+    trips,
+    locations,
+    media,
+  };
+}
+
+export interface SaveJournalBlockInput {
+  id: string | null;
+  block_type: JournalBlockType;
+  payload: Json;
+}
+
+/**
+ * 安全保存手记全部正文块与顺序（严禁直接循环覆写 sort_order 撞 23505）：
+ * 1. 先查询数据库现存块并删除已移除的块；
+ * 2. 对保留的已有块仅 UPDATE block_type / payload / updated_at（不动 sort_order）；
+ * 3. 对新增块使用 maxExistingSortOrder + 1.. 依次 INSERT 并取回真实 UUID；
+ * 4. 最终若非空，调用单事务 RPC admin_reorder_journal_blocks 原子写入 1..N。
+ */
+export async function saveJournalBlocksOrdered(
+  journalId: string,
+  orderedInputs: readonly SaveJournalBlockInput[]
+): Promise<JournalBlockRow[]> {
+  const client = getSupabaseClient();
+
+  const { data: existingRows, error: listErr } = await client
+    .from('journal_blocks')
+    .select('id, sort_order')
+    .eq('journal_id', journalId);
+  if (listErr) throw listErr;
+
+  const existing = existingRows ?? [];
+  const keepIds = new Set(
+    orderedInputs.map((b) => b.id).filter((id): id is string => Boolean(id))
+  );
+
+  // 1. 删除已被移除的旧块
+  const removedIds = existing.map((r) => r.id).filter((id) => !keepIds.has(id));
+  if (removedIds.length > 0) {
+    const { error: delErr } = await client
+      .from('journal_blocks')
+      .delete()
+      .eq('journal_id', journalId)
+      .in('id', removedIds);
+    if (delErr) throw delErr;
+  }
+
+  let nextTempOrder = existing.reduce((max, r) => Math.max(max, r.sort_order), 0) + 1;
+  const finalOrderedIds: string[] = [];
+  const nowIso = new Date().toISOString();
+
+  // 2 & 3. 更新已有块内容 / 插入新增块（用临时高位序号避免撞 DEFERRABLE 唯一约束）
+  for (const item of orderedInputs) {
+    if (item.id && existing.some((e) => e.id === item.id)) {
+      const { error: updErr } = await client
+        .from('journal_blocks')
+        .update({
+          block_type: item.block_type,
+          payload: item.payload,
+          updated_at: nowIso,
+        })
+        .eq('id', item.id)
+        .eq('journal_id', journalId);
+      if (updErr) throw updErr;
+      finalOrderedIds.push(item.id);
+    } else {
+      const tempOrder = nextTempOrder++;
+      const { data: insRow, error: insErr } = await client
+        .from('journal_blocks')
+        .insert({
+          journal_id: journalId,
+          sort_order: tempOrder,
+          block_type: item.block_type,
+          payload: item.payload,
+        })
+        .select('id')
+        .single();
+      if (insErr) throw insErr;
+      finalOrderedIds.push(insRow.id);
+    }
+  }
+
+  // 4. 调用单事务安全重排 RPC 规范写入 1..N
+  if (finalOrderedIds.length > 0) {
+    const { error: reorderErr } = await client.rpc('admin_reorder_journal_blocks', {
+      p_journal_id: journalId,
+      p_ordered_block_ids: finalOrderedIds,
+    });
+    if (reorderErr) throw reorderErr;
+  }
+
+  const { data: refreshed, error: refreshErr } = await client
+    .from('journal_blocks')
+    .select('*')
+    .eq('journal_id', journalId)
+    .order('sort_order', { ascending: true });
+  if (refreshErr) throw refreshErr;
+
+  return refreshed ?? [];
 }
 
 // ============================================================================

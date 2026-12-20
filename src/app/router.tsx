@@ -21,6 +21,11 @@ const AdminLocationsPage = lazy(() =>
 const AdminJournalsPage = lazy(() =>
   import('../pages/admin/AdminJournalsPage').then((m) => ({ default: m.AdminJournalsPage }))
 );
+const AdminJournalEditorPage = lazy(() =>
+  import('../pages/admin/AdminJournalEditorPage').then((m) => ({
+    default: m.AdminJournalEditorPage,
+  }))
+);
 const AdminMediaPage = lazy(() =>
   import('../pages/admin/AdminMediaPage').then((m) => ({ default: m.AdminMediaPage }))
 );
@@ -85,6 +90,14 @@ export function AppRouter() {
             element={
               <Suspense fallback={<RouteLoading />}>
                 <AdminJournalsPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="journals/:id/edit"
+            element={
+              <Suspense fallback={<RouteLoading />}>
+                <AdminJournalEditorPage />
               </Suspense>
             }
           />

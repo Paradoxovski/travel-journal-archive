@@ -1,0 +1,226 @@
+/* 旅行手账 4 块编辑器样式（温暖纸感分栏，桌面并排预览 / 移动切换标签） */
+
+.editorRoot {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border: 1px solid var(--paper-border);
+  border-radius: 14px;
+  background: rgba(255, 253, 248, 0.96);
+  backdrop-filter: blur(8px);
+}
+
+.toolbarLeft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #efe7d8;
+  color: #5b4e40;
+}
+
+.statusDirty {
+  background: #fdeed5;
+  color: #8b5908;
+}
+
+.statusSaved {
+  background: #e5f5ec;
+  color: #1f613b;
+}
+
+.statusSaving {
+  background: #e6effa;
+  color: #1f4f85;
+}
+
+.mobileTabs {
+  display: none;
+  gap: 8px;
+}
+
+.workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.workbenchEditOnly {
+  grid-template-columns: 1fr;
+}
+
+.workbenchPreviewOnly {
+  grid-template-columns: 1fr;
+}
+
+.pane {
+  min-width: 0;
+}
+
+.previewPaper {
+  padding: 26px 24px 36px;
+  border: 1px solid var(--paper-border);
+  border-radius: 16px;
+  background-color: var(--paper-card);
+  background-image: radial-gradient(rgba(110, 95, 75, 0.05) 1px, transparent 0);
+  background-size: 16px 16px;
+  position: sticky;
+  top: 76px;
+  max-height: calc(100dvh - 110px);
+  overflow-y: auto;
+}
+
+.previewBadge {
+  display: inline-block;
+  margin-bottom: 14px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #efe7d8;
+  color: #6b5f50;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.blockCard {
+  padding: 14px;
+  border: 1px solid #e2d7c5;
+  border-radius: 12px;
+  background: #faf6ee;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.blockCardError {
+  border-color: var(--rust);
+  box-shadow: 0 0 0 2px rgba(176, 86, 58, 0.18);
+  background: #fff6f2;
+}
+
+.blockHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.blockTypeTag {
+  font-size: 12px;
+  font-weight: 700;
+  color: #4f4437;
+}
+
+.blockErrorText {
+  font-size: 12px;
+  color: #8f351e;
+  font-weight: 600;
+}
+
+.imageSlotGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.imageSlot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px dashed #d3c6b2;
+  border-radius: 10px;
+  background: #fffdf8;
+}
+
+.slotThumb {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid #e4dac9;
+  background: #e8dfd0;
+  display: block;
+}
+
+.addBlockBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed #d9cebc;
+}
+
+.recoveryBanner {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(182, 126, 30, 0.4);
+  background: #fdf6e6;
+  color: #6b4708;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.recoveryBannerDanger {
+  border-color: rgba(176, 86, 58, 0.45);
+  background: #fff1ec;
+  color: #8b3119;
+}
+
+@media (max-width: 1024px) {
+  .mobileTabs {
+    display: flex;
+  }
+
+  .workbench {
+    grid-template-columns: 1fr;
+  }
+
+  .previewPaper {
+    position: static;
+    max-height: none;
+  }
+
+  .hiddenPaneMobile {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .imageSlotGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .previewPaper {
+    padding: 18px 14px 26px;
+  }
+}

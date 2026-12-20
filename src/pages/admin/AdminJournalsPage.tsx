@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import styles from '../../features/admin/admin.module.css';
 import {
@@ -29,6 +29,7 @@ import { formatDbError } from '../../utils/errorFormat';
 import { isValidSlug, normalizeSlug } from '../../utils/slug';
 
 export function AdminJournalsPage() {
+  const navigate = useNavigate();
   const [journals, setJournals] = useState<AdminJournalWithLocations[]>([]);
   const [trips, setTrips] = useState<AdminTripWithStops[]>([]);
   const [locations, setLocations] = useState<LocationRow[]>([]);
@@ -177,16 +178,18 @@ export function AdminJournalsPage() {
       if (editing) {
         const updated = await updateJournal(editing.id, payload, editing.published_at);
         savedId = updated.id;
+        await syncJournalLocations(savedId, selectedLinks);
         setOkMsg(`已更新手记「${updated.title}」。`);
+        resetForm();
+        await loadAll();
       } else {
         const created = await createJournal(payload);
         savedId = created.id;
-        setOkMsg(`已创建手记「${created.title}」。`);
+        await syncJournalLocations(savedId, selectedLinks);
+        // 创建手记后直接进入 4 块编辑器，减少二次点击
+        navigate(`/admin/journals/${savedId}/edit`);
+        return;
       }
-
-      await syncJournalLocations(savedId, selectedLinks);
-      resetForm();
-      await loadAll();
     } catch (err) {
       setErrorMsg(formatDbError(err, '保存手记失败'));
     } finally {
@@ -491,6 +494,12 @@ export function AdminJournalsPage() {
                     </div>
                   </div>
                   <div className={styles.btnRow}>
+                    <Link
+                      to={`/admin/journals/${j.id}/edit`}
+                      className={`${styles.btnPrimary} ${styles.btnSmall}`}
+                    >
+                      编辑正文
+                    </Link>
                     {j.status === 'published' ? (
                       <Link
                         to={`/journals/${j.slug}`}
@@ -504,7 +513,7 @@ export function AdminJournalsPage() {
                       className={`${styles.btn} ${styles.btnSmall}`}
                       onClick={() => handleEdit(j)}
                     >
-                      编辑
+                      改档案
                     </button>
                     <button
                       type="button"
