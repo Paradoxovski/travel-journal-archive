@@ -7,9 +7,12 @@ import type { MapCameraView } from '../../types/map';
 import { CLOUDS_TILE_URL_TEMPLATE } from './cloudsProtocol';
 import { INSTANT_SAT_TILE_URL_TEMPLATE } from './instantSatProtocol';
 
-/** 封面态初始 3D 全球基础视角（实际构图由 computeCoverCameraPose 结合视口高度动态计算原生 padding.top） */
+/**
+ * 封面态初始 3D 全球基础视角：首页加载结束后的下方地球正对中东（阿拉伯半岛—两河流域）。
+ * 实际构图由 computeCoverCameraPose 结合视口高度动态计算原生 padding.top。
+ */
 export const COVER_GLOBE_VIEW: MapCameraView = {
-  center: [96, 26],
+  center: [42, 30],
   zoom: 3.75,
   pitch: 50,
   bearing: 0,
@@ -55,9 +58,9 @@ export const ZERO_CAMERA_PADDING = {
   right: 0,
 } as const;
 
-/** 档案馆默认立体观察视角（对齐 v3_2_2.html 调试参数 pitch: 36, bearing: -10） */
+/** 档案馆默认立体观察视角：中心与封面开局对齐中东，姿态保留 pitch: 36, bearing: -10 */
 export const DEFAULT_GLOBE_VIEW: MapCameraView = {
-  center: [104, 32],
+  center: [42, 30],
   zoom: 2.55,
   pitch: 36,
   bearing: -10,
