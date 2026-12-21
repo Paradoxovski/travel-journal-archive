@@ -162,6 +162,129 @@ export function TravelGalleryPanel({
   const [teaserIndex, setTeaserIndex] = useState(0);
   const [teaserPhase, setTeaserPhase] = useState<'in' | 'out'>('in');
   const [teaserLoaded, setTeaserLoaded] = useState(false);
+  // 手动换图后用于重置自动轮播计时
+  const [teaserNudge, setTeaserNudge] = useState(0);
+
+  // 轮播图交互：上下滑动换图 / 单击居中打开橱窗 / 连续双击飞往地图地点
+  const pendingCenterIndexRef = useRef<number | null>(null);
+  const teaserClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const teaserSuppressClickRef = useRef(false);
+  const teaserWheelAtRef = useRef(0);
+  const teaserDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    swiped: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (teaserClickTimerRef.current !== null) {
+        clearTimeout(teaserClickTimerRef.current);
+      }
+    };
+  }, []);
+
+  const shiftTeaser = useCallback(
+    (dir: 1 | -1) => {
+      if (photos.length < 2) return;
+      setTeaserIndex((prev) => (prev + dir + photos.length) % photos.length);
+      setTeaserPhase('in');
+      setTeaserLoaded(false);
+      setTeaserNudge((n) => n + 1);
+    },
+    [photos.length]
+  );
+
+  /** 展开旅图橱窗并让指定照片位于橱窗视口正中央 */
+  const openGalleryAtPhoto = useCallback(
+    (index: number) => {
+      pendingCenterIndexRef.current = index;
+      scrollMemoryRef.current.activeIndex = index;
+      activeIndexRef.current = index;
+      setActiveIndex(index);
+      onToggleCollapse();
+    },
+    [onToggleCollapse, scrollMemoryRef]
+  );
+
+  const handleTeaserClick = useCallback(() => {
+    if (teaserSuppressClickRef.current || photos.length === 0) {
+      return;
+    }
+    const index = teaserIndex % photos.length;
+    const photo = photos[index];
+    if (teaserClickTimerRef.current !== null) {
+      // 连续双击：飞往地图对应挂卡并打开地点介绍栏（等同点击挂卡）
+      clearTimeout(teaserClickTimerRef.current);
+      teaserClickTimerRef.current = null;
+      if (photo.locationId) {
+        onRevealPhoto(photo);
+      } else {
+        openGalleryAtPhoto(index);
+      }
+      return;
+    }
+    teaserClickTimerRef.current = setTimeout(() => {
+      teaserClickTimerRef.current = null;
+      openGalleryAtPhoto(index);
+    }, 260);
+  }, [photos, teaserIndex, onRevealPhoto, openGalleryAtPhoto]);
+
+  const handleTeaserPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLButtonElement>) => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      teaserDragRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        swiped: false,
+      };
+    },
+    []
+  );
+
+  const handleTeaserPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLButtonElement>) => {
+      const drag = teaserDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId || drag.swiped) return;
+      const dx = event.clientX - drag.startX;
+      const dy = event.clientY - drag.startY;
+      if (Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx)) {
+        drag.swiped = true;
+        teaserSuppressClickRef.current = true;
+        // 上滑看下一张，下滑看上一张
+        shiftTeaser(dy < 0 ? 1 : -1);
+      }
+    },
+    [shiftTeaser]
+  );
+
+  const handleTeaserPointerEnd = useCallback(
+    (event: ReactPointerEvent<HTMLButtonElement>) => {
+      const drag = teaserDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      teaserDragRef.current = null;
+      if (drag.swiped) {
+        setTimeout(() => {
+          teaserSuppressClickRef.current = false;
+        }, 120);
+      }
+    },
+    []
+  );
+
+  const handleTeaserWheel = useCallback(
+    (event: React.WheelEvent<HTMLButtonElement>) => {
+      const now = performance.now();
+      if (now - teaserWheelAtRef.current < 380 || Math.abs(event.deltaY) < 4) {
+        return;
+      }
+      teaserWheelAtRef.current = now;
+      shiftTeaser(event.deltaY > 0 ? 1 : -1);
+    },
+    [shiftTeaser]
+  );
 
   const blocks = useMemo(() => buildEditorialBlocks(photos), [photos]);
   const layoutMode: GalleryLayoutMode = isMobile
@@ -215,7 +338,27 @@ export function TravelGalleryPanel({
     [isMobile, shouldLoop, photos.length, scrollMemoryRef]
   );
 
-  // 打开或返回橱窗时，立刻精准还原上次记忆的轨道偏移；布局档位切换时同步重算无缝折返周期
+  // 计算让指定照片位于橱窗视口正中央所需的轨道偏移
+  const computeCenterOffset = useCallback(
+    (photoIndex: number): number | null => {
+      const track = trackRef.current;
+      const seg = firstSegmentRef.current;
+      const viewport = track?.parentElement;
+      const card = seg?.querySelector<HTMLElement>(
+        `[data-photo-index="${photoIndex}"]`
+      );
+      if (!track || !viewport || !card) return null;
+      const t = track.getBoundingClientRect();
+      const c = card.getBoundingClientRect();
+      const v = viewport.getBoundingClientRect();
+      return isMobile
+        ? c.left - t.left + c.width / 2 - v.width / 2
+        : c.top - t.top + c.height / 2 - v.height / 2;
+    },
+    [isMobile]
+  );
+
+  // 打开或返回橱窗时：若由轮播图点击触发则居中对应照片，否则还原上次记忆的轨道偏移
   useEffect(() => {
     if (!isVisible || collapsed) {
       return;
@@ -224,10 +367,17 @@ export function TravelGalleryPanel({
       ? scrollMemoryRef.current.mobileLeft
       : scrollMemoryRef.current.desktopTop;
     const raf = requestAnimationFrame(() => {
+      const pending = pendingCenterIndexRef.current;
+      if (pending !== null) {
+        pendingCenterIndexRef.current = null;
+        const centered = computeCenterOffset(pending);
+        applyTrackOffset(centered ?? saved);
+        return;
+      }
       applyTrackOffset(saved);
     });
     return () => cancelAnimationFrame(raf);
-  }, [isVisible, collapsed, isMobile, layoutMode, scrollMemoryRef, applyTrackOffset]);
+  }, [isVisible, collapsed, isMobile, layoutMode, scrollMemoryRef, applyTrackOffset, computeCenterOffset]);
 
   // 收起态按钮旁边真实照片持续渐显 → 停留 → 渐隐轮播
   useEffect(() => {
@@ -268,7 +418,7 @@ export function TravelGalleryPanel({
         clearTimeout(timer);
       }
     };
-  }, [isVisible, collapsed, photos.length, reducedMotion]);
+  }, [isVisible, collapsed, photos.length, reducedMotion, teaserNudge]);
 
   // 持续丝滑自动流动播放循环（严禁因 hover / mouseenter 停止！仅主动拖动时暂停、松开即恢复）
   useEffect(() => {
@@ -451,10 +601,16 @@ export function TravelGalleryPanel({
             className={`${isMobile ? styles.mobileTeaserCard : styles.desktopTeaserCard} ${
               teaserLoaded && teaserPhase === 'in' ? styles.teaserVisible : styles.teaserFading
             }`}
-            aria-label="打开旅图橱窗"
-            title="点击打开旅图橱窗"
-            onClick={onToggleCollapse}
+            aria-label="旅图画廊精选预览：上下滑动换图，单击定位到橱窗，连续双击飞往地图地点"
+            title="上下滑动换图 · 单击在橱窗中定位 · 双击飞往地图"
+            onClick={handleTeaserClick}
+            onPointerDown={handleTeaserPointerDown}
+            onPointerMove={handleTeaserPointerMove}
+            onPointerUp={handleTeaserPointerEnd}
+            onPointerCancel={handleTeaserPointerEnd}
+            onWheel={handleTeaserWheel}
             data-testid="travel-gallery-teaser-photo"
+            data-teaser-photo-id={activeTeaser.id}
           >
             <img
               key={activeTeaser.id}

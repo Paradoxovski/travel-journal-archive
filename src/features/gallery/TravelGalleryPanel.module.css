@@ -203,6 +203,14 @@
   object-fit: cover;
   border-radius: 8px;
   pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.desktopTeaserCard,
+.mobileTeaserCard {
+  touch-action: none;
+  user-select: none;
 }
 
 /* 原有书签按钮视觉保持完全一致 */
