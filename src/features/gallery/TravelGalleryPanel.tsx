@@ -4,9 +4,11 @@ import {
   useMemo,
   useRef,
   useState,
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
+import { useResizableWindow } from '../../hooks/useResizableWindow';
 import type { PublicGalleryPhoto } from '../../types/domain';
 import styles from './TravelGalleryPanel.module.css';
 
@@ -21,7 +23,7 @@ export interface TravelGalleryPanelProps {
   open: boolean;
   /** 是否为窄屏移动端 */
   isMobile: boolean;
-  /** 是否收起为侧边/底部纤细书签胶囊 */
+  /** 是否收起为侧边/底部纤细书签胶囊（默认 true） */
   collapsed: boolean;
   /** 是否处于桌面窄屏因左侧菜单打开而暂时退让 */
   tempHidden?: boolean;
@@ -36,7 +38,6 @@ export interface TravelGalleryPanelProps {
   onRevealPhoto: (photo: PublicGalleryPhoto) => void;
 }
 
-/** 根据照片列表生成非对称杂志橱窗排版块（桌面端），零重复断点、少图也从容优雅 */
 interface LookbookBlock {
   kind: 'hero' | 'pair' | 'cinema' | 'square';
   items: Array<{ photo: PublicGalleryPhoto; index: number }>;
@@ -86,18 +87,21 @@ function buildEditorialBlocks(
   return blocks;
 }
 
-/** 桌面端亚像素慢漂目标速度（像素/秒）与移动端轻微引导速度 */
-const DESKTOP_DRIFT_SPEED = 18;
-const MOBILE_DRIFT_SPEED = 14;
-/** 用户手动滑动/悬停结束后的静默等待时间（毫秒） */
-const RESUME_IDLE_MS = 3800;
+/** 桌面端与移动端匀速丝滑流动速度（px/s） */
+const DESKTOP_FLOW_SPEED = 24;
+const MOBILE_FLOW_SPEED = 18;
+/** 滚轮微调后的短暂缓冲恢复时长（毫秒） */
+const WHEEL_RESUME_DELAY_MS = 450;
+/** 收起态按钮旁轮播缩略图停留与淡出时长（毫秒） */
+const TEASER_HOLD_MS = 3200;
+const TEASER_FADE_MS = 700;
 
 /**
  * 动态旅行画廊（Editorial Motion Lookbook）
- * - 默认状态严格保持「未知感」：绝不展示任何地点名称、国家、区域或经纬度
- * - 桌面端：右侧全高悬浮暗夜玻璃非对称杂志橱窗，支持平滑阻尼漂流、无缝循环与一键收起书签
- * - 移动端：底部抬升横向胶片画廊条（避开右下角 Netlify 徽标），原生触控防误触
- * - 点击任意关联照片：立即触发微光反馈、记忆浏览位置、联动地球飞抵真实坐标并揭晓地点档案
+ * - 默认收起：原有「旅图画廊」书签按钮旁持续轮播真实缩略图（渐显 → 停留 → 渐隐），点击按钮或照片均可打开橱窗
+ * - 持续流畅自动流动：基于 GPU transform: translate3d 无缝双段循环轨道，绝不因鼠标悬停/移入/离开而停止！
+ * - 仅主动按住上下拖动照片区域时暂停，内容 1:1 跟随鼠标，松开鼠标立即恢复自动播放（支持 pointer capture）
+ * - 桌面端左侧中央控制点改为独立宽度调节把手：按住左右拖动调宽，连续双击进退约 80% 可视面积伪全屏
  */
 export function TravelGalleryPanel({
   open,
@@ -111,14 +115,32 @@ export function TravelGalleryPanel({
   onRevealPhoto,
 }: TravelGalleryPanelProps) {
   const reducedMotion = useReducedMotion();
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
   const firstSegmentRef = useRef<HTMLDivElement | null>(null);
-  const pointerDragRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
-  const velocityFactorRef = useRef(0);
-  const lastManualAtRef = useRef(0);
-  const isHoveredRef = useRef(false);
-  const isFocusingRef = useRef(false);
-  const subPixelAccRef = useRef(0);
+
+  // 独立窗口宽度控制（与右侧照片介绍栏各自独立，绝不相互污染）
+  const resizeCtrl = useResizableWindow({
+    defaultWidth: 364,
+    minWidth: 300,
+    enabled: !isMobile,
+    rightInset: 18,
+    verticalInset: 18,
+  });
+
+  // 高频动画与拖拽状态全部放在 ref 中，绝不触发逐帧 React 重渲染导致顿挫
+  const offsetRef = useRef(0);
+  const activeIndexRef = useRef(0);
+  const lastWheelAtRef = useRef(0);
+  const userDraggingTrackRef = useRef(false);
+  const dragTrackRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startOffset: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressPhotoClickRef = useRef(false);
+  const lastCounterPushRef = useRef(0);
 
   const [autoPlayEnabled, setAutoPlayEnabled] = useState(true);
   const [activeIndex, setActiveIndex] = useState(
@@ -127,64 +149,118 @@ export function TravelGalleryPanel({
   const [revealingId, setRevealingId] = useState<string | null>(null);
   const [inspectPhoto, setInspectPhoto] = useState<PublicGalleryPhoto | null>(null);
 
+  // 收起态按钮旁轮播照片状态（仅使用轻量缩略图 thumbUrl，预检成功后再渐显，杜绝破图）
+  const [teaserIndex, setTeaserIndex] = useState(0);
+  const [teaserPhase, setTeaserPhase] = useState<'in' | 'out'>('in');
+  const [teaserLoaded, setTeaserLoaded] = useState(false);
+
   const blocks = useMemo(() => buildEditorialBlocks(photos), [photos]);
-  // 照片 >= 2 张时渲染双段镜像用于无缝滚动折返
   const shouldLoop = photos.length >= 2;
   const isVisible = open && !tempHidden && photos.length > 0;
+  const isTrackPlaying =
+    isVisible && !collapsed && autoPlayEnabled && !reducedMotion && photos.length >= 2 && inspectPhoto === null;
 
-  // 回到画廊时丝滑恢复之前记忆的浏览位置（绝不从头重置）
+  // 将当前 offset 写入 GPU translate3d 轨道（无缝折返）
+  const applyTrackOffset = useCallback(
+    (rawOffset: number) => {
+      const track = trackRef.current;
+      const seg = firstSegmentRef.current;
+      if (!track) return;
+
+      let next = rawOffset;
+      if (seg) {
+        const loopSize = isMobile ? seg.scrollWidth + 10 : seg.scrollHeight + 12;
+        if (shouldLoop && loopSize > 0) {
+          while (next >= loopSize) next -= loopSize;
+          while (next < 0) next += loopSize;
+        } else if (!shouldLoop) {
+          next = 0;
+        }
+
+        const ratio = loopSize > 0 ? (next % loopSize) / loopSize : 0;
+        const idx = Math.min(
+          photos.length - 1,
+          Math.max(0, Math.floor(ratio * photos.length))
+        );
+        const now = performance.now();
+        if (idx !== activeIndexRef.current && now - lastCounterPushRef.current > 240) {
+          activeIndexRef.current = idx;
+          scrollMemoryRef.current.activeIndex = idx;
+          lastCounterPushRef.current = now;
+          setActiveIndex(idx);
+        }
+      }
+
+      offsetRef.current = next;
+      if (isMobile) {
+        scrollMemoryRef.current.mobileLeft = next;
+        track.style.transform = `translate3d(${(-next).toFixed(2)}px, 0, 0)`;
+      } else {
+        scrollMemoryRef.current.desktopTop = next;
+        track.style.transform = `translate3d(0, ${(-next).toFixed(2)}px, 0)`;
+      }
+    },
+    [isMobile, shouldLoop, photos.length, scrollMemoryRef]
+  );
+
+  // 打开或返回橱窗时，立刻精准还原上次记忆的轨道偏移
   useEffect(() => {
     if (!isVisible || collapsed) {
       return;
     }
-    const scroller = scrollContainerRef.current;
-    if (!scroller) {
-      return;
-    }
-    const targetTop = scrollMemoryRef.current.desktopTop;
-    const targetLeft = scrollMemoryRef.current.mobileLeft;
-    requestAnimationFrame(() => {
-      if (isMobile) {
-        scroller.scrollLeft = targetLeft;
-      } else {
-        scroller.scrollTop = targetTop;
-      }
-      subPixelAccRef.current = 0;
+    const saved = isMobile
+      ? scrollMemoryRef.current.mobileLeft
+      : scrollMemoryRef.current.desktopTop;
+    const raf = requestAnimationFrame(() => {
+      applyTrackOffset(saved);
     });
-  }, [isVisible, collapsed, isMobile, scrollMemoryRef]);
+    return () => cancelAnimationFrame(raf);
+  }, [isVisible, collapsed, isMobile, scrollMemoryRef, applyTrackOffset]);
 
-  // 清理揭晓高亮态
+  // 收起态按钮旁边真实照片持续渐显 → 停留 → 渐隐轮播
   useEffect(() => {
-    if (!revealingId) {
+    if (!isVisible || !collapsed || photos.length === 0) {
       return;
     }
-    const t = setTimeout(() => setRevealingId(null), 520);
-    return () => clearTimeout(t);
-  }, [revealingId]);
-
-  // 无定位照片静赏浮层 Esc 关闭
-  useEffect(() => {
-    if (!inspectPhoto) {
+    if (photos.length === 1) {
+      setTeaserPhase('in');
       return;
     }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setInspectPhoto(null);
+    if (reducedMotion) {
+      setTeaserPhase('in');
+      return;
+    }
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleCycle = () => {
+      timer = setTimeout(() => {
+        if (cancelled) return;
+        setTeaserPhase('out');
+        timer = setTimeout(() => {
+          if (cancelled) return;
+          setTeaserIndex((prev) => (prev + 1) % photos.length);
+          setTeaserPhase('in');
+          scheduleCycle();
+        }, TEASER_FADE_MS);
+      }, TEASER_HOLD_MS);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [inspectPhoto]);
 
-  // 德芙级阻尼自动漂流循环（悬停/操作/隐藏/减少动态效果时平滑归零零开销）
+    setTeaserPhase('in');
+    scheduleCycle();
+
+    return () => {
+      cancelled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+    };
+  }, [isVisible, collapsed, photos.length, reducedMotion]);
+
+  // 持续丝滑自动流动播放循环（严禁因 hover / mouseenter 停止！仅主动拖动时暂停、松开即恢复）
   useEffect(() => {
-    if (
-      !isVisible ||
-      collapsed ||
-      !autoPlayEnabled ||
-      reducedMotion ||
-      photos.length < 2 ||
-      inspectPhoto !== null
-    ) {
-      velocityFactorRef.current = 0;
+    if (!isTrackPlaying) {
       return;
     }
 
@@ -192,47 +268,15 @@ export function TravelGalleryPanel({
     let lastNow = performance.now();
 
     const step = (now: number) => {
-      const dt = Math.min(Math.max((now - lastNow) / 1000, 0), 0.08);
+      const dt = Math.min(Math.max((now - lastNow) / 1000, 0), 0.064);
       lastNow = now;
 
-      const scroller = scrollContainerRef.current;
-      const seg = firstSegmentRef.current;
+      const pausedByDrag = userDraggingTrackRef.current;
+      const pausedByWheel = now - lastWheelAtRef.current < WHEEL_RESUME_DELAY_MS;
 
-      const userActive =
-        isHoveredRef.current ||
-        isFocusingRef.current ||
-        document.hidden ||
-        now - lastManualAtRef.current < RESUME_IDLE_MS;
-
-      const targetFactor = userActive ? 0 : 1;
-      // 惯性阻尼过渡（约 320ms 平滑加减速，绝不生硬刹停）
-      const blend = 1 - Math.exp(-dt * 7.5);
-      velocityFactorRef.current += (targetFactor - velocityFactorRef.current) * blend;
-
-      if (scroller && seg && velocityFactorRef.current > 0.01) {
-        const speed = isMobile ? MOBILE_DRIFT_SPEED : DESKTOP_DRIFT_SPEED;
-        subPixelAccRef.current += speed * dt * velocityFactorRef.current;
-        const delta = Math.trunc(subPixelAccRef.current);
-        if (delta !== 0) {
-          subPixelAccRef.current -= delta;
-          if (isMobile) {
-            const loopWidth = seg.scrollWidth + 10;
-            let next = scroller.scrollLeft + delta;
-            if (shouldLoop && loopWidth > 0 && next >= loopWidth) {
-              next -= loopWidth;
-            }
-            scroller.scrollLeft = next;
-            scrollMemoryRef.current.mobileLeft = next;
-          } else {
-            const loopHeight = seg.scrollHeight + 12;
-            let next = scroller.scrollTop + delta;
-            if (shouldLoop && loopHeight > 0 && next >= loopHeight) {
-              next -= loopHeight;
-            }
-            scroller.scrollTop = next;
-            scrollMemoryRef.current.desktopTop = next;
-          }
-        }
+      if (!document.hidden && !pausedByDrag && !pausedByWheel) {
+        const speed = isMobile ? MOBILE_FLOW_SPEED : DESKTOP_FLOW_SPEED;
+        applyTrackOffset(offsetRef.current + speed * dt);
       }
 
       rafId = window.requestAnimationFrame(step);
@@ -244,67 +288,123 @@ export function TravelGalleryPanel({
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [
-    isVisible,
-    collapsed,
-    autoPlayEnabled,
-    reducedMotion,
-    photos.length,
-    inspectPhoto,
-    isMobile,
-    shouldLoop,
-    scrollMemoryRef,
-  ]);
+  }, [isTrackPlaying, isMobile, applyTrackOffset]);
 
-  // 实时记录滚动位置与当前视野内主展帧序号
-  const handleScroll = useCallback(() => {
-    const scroller = scrollContainerRef.current;
-    const seg = firstSegmentRef.current;
-    if (!scroller || photos.length === 0) {
-      return;
-    }
+  // 清理揭晓高亮态
+  useEffect(() => {
+    if (!revealingId) return;
+    const t = setTimeout(() => setRevealingId(null), 520);
+    return () => clearTimeout(t);
+  }, [revealingId]);
 
-    if (isMobile) {
-      scrollMemoryRef.current.mobileLeft = scroller.scrollLeft;
-      const segW = seg ? seg.scrollWidth : 1;
-      const ratio = segW > 0 ? (scroller.scrollLeft % segW) / segW : 0;
-      const idx = Math.min(photos.length - 1, Math.max(0, Math.floor(ratio * photos.length)));
-      if (idx !== activeIndex) {
-        setActiveIndex(idx);
-        scrollMemoryRef.current.activeIndex = idx;
+  // 无定位照片静赏浮层 Esc 关闭；伪全屏状态 Esc 还原
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (inspectPhoto) {
+          setInspectPhoto(null);
+        } else if (isVisible && !collapsed && resizeCtrl.isPseudoFullscreen) {
+          resizeCtrl.exitPseudoFullscreen();
+        }
       }
-    } else {
-      scrollMemoryRef.current.desktopTop = scroller.scrollTop;
-      const segH = seg ? seg.scrollHeight : 1;
-      const ratio = segH > 0 ? (scroller.scrollTop % segH) / segH : 0;
-      const idx = Math.min(photos.length - 1, Math.max(0, Math.floor(ratio * photos.length)));
-      if (idx !== activeIndex) {
-        setActiveIndex(idx);
-        scrollMemoryRef.current.activeIndex = idx;
-      }
-    }
-  }, [isMobile, photos.length, activeIndex, scrollMemoryRef]);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [inspectPhoto, isVisible, collapsed, resizeCtrl]);
 
-  const markManualInteraction = useCallback(() => {
-    lastManualAtRef.current = performance.now();
-  }, []);
+  // 主动上下拖动（桌面）/ 左右拖动（移动）照片流动区域：按下暂停、跟随手势、松开立即恢复
+  // 注意：仅在位移超过 6px 确认进入拖动后才 setPointerCapture，避免拦截子照片按钮的普通 click 事件！
+  const handleTrackPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 && event.pointerType === 'mouse') {
+        return;
+      }
+      dragTrackRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        startOffset: offsetRef.current,
+        moved: false,
+      };
+      userDraggingTrackRef.current = true;
+      suppressPhotoClickRef.current = false;
+    },
+    []
+  );
+
+  const handleTrackPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = dragTrackRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) {
+        return;
+      }
+      const dx = event.clientX - drag.startX;
+      const dy = event.clientY - drag.startY;
+      if (!drag.moved && Math.hypot(dx, dy) > 6) {
+        drag.moved = true;
+        suppressPhotoClickRef.current = true;
+        try {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        } catch {
+          // 兼容降级
+        }
+      }
+      if (!drag.moved) {
+        return;
+      }
+      // 直接操控直觉：向上拖（dy < 0）内容向上滚动（offset 增大），向下拖内容向下滚动
+      const delta = isMobile ? -dx : -dy;
+      applyTrackOffset(drag.startOffset + delta);
+    },
+    [isMobile, applyTrackOffset]
+  );
+
+  const handleTrackPointerEnd = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = dragTrackRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) {
+        return;
+      }
+      const el = event.currentTarget;
+      try {
+        if (el.hasPointerCapture(event.pointerId)) {
+          el.releasePointerCapture(event.pointerId);
+        }
+      } catch {
+        // 忽略释放异常
+      }
+      if (drag.moved) {
+        suppressPhotoClickRef.current = true;
+        setTimeout(() => {
+          suppressPhotoClickRef.current = false;
+        }, 120);
+      }
+      dragTrackRef.current = null;
+      // 松开鼠标立即恢复自动播放！
+      userDraggingTrackRef.current = false;
+    },
+    []
+  );
+
+  const handleTrackWheel = useCallback(
+    (event: React.WheelEvent<HTMLDivElement>) => {
+      lastWheelAtRef.current = performance.now();
+      const delta = isMobile
+        ? (Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY)
+        : event.deltaY;
+      applyTrackOffset(offsetRef.current + delta * 0.85);
+    },
+    [isMobile, applyTrackOffset]
+  );
 
   const handlePhotoActivate = useCallback(
     (photo: PublicGalleryPhoto, index: number) => {
-      if (pointerDragRef.current?.moved) {
+      if (suppressPhotoClickRef.current) {
         return;
       }
-      const scroller = scrollContainerRef.current;
-      if (scroller) {
-        if (isMobile) {
-          scrollMemoryRef.current.mobileLeft = scroller.scrollLeft;
-        } else {
-          scrollMemoryRef.current.desktopTop = scroller.scrollTop;
-        }
-      }
       scrollMemoryRef.current.activeIndex = index;
+      activeIndexRef.current = index;
       setActiveIndex(index);
-      markManualInteraction();
 
       if (!photo.locationId) {
         setInspectPhoto(photo);
@@ -313,28 +413,62 @@ export function TravelGalleryPanel({
       setRevealingId(photo.id);
       onRevealPhoto(photo);
     },
-    [isMobile, onRevealPhoto, markManualInteraction, scrollMemoryRef]
+    [onRevealPhoto, scrollMemoryRef]
   );
 
   if (photos.length === 0) {
     return null;
   }
 
-  // 收起态：优雅纤细的玻璃书签入口
+  // ================= 收起态：保留原有按钮设计 + 旁边持续渐显/渐隐真实照片轮播 =================
   if (collapsed) {
+    const activeTeaser = photos[teaserIndex % photos.length];
+    const teaserUrl = activeTeaser.thumbUrl || activeTeaser.storageUrl;
     return (
-      <button
-        type="button"
-        className={`${isMobile ? styles.mobileCollapsedPill : styles.desktopCollapsedTab} ${
+      <div
+        className={`${isMobile ? styles.mobileCollapsedGroup : styles.desktopCollapsedGroup} ${
           isVisible ? styles.tabVisible : styles.tabHidden
         }`}
-        aria-label="展开动态旅行画廊"
-        onClick={onToggleCollapse}
-        data-testid="travel-gallery-expand-btn"
+        aria-hidden={!isVisible}
+        data-testid="travel-gallery-collapsed-group"
       >
-        <span className={styles.tabDot} aria-hidden="true" />
-        <span>旅图画廊</span>
-      </button>
+        {/* 按钮旁边持续轮播照片提示（点击与按钮完全一致，均打开旅图橱窗） */}
+        {teaserUrl ? (
+          <button
+            type="button"
+            className={`${isMobile ? styles.mobileTeaserCard : styles.desktopTeaserCard} ${
+              teaserLoaded && teaserPhase === 'in' ? styles.teaserVisible : styles.teaserFading
+            }`}
+            aria-label="打开旅图橱窗"
+            title="点击打开旅图橱窗"
+            onClick={onToggleCollapse}
+            data-testid="travel-gallery-teaser-photo"
+          >
+            <img
+              key={activeTeaser.id}
+              className={styles.teaserImg}
+              src={teaserUrl}
+              alt="旅图画廊精选预览"
+              loading="eager"
+              decoding="async"
+              draggable={false}
+              onLoad={() => setTeaserLoaded(true)}
+              onError={() => setTeaserLoaded(false)}
+            />
+          </button>
+        ) : null}
+
+        <button
+          type="button"
+          className={isMobile ? styles.mobileCollapsedPill : styles.desktopCollapsedTab}
+          aria-label="展开动态旅行画廊"
+          onClick={onToggleCollapse}
+          data-testid="travel-gallery-expand-btn"
+        >
+          <span className={styles.tabDot} aria-hidden="true" />
+          <span>旅图画廊</span>
+        </button>
+      </div>
     );
   }
 
@@ -362,33 +496,6 @@ export function TravelGalleryPanel({
             ? `查看馆藏旅行照片 ${index + 1}，点击揭晓拍摄地`
             : `静赏馆藏旅行照片 ${index + 1}`
         }
-        onPointerDown={(e) => {
-          pointerDragRef.current = { x: e.clientX, y: e.clientY, moved: false };
-          markManualInteraction();
-        }}
-        onPointerMove={(e) => {
-          if (!pointerDragRef.current) return;
-          if (
-            Math.hypot(
-              e.clientX - pointerDragRef.current.x,
-              e.clientY - pointerDragRef.current.y
-            ) > 8
-          ) {
-            pointerDragRef.current.moved = true;
-          }
-        }}
-        onPointerUp={() => {
-          const moved = pointerDragRef.current?.moved;
-          if (!moved) {
-            setTimeout(() => {
-              pointerDragRef.current = null;
-            }, 0);
-          } else {
-            setTimeout(() => {
-              pointerDragRef.current = null;
-            }, 60);
-          }
-        }}
         onClick={() => handlePhotoActivate(photo, index)}
         data-testid="gallery-photo-card"
         data-photo-index={index}
@@ -486,35 +593,31 @@ export function TravelGalleryPanel({
         className={`${isMobile ? styles.mobileBar : styles.desktopPanel} ${
           isVisible ? styles.panelOpen : styles.panelClosed
         }`}
+        style={!isMobile ? resizeCtrl.containerStyle : undefined}
         aria-label="动态旅行画廊"
         aria-hidden={!isVisible}
         data-testid="travel-gallery-panel"
-        onMouseEnter={() => {
-          isHoveredRef.current = true;
-        }}
-        onMouseLeave={() => {
-          isHoveredRef.current = false;
-          markManualInteraction();
-        }}
-        onFocusCapture={() => {
-          isFocusingRef.current = true;
-        }}
-        onBlurCapture={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-            isFocusingRef.current = false;
-            markManualInteraction();
-          }
-        }}
+        data-pseudo-fullscreen={resizeCtrl.isPseudoFullscreen ? 'true' : 'false'}
       >
+        {/* 桌面端左侧中央控制点：左右拖动自由调节宽度，双击进退约 80% 伪全屏（不关闭窗口） */}
         {!isMobile ? (
           <button
             type="button"
-            className={styles.edgeCollapseHandle}
-            aria-label="收起动态旅行画廊"
-            title="收起画廊以全屏浏览地球"
-            onClick={onToggleCollapse}
+            className={styles.edgeResizeHandle}
+            aria-label={
+              resizeCtrl.isPseudoFullscreen
+                ? '双击恢复旅图橱窗原宽度，或左右拖动调节宽度'
+                : '左右拖动调节旅图橱窗宽度，双击进入约80%伪全屏'
+            }
+            title="左右拖动调宽 · 连续双击进退约 80% 伪全屏"
+            onPointerDown={resizeCtrl.handlePointerDown}
+            onPointerMove={resizeCtrl.handlePointerMove}
+            onPointerUp={resizeCtrl.handlePointerUp}
+            onPointerCancel={resizeCtrl.handlePointerUp}
+            onDoubleClick={resizeCtrl.handleDoubleClick}
+            data-testid="gallery-resize-handle"
           >
-            <span aria-hidden="true">›</span>
+            <span className={styles.resizeGripBar} aria-hidden="true" />
           </button>
         ) : null}
 
@@ -533,10 +636,7 @@ export function TravelGalleryPanel({
               aria-label={autoPlayEnabled ? '暂停画廊自动流动' : '恢复画廊自动流动'}
               title={autoPlayEnabled ? '暂停流动' : '继续流动'}
               aria-pressed={autoPlayEnabled}
-              onClick={() => {
-                setAutoPlayEnabled((prev) => !prev);
-                markManualInteraction();
-              }}
+              onClick={() => setAutoPlayEnabled((prev) => !prev)}
               data-testid="gallery-autoplay-toggle"
             >
               {autoPlayEnabled && !reducedMotion ? 'Ⅱ' : '▶'}
@@ -546,39 +646,51 @@ export function TravelGalleryPanel({
               className={styles.iconBtn}
               aria-label="收起动态旅行画廊"
               title="收起画廊"
-              onClick={onToggleCollapse}
+              onClick={() => {
+                if (resizeCtrl.isPseudoFullscreen) {
+                  resizeCtrl.exitPseudoFullscreen();
+                }
+                onToggleCollapse();
+              }}
             >
               {isMobile ? '↓' : '×'}
             </button>
           </div>
         </header>
 
+        {/* 纯 GPU translate3d 无缝流动轨道：hover 不停播，仅按住拖动时暂停、松开即恢复 */}
         <div
-          ref={scrollContainerRef}
-          className={isMobile ? styles.mobileScroller : styles.desktopScroller}
-          onScroll={handleScroll}
-          onWheel={markManualInteraction}
-          onTouchStart={markManualInteraction}
-          onTouchMove={markManualInteraction}
+          className={isMobile ? styles.mobileViewport : styles.desktopViewport}
+          onPointerDown={handleTrackPointerDown}
+          onPointerMove={handleTrackPointerMove}
+          onPointerUp={handleTrackPointerEnd}
+          onPointerCancel={handleTrackPointerEnd}
+          onWheel={handleTrackWheel}
+          data-testid="gallery-flow-viewport"
         >
-          {isMobile ? (
-            <>
-              {renderMobileSegment('a')}
-              {shouldLoop ? renderMobileSegment('b') : null}
-            </>
-          ) : (
-            <>
-              {renderDesktopSegment('a')}
-              {shouldLoop ? renderDesktopSegment('b') : null}
-            </>
-          )}
+          <div
+            ref={trackRef}
+            className={isMobile ? styles.mobileTrack : styles.desktopTrack}
+          >
+            {isMobile ? (
+              <>
+                {renderMobileSegment('a')}
+                {shouldLoop ? renderMobileSegment('b') : null}
+              </>
+            ) : (
+              <>
+                {renderDesktopSegment('a')}
+                {shouldLoop ? renderDesktopSegment('b') : null}
+              </>
+            )}
+          </div>
         </div>
 
         {!isMobile ? (
           <footer className={styles.footer}>
             <span>馆藏实拍</span>
             <span className={styles.footerDot} aria-hidden="true" />
-            <span>点击任意画面揭晓拍摄地</span>
+            <span>拖动暂停浏览 · 点击揭晓坐标</span>
           </footer>
         ) : null}
       </aside>

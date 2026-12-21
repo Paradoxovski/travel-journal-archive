@@ -61,7 +61,8 @@ export function computeHemisphereDepthStyle(
   const blurPx = (1 - smooth) * 1.6;
   const saturation = 0.65 + smooth * 0.35;
   const isFarside = dot < 0.02;
-  const disablePointer = !isSelected && dot < -0.18;
+  // 只要挂卡仍处在可见地平线边缘（dot >= -0.32），始终允许用户点击；仅完全转到地球背面不可见时禁用指针
+  const disablePointer = !isSelected && dot < -0.32;
 
   return {
     opacity: opacity.toFixed(3),

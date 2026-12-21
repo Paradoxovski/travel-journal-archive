@@ -92,7 +92,8 @@ export function MapPage() {
   const [tileNotice, setTileNotice] = useState<string | null>(null);
   const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [galleryCollapsed, setGalleryCollapsed] = useState(false);
+  // 需求约定：进入地球后旅图画廊默认保持收起状态（按钮旁持续轮播真实照片渐显渐隐提示）
+  const [galleryCollapsed, setGalleryCollapsed] = useState(true);
   const [galleryPhotos, setGalleryPhotos] = useState<PublicGalleryPhoto[]>([]);
   const [allLocations, setAllLocations] = useState<LocationMapCard[]>([]);
   const [allJournals, setAllJournals] = useState<PublicJournalSearchItem[]>([]);
@@ -429,6 +430,17 @@ export function MapPage() {
     mapRef.current?.selectLocation(null);
   }, [closeDrawer]);
 
+  /** 专职「← 返回旅图画廊」：关闭介绍栏、取消在途延迟并显式展开旅图橱窗 */
+  const handleBackToGallery = useCallback(() => {
+    if (revealDrawerTimerRef.current !== null) {
+      clearTimeout(revealDrawerTimerRef.current);
+      revealDrawerTimerRef.current = null;
+    }
+    closeDrawer();
+    mapRef.current?.selectLocation(null);
+    setGalleryCollapsed(false);
+  }, [closeDrawer]);
+
   /** 动态画廊点击照片：立即驱动地球飞抵真实坐标并施加揭晓光环，随后平滑切换至地点档案 */
   const handleRevealPhotoFromGallery = useCallback(
     (photo: PublicGalleryPhoto) => {
@@ -539,7 +551,7 @@ export function MapPage() {
   }, [activeMapLayers.showClouds]);
 
   const handleToggleTerrain = useCallback(() => {
-    mapRef.current?.setTerrainVisible(activeMapLayers.showTerrain === false);
+    mapRef.current?.setTerrainVisible(!activeMapLayers.showTerrain);
   }, [activeMapLayers.showTerrain]);
 
   const handleOpenJournal = useCallback(
@@ -828,7 +840,7 @@ export function MapPage() {
         onRevealPhoto={handleRevealPhotoFromGallery}
       />
 
-      {/* 右侧浅象牙画廊地点档案窗（支持正常态 / 左侧中点独立展宽态 / 点击手记全屏扩张转场） */}
+      {/* 右侧浅象牙画廊地点档案窗（支持自由调宽 / 双击约 80% 伪全屏 / 点击手记全屏扩张转场） */}
       <LocationDrawer
         open={isDrawerVisible}
         location={selectedLocation}
@@ -837,6 +849,7 @@ export function MapPage() {
         onToggleExpand={handleToggleDrawerExpand}
         shellRef={rightDrawerRef}
         showBackToGallery={galleryPhotos.length > 0}
+        onBackToGallery={handleBackToGallery}
         onClose={handleCloseDrawer}
         onOpenJournal={handleOpenJournal}
       />

@@ -109,6 +109,11 @@
   }
 }
 
+.tja-photo-marker.tja-is-occluded,
+.tja-photo-marker.tja-is-farside {
+  pointer-events: auto;
+}
+
 .tja-photo-marker.tja-is-occluded .tja-polaroid-frame {
   opacity: 0.22;
   filter: saturate(0.72);
@@ -139,6 +144,7 @@
   border-radius: 7px;
   background: #f2f1ed;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+  pointer-events: none;
   transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 

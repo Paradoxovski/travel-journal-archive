@@ -1,6 +1,6 @@
 /* 动态旅行画廊（Editorial Motion Lookbook）
- * 桌面端：右侧全高暗夜液态玻璃悬浮杂志橱窗（364px）
- * 移动端：底部抬升横向胶片画廊条（避开右下角 Netlify 徽标，上方释放 68%+ 地球空间）
+ * 桌面端：右侧全高暗夜液态玻璃悬浮杂志橱窗（支持自由拖动调宽 + 双击约 80% 伪全屏）
+ * 移动端：底部抬升横向胶片画廊条（避开右下角 Netlify 徽标）
  */
 
 .desktopPanel {
@@ -17,7 +17,7 @@
   border-radius: 20px;
   background:
     radial-gradient(ellipse 90% 34% at 100% 0%, rgba(56, 114, 194, 0.14) 0%, transparent 72%),
-    linear-gradient(178deg, rgba(11, 15, 24, 0.72) 0%, rgba(7, 10, 17, 0.84) 100%);
+    linear-gradient(178deg, rgba(11, 15, 24, 0.78) 0%, rgba(7, 10, 17, 0.88) 100%);
   color: var(--glass-text);
   box-shadow:
     -18px 20px 58px rgba(0, 0, 0, 0.56),
@@ -26,7 +26,9 @@
   -webkit-backdrop-filter: blur(24px) saturate(148%);
   transition:
     transform var(--dur-panel) var(--ease-gentle),
-    opacity var(--dur-base) var(--ease-fade);
+    width var(--dur-panel) var(--ease-gentle),
+    opacity var(--dur-base) var(--ease-fade),
+    visibility 0s linear var(--dur-panel);
   will-change: transform, opacity;
 }
 
@@ -41,7 +43,7 @@
   padding: 10px 10px 11px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 18px;
-  background: rgba(9, 13, 22, 0.8);
+  background: rgba(9, 13, 22, 0.84);
   color: var(--glass-text);
   box-shadow:
     0 18px 46px rgba(0, 0, 0, 0.62),
@@ -50,19 +52,27 @@
   -webkit-backdrop-filter: blur(22px) saturate(145%);
   transition:
     transform var(--dur-panel) var(--ease-gentle),
-    opacity var(--dur-base) var(--ease-fade);
+    opacity var(--dur-base) var(--ease-fade),
+    visibility 0s linear var(--dur-panel);
   will-change: transform, opacity;
 }
 
 .panelOpen {
   opacity: 1;
   pointer-events: auto;
+  visibility: visible;
   transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--dur-panel) var(--ease-gentle),
+    width var(--dur-panel) var(--ease-gentle),
+    opacity var(--dur-base) var(--ease-fade),
+    visibility 0s linear 0s;
 }
 
 .panelClosed {
   opacity: 0;
   pointer-events: none;
+  visibility: hidden;
   transform: translate3d(26px, 0, 0);
 }
 
@@ -70,24 +80,26 @@
   transform: translate3d(0, 24px, 0);
 }
 
-/* 左侧中点收起小把手 */
-.edgeCollapseHandle {
+/* 左侧中央窗口宽度调节控制点（左右拖动调宽 + 双击约 80% 伪全屏） */
+.edgeResizeHandle {
   position: absolute;
   top: 50%;
   left: -14px;
+  z-index: 25;
   transform: translateY(-50%);
   width: 28px;
-  height: 52px;
+  height: 60px;
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 999px;
-  background: rgba(12, 17, 28, 0.86);
+  background: rgba(12, 17, 28, 0.88);
   color: rgba(235, 241, 250, 0.82);
-  font-size: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
   box-shadow: -4px 6px 18px rgba(0, 0, 0, 0.42);
   transition:
     transform var(--dur-fast) var(--ease-silk),
@@ -95,19 +107,105 @@
     border-color var(--dur-instant) ease;
 }
 
-.edgeCollapseHandle:hover {
+.edgeResizeHandle:hover {
   transform: translateY(-50%) scale(1.06);
   color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.34);
+  border-color: rgba(255, 255, 255, 0.44);
 }
 
-/* 收起态玻璃书签入口 */
-.desktopCollapsedTab {
+.resizeGripBar {
+  width: 3px;
+  height: 18px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.7;
+}
+
+/* 收起态组合容器：原有「旅图画廊」书签 + 旁边持续渐显/渐隐真实照片轮播 */
+.desktopCollapsedGroup {
   position: absolute;
   top: 50%;
   right: 18px;
   z-index: var(--z-gallery-right);
   transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-fade);
+}
+
+.mobileCollapsedGroup {
+  position: fixed;
+  right: 12px;
+  bottom: 66px;
+  z-index: var(--z-gallery-right);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-fade);
+}
+
+.desktopTeaserCard {
+  pointer-events: auto;
+  width: 68px;
+  height: 82px;
+  padding: 2px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(12, 16, 26, 0.72);
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.52);
+  transition:
+    opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.7s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.2s ease;
+}
+
+.desktopTeaserCard:hover {
+  border-color: rgba(255, 255, 255, 0.58);
+}
+
+.mobileTeaserCard {
+  pointer-events: auto;
+  width: 44px;
+  height: 44px;
+  padding: 2px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(12, 16, 26, 0.76);
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+  transition:
+    opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.teaserVisible {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+}
+
+.teaserFading {
+  opacity: 0;
+  transform: scale(0.95) translateY(3px);
+}
+
+.teaserImg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 8px;
+  pointer-events: none;
+}
+
+/* 原有书签按钮视觉保持完全一致 */
+.desktopCollapsedTab {
+  pointer-events: auto;
   display: inline-flex;
   flex-direction: column;
   align-items: center;
@@ -132,14 +230,11 @@
 
 .desktopCollapsedTab:hover {
   border-color: rgba(255, 255, 255, 0.36);
-  transform: translateY(-50%) translateX(-2px);
+  transform: translateX(-2px);
 }
 
 .mobileCollapsedPill {
-  position: fixed;
-  right: 12px;
-  bottom: 66px;
-  z-index: var(--z-gallery-right);
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -154,16 +249,15 @@
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
-  transition: opacity var(--dur-fast) var(--ease-fade), transform var(--dur-fast) var(--ease-silk);
 }
 
 .tabVisible {
   opacity: 1;
-  pointer-events: auto;
 }
 
 .tabHidden {
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
 }
 
@@ -258,14 +352,15 @@
   border-color: rgba(255, 255, 255, 0.3);
 }
 
-/* 桌面端纵向无缝流动容器（边缘柔化渐隐） */
-.desktopScroller {
+/* 纯 GPU transform: translate3d 连续无缝流动视口 */
+.desktopViewport {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 14px 14px 16px;
-  scrollbar-width: none;
+  overflow: hidden;
+  padding: 0 14px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
   mask-image: linear-gradient(
     to bottom,
     transparent 0%,
@@ -282,8 +377,27 @@
   );
 }
 
-.desktopScroller::-webkit-scrollbar {
-  display: none;
+.desktopViewport:active {
+  cursor: grabbing;
+}
+
+.desktopTrack {
+  padding-top: 14px;
+  will-change: transform;
+}
+
+.mobileViewport {
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+
+.mobileTrack {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  will-change: transform;
 }
 
 .editorialSegment {
@@ -311,21 +425,6 @@
 .pairColOffset {
   width: 100%;
   padding-top: 22px;
-}
-
-/* 移动端横向胶片滚动流 */
-.mobileScroller {
-  display: flex;
-  flex-direction: row;
-  overflow-x: auto;
-  overflow-y: hidden;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
-  gap: 10px;
-}
-
-.mobileScroller::-webkit-scrollbar {
-  display: none;
 }
 
 .mobileSegment {
@@ -559,7 +658,9 @@
   .mobileBar,
   .photoCard,
   .photoImg,
-  .revealChip {
+  .revealChip,
+  .desktopTeaserCard,
+  .mobileTeaserCard {
     transition: opacity 0.16s ease;
   }
   .photoCard:hover .photoImg {

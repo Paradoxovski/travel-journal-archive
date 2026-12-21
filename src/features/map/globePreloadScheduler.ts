@@ -127,10 +127,10 @@ export function computeAdaptiveConcurrency(): {
   slowNetwork: boolean;
 } {
   const slowNetwork = detectIsSlowNetwork();
-  // 基于真实浏览器三场景基准实测确定最优后台并发：
-  // 后台预热严格收敛至网络 2（慢网 1）、Worker 1，为 MapLibre 当前视口请求留足槽位，
-  // 实测 P95 延迟降低 47%、4x CPU 拖动帧率翻倍且零卡顿
-  const network = slowNetwork ? 1 : 2;
+  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+  // 科学均衡并发：桌面正常 6 并发可让 21 张全球 Z0–Z2 兜底小图在首屏 ~2s 内极速落盘，
+  // 移动端收敛至 4、慢网收敛至 2，既杜绝长期黑块又不抢死浏览器连接槽位
+  const network = slowNetwork ? 2 : isMobile ? 4 : 6;
   const cpu = 1;
   return { network, cpu, slowNetwork };
 }
@@ -216,8 +216,8 @@ export class GlobePreloadScheduler {
 
   /**
    * 交互让位控制：
-   * - interacting = true：立即暂停启动新的低优先级任务（>= P2）并中止在途 P3–P5 任务，保证当前视口绝对优先
-   * - interacting = false：延时 260ms 平滑恢复后台队列（避免连续滑动高频启停抖动）
+   * - interacting = true：立即暂停启动新的低优先级任务（>= P2）并中止在途非全球 P3–P5 任务，保证当前视口与全球兜底底图优先
+   * - interacting = false：延时 180ms 平滑恢复后台队列（避免连续滑动高频启停抖动）
    */
   setInteracting(active: boolean): void {
     if (this.destroyed) {
@@ -230,7 +230,8 @@ export class GlobePreloadScheduler {
 
     if (active) {
       this.interacting = true;
-      this.abortInflightIf((rec) => rec.priority >= 3);
+      // 交互期间仅暂停新的低优先级任务并取消在途 P3–P5；P0（Z0–Z2 全球兜底）与 P1（当前视口）继续完成
+      this.abortInflightIf((rec) => rec.priority >= 3 && rec.ownerPage !== 'global');
       this.notifyStats();
       return;
     }
@@ -240,7 +241,7 @@ export class GlobePreloadScheduler {
       if (this.destroyed) return;
       this.interacting = false;
       this.notifyAndPump();
-    }, 260);
+    }, 180);
   }
 
   /** 入队预加载任务：自动去重、支持更高优先级原地提权 */

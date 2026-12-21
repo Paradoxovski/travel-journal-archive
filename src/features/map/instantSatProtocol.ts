@@ -345,7 +345,7 @@ export class InstantSatProtocolManager {
 
     const isCompactDevice =
       typeof window !== 'undefined' && window.innerWidth <= 768;
-    const defaultMaxRetries = isCompactDevice ? 2 : 1;
+    const defaultMaxRetries = isCompactDevice ? 2 : 2;
 
     let entry = this.inflight.get(key);
     if (entry) {
@@ -373,9 +373,9 @@ export class InstantSatProtocolManager {
           this.cancelledRequests += 1;
           reject(createAbortError());
 
-          // 关键隔离：仅当所有等待者均已取消时才中止底层请求；
-          // 但对于 Z0–Z2 全球核心基础瓦片（体积小、复用率极高），允许完成入缓存以消除取消-重拉浪费
-          if (activeEntry.waiters.size === 0 && coord.z >= 3) {
+          // 关键隔离：仅当所有等待者均已取消且为 Z4+ 高层级细节瓦片时才中止底层 HTTP；
+          // 对于 Z0–Z3 全球及大洲核心底图（体积小、拖动往返复用率极高），允许完成入缓存以彻底杜绝黑块死循环
+          if (activeEntry.waiters.size === 0 && coord.z >= 4) {
             if (this.inflight.get(key) === activeEntry) {
               this.inflight.delete(key);
             }
@@ -485,7 +485,7 @@ export class InstantSatProtocolManager {
       typeof window !== 'undefined' && window.innerWidth <= 768;
     const data = await this.fetchTile(coord, abortController?.signal, {
       priority: 'urgent',
-      maxRetries: isCompact ? 2 : 1,
+      maxRetries: isCompact ? 2 : 2,
     });
     return { data };
   };

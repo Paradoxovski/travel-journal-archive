@@ -82,7 +82,9 @@
   align-items: center;
   justify-content: center;
   gap: 2px;
-  cursor: pointer;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
   transition:
     transform 0.2s var(--ease-editorial),
     background-color 0.18s ease,
@@ -95,6 +97,14 @@
   background: #ffffff;
   border-color: var(--vermilion);
   color: var(--vermilion);
+}
+
+.resizeGrip {
+  width: 3px;
+  height: 18px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.55;
 }
 
 .expandArrow {

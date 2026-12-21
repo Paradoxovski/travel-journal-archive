@@ -53,7 +53,7 @@ const DEFAULT_LAYERS: MapActiveLayersSnapshot = {
   showHybrid: true,
   showRoute: true,
   showClouds: true,
-  showTerrain: true,
+  showTerrain: false,
 };
 
 /**

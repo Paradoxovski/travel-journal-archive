@@ -20,6 +20,8 @@ interface LocationDrawerProps {
   fixed?: boolean;
   /** 存在动态旅行画廊时显示克制的「← 返回旅图画廊」入口 */
   showBackToGallery?: boolean;
+  /** 专职返回旅图画廊回调（确保同时展开旅图橱窗并关闭介绍栏） */
+  onBackToGallery?: () => void;
   onClose: () => void;
   onOpenJournal: (
     journal: PublicJournalSummary,
@@ -47,6 +49,7 @@ export function LocationDrawer({
   shellRef,
   fixed = false,
   showBackToGallery = false,
+  onBackToGallery,
   onClose,
   onOpenJournal,
 }: LocationDrawerProps) {
@@ -141,7 +144,14 @@ export function LocationDrawer({
               <button
                 type="button"
                 className={styles.backToGalleryBtn}
-                onClick={onClose}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onBackToGallery) {
+                    onBackToGallery();
+                  } else {
+                    onClose();
+                  }
+                }}
                 data-testid="back-to-gallery-btn"
               >
                 ← 返回旅图画廊

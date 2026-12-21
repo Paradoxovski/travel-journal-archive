@@ -842,11 +842,10 @@ export function MainMenu({
                     title="3D 地形与山体阴影"
                     hint={
                       terrainAvailable
-                        ? 'Z4.2 以上自动浮现山脉起伏'
-                        : '正在探测公开 DEM 或已自动降级'
+                        ? '默认关闭 · 开启后 Z4.2 以上浮现山脉起伏'
+                        : '默认关闭 · 开启后按需探测公开 DEM'
                     }
-                    checked={layers.showTerrain !== false && terrainAvailable}
-                    disabled={!terrainAvailable}
+                    checked={Boolean(layers.showTerrain)}
                     ariaLabel="开关 3D 地形与山体阴影"
                     onToggle={onToggleTerrain}
                   />

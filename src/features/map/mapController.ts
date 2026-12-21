@@ -200,7 +200,7 @@ export class MapController {
   private showRouteLayer = true;
   private showCloudsLayer = true;
   private cloudsUserOverrideInExplore: boolean | null = null;
-  private showTerrainLayer = true;
+  private showTerrainLayer = false;
   private baseWarmAbortController: AbortController | null = null;
   private terrainAvailable = false;
   private cloudsAvailable = false;
@@ -244,7 +244,7 @@ export class MapController {
       this.showHybridLayer = validInitialSnapshot.activeMapLayers.showHybrid;
       this.showRouteLayer = validInitialSnapshot.activeMapLayers.showRoute;
       this.showCloudsLayer = validInitialSnapshot.activeMapLayers.showClouds ?? true;
-      this.showTerrainLayer = validInitialSnapshot.activeMapLayers.showTerrain ?? true;
+      this.showTerrainLayer = validInitialSnapshot.activeMapLayers.showTerrain ?? false;
       this.selectedLocationId = validInitialSnapshot.selectedLocationId;
       this.currentSelectedTripId = validInitialSnapshot.selectedTripId;
       this.isAutoRotateEnabled =
@@ -513,11 +513,11 @@ export class MapController {
       this.syncAutoRotateLoop();
     }
     this.markReady();
-    // 严格遵守优先级红线：封面阶段零 DEM 探测请求，仅在真正进入探索态后按 P4 延后挂载
-    if (!this.isCoverMode) {
+    // 严格遵守默认关闭红线：仅在用户主动开启 3D 地形且处于探索态时才按 P4 探测并挂载 DEM
+    if (!this.isCoverMode && this.showTerrainLayer) {
       this.scheduleDeferredTerrainInit();
     }
-    // 启动智能分级预加载管线（P0 封面核心 → P2 探索预热 & P3 Web Worker 云层/全球低层级）
+    // 启动智能分级预加载管线（P0 全球 21 张兜底底图极速落盘 → P1 封面/探索核心 Z3 → P3 Worker 云层）
     this.startStartupPreload();
   };
 
@@ -618,38 +618,43 @@ export class MapController {
 
     this.refreshProtectedViewportKeys();
 
-    // 阶段 A：仅提交封面核心可见卫星瓦片（P0 = Z2 回退 + Z3 核心，严格不掺杂云层/探索/DEM）
+    // 阶段 A：P0 优先把全部 21 张全球 Z0–Z2 兜底小图（~300KB）极速拉完入缓存，
+    // 保证无论用户如何 360° 拖动旋转地球都有完整基础卫星影像回退，绝不露黑块！
     const coverPlan = collectCoverVisibleTiles(
       COVER_GLOBE_VIEW.center[0],
       COVER_GLOBE_VIEW.center[1],
       isMobile
     );
-    const p0Coords = this.isCoverMode
-      ? [...coverPlan.fallbackZ2, ...coverPlan.coreZ3]
-      : collectPrewarmTiles(DEFAULT_GLOBE_VIEW.center[0], DEFAULT_GLOBE_VIEW.center[1], {
-          zooms: [2, 3],
-          radius: 1,
-          minZoom: 0,
-          maxTiles: 16,
-        });
+    const globalBaseZ0Z2 = collectGlobalLowZoomTiles(2);
+    this.enqueueSatTiles(globalBaseZ0Z2, 'global', 0);
 
+    // 同步按 P1 排入封面中心与探索初始视角 Z3 核心环，保证进场动画后直接丝滑切入
+    const exploreCoreZ3 = collectPrewarmTiles(
+      DEFAULT_GLOBE_VIEW.center[0],
+      DEFAULT_GLOBE_VIEW.center[1],
+      {
+        zooms: [3],
+        radius: 1,
+        minZoom: 0,
+        maxTiles: 9,
+      }
+    );
     this.enqueueSatTiles(
-      p0Coords,
+      this.isCoverMode ? [...coverPlan.coreZ3, ...exploreCoreZ3] : exploreCoreZ3,
       this.isCoverMode ? 'cover' : 'exploration',
-      0
+      1
     );
 
     this.callbacks.onPreloadProgress?.({
       progress: 24,
-      stage: '正在优先加载封面地球卫星影像…',
+      stage: '正在优先预热全球底图与封面影像…',
       ready: false,
     });
 
-    const owner = this.isCoverMode ? 'cover' : 'exploration';
     const isMobileWait = typeof window !== 'undefined' && window.innerWidth <= 768;
     void this.preloadScheduler
       .waitForBucket(
-        owner,
+        'global',
         0,
         (done, total) => {
           if (this.destroyed) return;
@@ -657,11 +662,11 @@ export class MapController {
           const pct = Math.round(24 + ratio * 66);
           this.callbacks.onPreloadProgress?.({
             progress: Math.min(92, pct),
-            stage: `正在加载首屏卫星影像（${done}/${total}）…`,
+            stage: `正在加载全球基础卫星影像（${done}/${total}）…`,
             ready: false,
           });
         },
-        isMobileWait ? 4500 : 3200
+        isMobileWait ? 4200 : 3200
       )
       .then(() => {
         if (this.destroyed) return;
@@ -692,27 +697,13 @@ export class MapController {
       });
       this.publishRuntimeDiag();
 
-      // P1：补足封面细节 Z4 边缘瓦片
+      // P2：补足封面 Z4 细节与探索周边
       if (this.isCoverMode) {
-        this.enqueueSatTiles(coverDetailZ4, 'cover', 1);
+        this.enqueueSatTiles(coverDetailZ4, 'cover', 2);
       }
 
-      // P2：利用封面进场动画与停留窗口，提前温和预热探索初始视角（DEFAULT_GLOBE_VIEW）卫星瓦片
-      const exploreCore = collectPrewarmTiles(
-        DEFAULT_GLOBE_VIEW.center[0],
-        DEFAULT_GLOBE_VIEW.center[1],
-        {
-          zooms: [3],
-          radius: 1,
-          minZoom: 0,
-          maxTiles: 9,
-        }
-      );
-      this.enqueueSatTiles(exploreCore, 'exploration', 2);
-
-      // P3：通过独立 Web Worker 后台预生成 Z1–Z2 云层（零主线程阻塞）+ 全球 Z0–Z2 兜底影像（21 张）
+      // P3：通过独立 Web Worker 后台预生成 Z1–Z2 云层（零主线程阻塞）
       this.enqueueCloudTiles(3);
-      this.enqueueSatTiles(collectGlobalLowZoomTiles(2), 'global', 3);
 
       // P5：如果有延后登记的画廊照片 URL，在封面就绪后空闲期温和预解码
       this.flushLowPriorityImages();
@@ -853,27 +844,42 @@ export class MapController {
     this.scheduleCollisionLayout();
     this.refreshProtectedViewportKeys();
 
-    // 按实际拖动方向动态预热即将进入视野的少量 P1 瓦片，随后平滑恢复后台队列
-    if (this.map && this.lastMoveCenter) {
+    // 当前视口优先级最高：停下后立即补齐当前中心 Z2/Z3 瓦片并按方向预测下一批 P1 瓦片
+    if (this.map) {
       const c = this.map.getCenter();
-      let dLng = c.lng - this.lastMoveCenter[0];
-      if (dLng > 180) dLng -= 360;
-      if (dLng < -180) dLng += 360;
-      const dLat = c.lat - this.lastMoveCenter[1];
-      if (Math.hypot(dLng, dLat) >= 2.5) {
-        const ahead = collectDirectionalLookaheadTiles(
-          c.lng,
-          c.lat,
-          dLng,
-          dLat,
-          this.map.getZoom(),
-          6
-        );
-        this.enqueueSatTiles(
-          ahead,
-          this.isCoverMode ? 'cover' : 'exploration',
-          1
-        );
+      const curZ = Math.max(2, Math.min(8, Math.round(this.map.getZoom())));
+      const currentFocusTiles = collectPrewarmTiles(c.lng, c.lat, {
+        zooms: curZ >= 3 ? [2, curZ] : [2],
+        radius: 1,
+        minZoom: 0,
+        maxTiles: 12,
+      });
+      this.enqueueSatTiles(
+        currentFocusTiles,
+        this.isCoverMode ? 'cover' : 'exploration',
+        0
+      );
+
+      if (this.lastMoveCenter) {
+        let dLng = c.lng - this.lastMoveCenter[0];
+        if (dLng > 180) dLng -= 360;
+        if (dLng < -180) dLng += 360;
+        const dLat = c.lat - this.lastMoveCenter[1];
+        if (Math.hypot(dLng, dLat) >= 2.5) {
+          const ahead = collectDirectionalLookaheadTiles(
+            c.lng,
+            c.lat,
+            dLng,
+            dLat,
+            this.map.getZoom(),
+            6
+          );
+          this.enqueueSatTiles(
+            ahead,
+            this.isCoverMode ? 'cover' : 'exploration',
+            1
+          );
+        }
       }
       this.lastMoveCenter = [c.lng, c.lat];
     }
@@ -1422,9 +1428,11 @@ export class MapController {
             this.bootAtMs
         );
       }
-      // 切换进入探索态：立刻提权探索资源并按 P4 延后启动 DEM 探测
+      // 切换进入探索态：立刻提权探索资源；仅在用户已开启 3D 地形时才探测挂载 DEM
       this.preloadScheduler.transitionTo('EXPLORATION_ACTIVE');
-      this.scheduleDeferredTerrainInit();
+      if (this.showTerrainLayer) {
+        this.scheduleDeferredTerrainInit();
+      }
     }
     this.applyHybridVisibilityToMap();
     this.applyCloudsVisibilityToMap();
@@ -1709,7 +1717,7 @@ export class MapController {
     this.showHybridLayer = snapshot.activeMapLayers.showHybrid;
     this.showRouteLayer = snapshot.activeMapLayers.showRoute;
     this.showCloudsLayer = snapshot.activeMapLayers.showClouds ?? true;
-    this.showTerrainLayer = snapshot.activeMapLayers.showTerrain ?? true;
+    this.showTerrainLayer = snapshot.activeMapLayers.showTerrain ?? false;
     this.currentSelectedTripId = snapshot.selectedTripId;
     this.selectedLocationId = snapshot.selectedLocationId;
     this.isAutoRotateEnabled =
@@ -1867,6 +1875,9 @@ export class MapController {
       return;
     }
     this.showTerrainLayer = visible;
+    if (visible && !this.isCoverMode && !this.terrainAvailable) {
+      this.scheduleDeferredTerrainInit();
+    }
     this.syncTerrainToMap();
     this.emitInteractionState();
   }
