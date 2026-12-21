@@ -81,6 +81,7 @@ export const MAP_ZOOM_LIMITS = {
 
 /** 地图数据源 ID 常量 */
 export const MAP_SOURCE_IDS = {
+  satelliteBase: 'esri-satellite-base',
   satellite: 'esri-satellite',
   clouds: 'procedural-clouds',
   roads: 'esri-roads',
@@ -90,6 +91,7 @@ export const MAP_SOURCE_IDS = {
 
 /** 地图图层 ID 常量 */
 export const MAP_LAYER_IDS = {
+  satelliteBase: 'satellite-base-layer',
   satellite: 'satellite-layer',
   clouds: 'clouds-layer',
   roads: 'roads-layer',
@@ -148,6 +150,17 @@ export function createGlobeStyle(options?: {
   const enableClouds = options?.enableCloudsSource !== false;
 
   const sources: StyleSpecification['sources'] = {
+    // 常驻全球 Z0–Z2 低层级同源卫星垫底层（共 21 张，100% 复用 instant-sat:// 缓存）：
+    // 在任意缩放/快速旋转下保持 GPU 显存全球底图连续，根除高层级瓦片尚未返回时露出纯黑方块
+    [MAP_SOURCE_IDS.satelliteBase]: {
+      type: 'raster',
+      tiles: [INSTANT_SAT_TILE_URL_TEMPLATE],
+      tileSize: 256,
+      minzoom: 0,
+      maxzoom: 2,
+      attribution: BASEMAP_ATTRIBUTION_SUMMARY,
+    },
+    // 主卫星影像层保持完整分辨率与原层级范围不变，到位后无缝覆盖在垫底层之上
     [MAP_SOURCE_IDS.satellite]: {
       type: 'raster',
       tiles: [INSTANT_SAT_TILE_URL_TEMPLATE],
@@ -189,6 +202,18 @@ export function createGlobeStyle(options?: {
   }
 
   const layers: StyleSpecification['layers'] = [
+    {
+      id: MAP_LAYER_IDS.satelliteBase,
+      type: 'raster',
+      source: MAP_SOURCE_IDS.satelliteBase,
+      paint: {
+        'raster-brightness-min': 0.03,
+        'raster-brightness-max': 1.0,
+        'raster-contrast': 0.08,
+        'raster-saturation': 0.1,
+        'raster-fade-duration': 0,
+      },
+    },
     {
       id: MAP_LAYER_IDS.satellite,
       type: 'raster',
