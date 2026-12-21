@@ -7,11 +7,11 @@ import type { MapCameraView } from '../../types/map';
 import { CLOUDS_TILE_URL_TEMPLATE } from './cloudsProtocol';
 import { INSTANT_SAT_TILE_URL_TEMPLATE } from './instantSatProtocol';
 
-/** 封面态初始 3D 全球基础视角（实际构图由 getCoverCameraPose 结合视口高度动态计算原生 padding.top） */
+/** 封面态初始 3D 全球基础视角（实际构图由 computeCoverCameraPose 结合视口高度动态计算原生 padding.top） */
 export const COVER_GLOBE_VIEW: MapCameraView = {
   center: [96, 26],
-  zoom: 3.82,
-  pitch: 52,
+  zoom: 3.75,
+  pitch: 50,
   bearing: 0,
 };
 
@@ -25,9 +25,7 @@ export interface CoverCameraPose extends MapCameraView {
 }
 
 /**
- * 计算「巨大地球从宇宙深处屏幕下方升起」的封面原生相机姿态
- * - 全程使用 MapLibre 原生 padding.top + 大 zoom + pitch，绝不使用 CSS 偏移，保证拖拽/点击/经纬度准星零偏移
- * - 首次进入、刷新与从探索态返回封面统一调用本函数，确保构图 100% 一致
+ * 严格对齐 v3_2_2.html 的封面原生相机姿态：巨大地球从屏幕下方升起，上方留出深邃纯黑动态星空
  */
 export function computeCoverCameraPose(
   viewportHeight: number,
@@ -37,11 +35,11 @@ export function computeCoverCameraPose(
   const safeH = Math.max(480, Math.round(viewportHeight || 900));
   return {
     center: centerLngLat,
-    zoom: isMobile ? 2.82 : 3.82,
-    pitch: isMobile ? 48 : 52,
+    zoom: isMobile ? 2.85 : 3.75,
+    pitch: 50,
     bearing: 0,
     padding: {
-      top: Math.round(safeH * (isMobile ? 0.58 : 0.62)),
+      top: Math.round(safeH * (isMobile ? 0.6 : 0.66)),
       bottom: 0,
       left: 0,
       right: 0,
@@ -49,7 +47,7 @@ export function computeCoverCameraPose(
   };
 }
 
-/** 探索态零内边距常量（确保探索界面恢复标准地球构图） */
+/** 探索态零内边距常量 */
 export const ZERO_CAMERA_PADDING = {
   top: 0,
   bottom: 0,
@@ -57,7 +55,7 @@ export const ZERO_CAMERA_PADDING = {
   right: 0,
 } as const;
 
-/** 档案馆默认立体观察视角（继承 V3.1.7 调试参数 pitch: 36, bearing: -10） */
+/** 档案馆默认立体观察视角（对齐 v3_2_2.html 调试参数 pitch: 36, bearing: -10） */
 export const DEFAULT_GLOBE_VIEW: MapCameraView = {
   center: [104, 32],
   zoom: 2.55,
@@ -72,10 +70,10 @@ export const GLOBAL_RESET_VIEW = {
   bearing: -10,
 } as const;
 
-/** 缩放边界限制 */
+/** 缩放边界限制（收束至 Z12.5，避免拉近时触发 Esri 高层级慢瓦片风暴导致卡顿） */
 export const MAP_ZOOM_LIMITS = {
-  minZoom: 1.35,
-  maxZoom: 17.5,
+  minZoom: 1.25,
+  maxZoom: 12.5,
 } as const;
 
 /** 地图数据源 ID 常量 */
@@ -87,7 +85,7 @@ export const MAP_SOURCE_IDS = {
   route: 'trip-routes',
 } as const;
 
-/** 地图图层 ID 常量：供 MapController 安全切换 visibility，避免硬编码魔法字符串 */
+/** 地图图层 ID 常量 */
 export const MAP_LAYER_IDS = {
   satellite: 'satellite-layer',
   clouds: 'clouds-layer',
@@ -96,34 +94,39 @@ export const MAP_LAYER_IDS = {
   route: 'route-line',
 } as const;
 
-/** 地球主光照配置：从视口右上角（方位角 52°）宽广柔和斜照，扩大受光覆盖范围 */
+/**
+ * 地球光照配置：右上角宽广柔和自然日光
+ * 注：在 MapLibre viewport 锚点球坐标 [r, azimuthal, polar] 中，azimuthal=45° 为正右上方向，polar=54° 扩大自然受光面
+ */
 export const GLOBE_LIGHT_SPEC: LightSpecification = {
   anchor: 'viewport',
-  position: [1.5, 52, 42],
-  color: '#f3f7ff',
-  intensity: 0.68,
+  position: [1.5, 45, 54],
+  color: '#fffdf8',
+  intensity: 0.62,
 };
 
-/** 封面与档案馆统一的大气辉光配置（更大范围、更柔和通透的蓝色大气边缘与深空融合） */
+/**
+ * 严格对齐 v3_2_2.html UNIFIED_SKY_CONFIG：
+ * 封面与探索态统一柔和深蓝边缘大气辉光，绝不发灰发蓝糊成一片，转场零亮度跳变
+ */
 export const GLOBE_SKY_SPEC: SkySpecification = {
   'sky-color': '#000000',
-  'horizon-color': '#2570c8',
-  'fog-color': '#040a18',
-  'sky-horizon-blend': 0.34,
+  'horizon-color': '#184b88',
+  'fog-color': '#030814',
+  'sky-horizon-blend': 0.22,
   'atmosphere-blend': [
     'interpolate',
     ['linear'],
     ['zoom'],
     0,
-    0.78,
+    0.5,
     4.8,
-    0.58,
+    0.34,
     7.2,
     0,
   ],
 };
 
-/** 集中声明底图版权归属文本，便于后续 UI 展示或替换为合规源 */
 export const BASEMAP_ATTRIBUTION_SUMMARY = 'Imagery © Esri, Earthstar Geographics';
 
 const ESRI_ROADS_TILES: string[] = [
@@ -136,7 +139,7 @@ const ESRI_LABELS_TILES: string[] = [
   'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
 ];
 
-/** 构建 3D 卫星地球样式（卫星源接入 instant-sat://，云层接入程序化 clouds://） */
+/** 构建写实 3D 卫星地球样式（完全对齐 v3_2_2.html 色彩、云层、大气与高性能层级上限） */
 export function createGlobeStyle(options?: {
   enableCloudsSource?: boolean;
 }): StyleSpecification {
@@ -147,7 +150,7 @@ export function createGlobeStyle(options?: {
       type: 'raster',
       tiles: [INSTANT_SAT_TILE_URL_TEMPLATE],
       tileSize: 256,
-      maxzoom: 18,
+      maxzoom: 11,
       attribution: BASEMAP_ATTRIBUTION_SUMMARY,
     },
     [MAP_SOURCE_IDS.roads]: {
@@ -155,14 +158,14 @@ export function createGlobeStyle(options?: {
       tiles: ESRI_ROADS_TILES,
       tileSize: 256,
       minzoom: 9,
-      maxzoom: 18,
+      maxzoom: 11,
       attribution: '© Esri',
     },
     [MAP_SOURCE_IDS.labels]: {
       type: 'raster',
       tiles: ESRI_LABELS_TILES,
       tileSize: 256,
-      maxzoom: 18,
+      maxzoom: 11,
       attribution: '© Esri',
     },
     [MAP_SOURCE_IDS.route]: {
@@ -192,8 +195,8 @@ export function createGlobeStyle(options?: {
         'raster-brightness-min': 0.01,
         'raster-brightness-max': 0.94,
         'raster-contrast': 0.1,
-        'raster-saturation': 0.02,
-        'raster-fade-duration': 120,
+        'raster-saturation': 0.04,
+        'raster-fade-duration': 60,
       },
     },
   ];
@@ -209,9 +212,9 @@ export function createGlobeStyle(options?: {
           ['linear'],
           ['zoom'],
           0,
-          0.66,
+          0.86,
           4.2,
-          0.52,
+          0.74,
           6.2,
           0,
         ],
@@ -227,7 +230,7 @@ export function createGlobeStyle(options?: {
       source: MAP_SOURCE_IDS.roads,
       minzoom: 9,
       paint: {
-        'raster-opacity': 0.88,
+        'raster-opacity': 0.85,
         'raster-fade-duration': 60,
       },
     },
@@ -236,7 +239,7 @@ export function createGlobeStyle(options?: {
       type: 'raster',
       source: MAP_SOURCE_IDS.labels,
       paint: {
-        'raster-opacity': 0.9,
+        'raster-opacity': 0.92,
         'raster-fade-duration': 60,
       },
     },
@@ -245,9 +248,9 @@ export function createGlobeStyle(options?: {
       type: 'line',
       source: MAP_SOURCE_IDS.route,
       paint: {
-        'line-color': '#f5d487',
-        'line-width': 2.4,
-        'line-opacity': 0.88,
+        'line-color': '#edf2fa',
+        'line-width': 2.0,
+        'line-opacity': 0.8,
         'line-dasharray': [3, 3],
       },
     }

@@ -1,4 +1,4 @@
-/* 电影感多层宇宙背景与动态星空画布（右上角广域柔和天光 + 深空纵深，不创建第二 WebGL 上下文） */
+/* 深邃纯黑宇宙背景（无廉价大片蓝色底调，纯净映衬动态闪烁星空与写实 3D 地球） */
 
 .starfieldLayer {
   position: absolute;
@@ -6,13 +6,7 @@
   z-index: var(--z-starfield);
   pointer-events: none;
   overflow: hidden;
-  background:
-    /* 右上角宽广柔和宇宙日光与大气散射（从右上方向广域斜洒至地球右半与上缘） */
-    radial-gradient(ellipse 84% 72% at 86% 14%, rgba(62, 128, 224, 0.28) 0%, rgba(30, 68, 134, 0.14) 42%, rgba(4, 9, 20, 0) 76%),
-    radial-gradient(ellipse 56% 48% at 92% 8%, rgba(212, 232, 255, 0.14) 0%, rgba(110, 168, 240, 0.05) 48%, transparent 78%),
-    /* 左下角保持深邃冷暗面，拉开明暗立体层次 */
-    radial-gradient(ellipse 58% 48% at 14% 78%, rgba(8, 14, 28, 0.55) 0%, transparent 72%),
-    radial-gradient(circle at 64% 44%, #0b162b 0%, #050913 56%, #020307 100%);
+  background: radial-gradient(circle at 50% 56%, #04070f 0%, #010205 56%, #000000 100%);
 }
 
 .canvas {

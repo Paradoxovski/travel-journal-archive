@@ -72,26 +72,8 @@ function buildPhotoCardElements(
     ? 'tja-polaroid-frame tja-polaroid-stack'
     : 'tja-polaroid-frame';
 
-  if (!isCluster && journalCount > 1) {
-    const countBadge = document.createElement('span');
-    countBadge.className = 'tja-polaroid-count-badge';
-    countBadge.textContent = `${journalCount} 篇`;
-    frame.appendChild(countBadge);
-  }
-
-  if (isCluster) {
-    const clusterBadge = document.createElement('span');
-    clusterBadge.className = 'tja-polaroid-badge';
-    clusterBadge.textContent = `${item.locationCount} 处`;
-    clusterBadge.title = `包含 ${item.locationCount} 处地点`;
-    frame.appendChild(clusterBadge);
-  } else if (isSpecial) {
-    const specialBadge = document.createElement('span');
-    specialBadge.className = 'tja-polaroid-badge';
-    specialBadge.textContent = '★';
-    specialBadge.title = '包含特殊记忆手记';
-    frame.appendChild(specialBadge);
-  }
+  const photoWrap = document.createElement('div');
+  photoWrap.className = 'tja-polaroid-photo-wrap';
 
   const img = document.createElement('img');
   img.className = 'tja-polaroid-img';
@@ -104,21 +86,45 @@ function buildPhotoCardElements(
       img.src = FALLBACK_THUMB_URL;
     }
   });
-  frame.appendChild(img);
+  photoWrap.appendChild(img);
 
-  const caption = document.createElement('div');
-  caption.className = 'tja-polaroid-caption';
-  caption.textContent = label;
-  frame.appendChild(caption);
+  if (isSpecial) {
+    const topBadge = document.createElement('span');
+    topBadge.className = 'tja-polaroid-top-badge';
+    const badgeDot = document.createElement('span');
+    badgeDot.className = 'tja-polaroid-top-badge-dot';
+    const badgeText = document.createElement('span');
+    badgeText.textContent = '特殊记忆';
+    topBadge.appendChild(badgeDot);
+    topBadge.appendChild(badgeText);
+    photoWrap.appendChild(topBadge);
+  }
+  frame.appendChild(photoWrap);
 
-  const stem = document.createElement('div');
-  stem.className = 'tja-polaroid-stem';
+  const meta = document.createElement('div');
+  meta.className = 'tja-polaroid-meta';
+
+  const cityEl = document.createElement('span');
+  cityEl.className = 'tja-polaroid-city';
+  cityEl.textContent = label;
+
+  const countEl = document.createElement('span');
+  countEl.className = 'tja-polaroid-count';
+  countEl.textContent = isCluster
+    ? `${item.locationCount} 处`
+    : `${journalCount} 篇`;
+
+  meta.appendChild(cityEl);
+  meta.appendChild(countEl);
+  frame.appendChild(meta);
 
   const anchor = document.createElement('div');
-  anchor.className = 'tja-polaroid-anchor';
+  anchor.className =
+    isCluster || isSpecial
+      ? 'tja-polaroid-anchor'
+      : 'tja-polaroid-anchor tja-anchor-standard';
 
   inner.appendChild(frame);
-  inner.appendChild(stem);
   inner.appendChild(anchor);
   root.appendChild(inner);
 

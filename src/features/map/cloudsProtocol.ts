@@ -4,127 +4,208 @@ import {
   type RequestParameters,
 } from 'maplibre-gl';
 
-/** 自定义程序化球面云层协议（零外部授权风险、零 Base64 主包膨胀） */
+/**
+ * NASA Blue Marble 风格三尺度 3D 球面程序化云层协议（对齐 v3_2_2.html nasa-v2 算法）
+ * - 1) 天气尺度大云系 + 科氏力切变 + 真实纬度气候带（ITCZ / 副热带干燥带 / 中纬度风暴带）
+ * - 2) 中尺度积云群与锋面云带 + 右上向阳面柔和立体明暗（sunTap）
+ * - 3) 高空细丝卷云与柔和云缘侵蚀 + 极区温和衰减防拉扯截断
+ * - 性能：采用自适应档位尺寸（96~160px）+ 并发去重 inflight + LRU 缓存，消除主线程卡顿
+ */
 export const CLOUDS_PROTOCOL = 'clouds';
 export const CLOUDS_TILE_URL_TEMPLATE = `${CLOUDS_PROTOCOL}://{z}/{x}/{y}`;
 
-const TILE_SIZE = 256;
-const MAX_CACHE_ENTRIES = 96;
+const DEG2RAD = Math.PI / 180;
 
-/** 快速 3D 值噪声（直接映射球面 3D 单位向量，天然消除经度接缝与极点畸变） */
-function hash3(x: number, y: number, z: number): number {
-  let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 2147483647);
-  n = (n ^ (n >>> 13)) >>> 0;
-  n = Math.imul(n, 1274126177) >>> 0;
+interface CloudQualityProfile {
+  lowZSize: number;
+  z3Size: number;
+  octavesLarge: number;
+  octavesMid: number;
+  octavesFine: number;
+  cacheMaxEntries: number;
+}
+
+function detectCloudQualityProfile(): CloudQualityProfile {
+  const reducedMotion =
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  const cores =
+    typeof navigator !== 'undefined' && navigator.hardwareConcurrency
+      ? navigator.hardwareConcurrency
+      : 4;
+  const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 768;
+  const lowTier = reducedMotion || isNarrow || cores <= 4;
+  return {
+    lowZSize: lowTier ? 112 : 144,
+    z3Size: lowTier ? 88 : 112,
+    octavesLarge: lowTier ? 3 : 4,
+    octavesMid: lowTier ? 2 : 3,
+    octavesFine: 2,
+    cacheMaxEntries: lowTier ? 96 : 160,
+  };
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function hash3(ix: number, iy: number, iz: number): number {
+  let n = (ix * 374761393 + iy * 668265263 + iz * 2147483647) | 0;
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
   return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
 }
 
-function fade(t: number): number {
-  return t * t * t * (t * (t * 6 - 15) + 10);
+function valueNoise3(x: number, y: number, z: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fy = y - iy;
+  const fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const uz = fz * fz * (3 - 2 * fz);
+
+  const n000 = hash3(ix, iy, iz);
+  const n100 = hash3(ix + 1, iy, iz);
+  const n010 = hash3(ix, iy + 1, iz);
+  const n110 = hash3(ix + 1, iy + 1, iz);
+  const n001 = hash3(ix, iy, iz + 1);
+  const n101 = hash3(ix + 1, iy, iz + 1);
+  const n011 = hash3(ix, iy + 1, iz + 1);
+  const n111 = hash3(ix + 1, iy + 1, iz + 1);
+
+  const nx00 = n000 + (n100 - n000) * ux;
+  const nx10 = n010 + (n110 - n010) * ux;
+  const nx01 = n001 + (n101 - n001) * ux;
+  const nx11 = n011 + (n111 - n011) * ux;
+  const nxy0 = nx00 + (nx10 - nx00) * uy;
+  const nxy1 = nx01 + (nx11 - nx01) * uy;
+  return nxy0 + (nxy1 - nxy0) * uz;
 }
 
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-function valueNoise3D(x: number, y: number, z: number): number {
-  const xi = Math.floor(x);
-  const yi = Math.floor(y);
-  const zi = Math.floor(z);
-  const xf = fade(x - xi);
-  const yf = fade(y - yi);
-  const zf = fade(z - zi);
-
-  const c000 = hash3(xi, yi, zi);
-  const c100 = hash3(xi + 1, yi, zi);
-  const c010 = hash3(xi, yi + 1, zi);
-  const c110 = hash3(xi + 1, yi + 1, zi);
-  const c001 = hash3(xi, yi, zi + 1);
-  const c101 = hash3(xi + 1, yi, zi + 1);
-  const c011 = hash3(xi, yi + 1, zi + 1);
-  const c111 = hash3(xi + 1, yi + 1, zi + 1);
-
-  const x00 = lerp(c000, c100, xf);
-  const x10 = lerp(c010, c110, xf);
-  const x01 = lerp(c001, c101, xf);
-  const x11 = lerp(c011, c111, xf);
-
-  return lerp(lerp(x00, x10, yf), lerp(x01, x11, yf), zf);
-}
-
-function fbm3D(x: number, y: number, z: number): number {
-  let value = 0;
-  let amp = 0.54;
-  let freq = 1;
-  for (let i = 0; i < 4; i += 1) {
-    value += amp * valueNoise3D(x * freq, y * freq, z * freq);
-    freq *= 2.08;
-    amp *= 0.48;
+function fbm3(x: number, y: number, z: number, octaves: number): number {
+  let v = 0;
+  let a = 0.52;
+  let f = 1;
+  let norm = 0;
+  for (let i = 0; i < octaves; i += 1) {
+    v += a * valueNoise3(x * f, y * f, z * f);
+    norm += a;
+    f *= 2.08;
+    a *= 0.48;
   }
-  return value;
+  return norm > 0 ? v / norm : v;
 }
 
-/** 渲染单张 256×256 无缝球面程序化柔雾云带 PNG ArrayBuffer */
-async function renderCloudTilePng(z: number, x: number, y: number): Promise<ArrayBuffer> {
+async function renderCloudTilePng(
+  z: number,
+  x: number,
+  y: number,
+  profile: CloudQualityProfile
+): Promise<ArrayBuffer> {
+  const size = z >= 3 ? profile.z3Size : profile.lowZSize;
+  const n = 1 << z;
   const canvas = document.createElement('canvas');
-  canvas.width = TILE_SIZE;
-  canvas.height = TILE_SIZE;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Cannot acquire 2D context for procedural clouds');
   }
 
-  const imgData = ctx.createImageData(TILE_SIZE, TILE_SIZE);
-  const data = imgData.data;
-  const tilesPerAxis = 2 ** z;
-  const step = 2; // 2×2 采样再平滑填色，显著降低 CPU 耗时且保持云雾柔滑
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
 
-  for (let py = 0; py < TILE_SIZE; py += step) {
-    const ty = (y + (py + 0.5) / TILE_SIZE) / tilesPerAxis;
-    const mercY = Math.PI * (1 - 2 * ty);
+  for (let py = 0; py < size; py += 1) {
+    // 每 36 行温和让出一次事件循环，兼顾出图速度与 60fps 拖拽流畅度，且不因视口微移中断已算进度
+    if (py > 0 && py % 36 === 0) {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    }
+    const mercY = Math.PI * (1 - (2 * (y + (py + 0.5) / size)) / n);
     const lat = Math.atan(Math.sinh(mercY));
+    const absLat = Math.abs(lat);
     const cosLat = Math.cos(lat);
     const sinLat = Math.sin(lat);
 
-    // 极区平滑淡出，防止球体南北极帽出现云带堆积
-    const absLatDeg = Math.abs((lat * 180) / Math.PI);
-    const polarFade =
-      absLatDeg > 72 ? Math.max(0, 1 - (absLatDeg - 72) / 14) : 1;
-    // 中纬度气旋云带略强、赤道轻柔带状感
-    const bandBoost = 0.88 + 0.22 * Math.sin(lat * 2.4) ** 2;
+    // 真实纬度气候带云量调制（赤道辐合带 / 温和副热带 / 中纬度西风风暴带，确保中低纬也有自然飘逸的云系）
+    const itcz = 0.072 * Math.exp(-Math.pow(lat / 0.23, 2));
+    const subtropDry = -0.026 * Math.exp(-Math.pow((absLat - 0.45) / 0.19, 2));
+    const stormTrack = 0.078 * Math.exp(-Math.pow((absLat - 0.88) / 0.28, 2));
+    const latMod = itcz + subtropDry + stormTrack;
 
-    for (let px = 0; px < TILE_SIZE; px += step) {
-      const tx = (x + (px + 0.5) / TILE_SIZE) / tilesPerAxis;
-      const lon = tx * Math.PI * 2 - Math.PI;
-      const sx = cosLat * Math.cos(lon);
+    const polarAtten = 1 - 0.3 * smoothstep(70 * DEG2RAD, 89 * DEG2RAD, absLat);
+    const swirl = sinLat * 0.36;
+
+    for (let px = 0; px < size; px += 1) {
+      const lng = (((x + (px + 0.5) / size) / n) * 2 - 1) * Math.PI;
+      const sx = cosLat * Math.cos(lng);
       const sy = sinLat;
-      const sz = cosLat * Math.sin(lon);
+      const sz = cosLat * Math.sin(lng);
 
-      // 轻微旋涡域扭曲，模拟大气环流丝缕质感
-      const warp = fbm3D(sx * 2.1 + 4.3, sy * 2.1 - 1.7, sz * 2.1 + 2.9);
-      const n = fbm3D(
-        sx * 3.1 + warp * 1.15,
-        sy * 3.8 - warp * 0.75,
-        sz * 3.1 + warp * 1.15
+      const wx = valueNoise3(sx * 2.1 + 3.17, sy * 2.1 - 1.43, sz * 2.1 + 2.29) - 0.5;
+      const wy = valueNoise3(sx * 2.1 - 4.71, sy * 2.1 + 2.91, sz * 2.1 - 1.83) - 0.5;
+      const wz = valueNoise3(sx * 2.1 + 1.33, sy * 2.1 + 4.11, sz * 2.1 - 3.67) - 0.5;
+
+      const warpX = sx + wx * 0.46 - sz * swirl * wy;
+      const warpY = sy + wy * 0.32;
+      const warpZ = sz + wz * 0.46 + sx * swirl * wx;
+
+      const largeScale = fbm3(warpX * 2.15, warpY * 2.45, warpZ * 2.15, profile.octavesLarge);
+      const midScale = fbm3(
+        (sx + wx * 0.62) * 4.65 + 7.1,
+        (sy + wy * 0.48) * 5.05 - 2.3,
+        (sz + wz * 0.62) * 4.65 + 4.8,
+        profile.octavesMid
+      );
+      const fineWisp = fbm3(
+        (sx + wz * 0.78) * 10.8 - 5.2,
+        (sy + wx * 0.42) * 11.4 + 3.7,
+        (sz - wy * 0.78) * 10.8 - 1.9,
+        profile.octavesFine
       );
 
-      const rawDensity = (n * bandBoost - 0.51) * 2.65;
-      const density = Math.max(0, Math.min(1, rawDensity)) * polarFade;
-      const alpha = Math.round(density * density * 195);
+      const synopticGate = smoothstep(0.32, 0.66, largeScale + latMod);
+      const rawDensity = largeScale * 0.52 + midScale * 0.34 + fineWisp * 0.14 + latMod;
+      const edgeErosion = (0.5 - fineWisp) * 0.15 * (1 - synopticGate);
+      const bodyDensity = rawDensity - edgeErosion;
 
-      for (let dy = 0; dy < step && py + dy < TILE_SIZE; dy += 1) {
-        for (let dx = 0; dx < step && px + dx < TILE_SIZE; dx += 1) {
-          const idx = ((py + dy) * TILE_SIZE + (px + dx)) * 4;
-          data[idx] = 236;
-          data[idx + 1] = 244;
-          data[idx + 2] = 255;
-          data[idx + 3] = alpha;
-        }
+      const bodyAlpha =
+        smoothstep(0.42, 0.73, bodyDensity) * (0.4 + 0.6 * synopticGate);
+      const cirrusAlpha =
+        smoothstep(0.52, 0.81, fineWisp * 0.68 + largeScale * 0.32 + latMod * 0.5) * 0.38;
+
+      const combinedAlpha =
+        Math.min(1, Math.max(bodyAlpha, cirrusAlpha) + bodyAlpha * cirrusAlpha * 0.16) *
+        polarAtten;
+
+      if (combinedAlpha > 0.012) {
+        const idx = (py * size + px) * 4;
+        // 沿球面切向东偏北（屏幕右上方 45°）采样云顶明暗，确保云系受光严格来自右上方
+        const eastX = -Math.sin(lng);
+        const eastZ = Math.cos(lng);
+        const sunStep = 0.065;
+        const sunTap = valueNoise3(
+          (sx + eastX * sunStep) * 4.65 + 7.1,
+          (sy + sunStep * 0.85) * 5.05 - 2.3,
+          (sz + eastZ * sunStep) * 4.65 + 4.8
+        );
+        const relief = Math.max(-0.2, Math.min(0.26, (midScale - sunTap) * 0.92));
+        const thickness = smoothstep(0.52, 0.84, bodyDensity);
+        const lit = Math.max(0, Math.min(1, 0.44 + thickness * 0.46 + relief));
+
+        d[idx] = Math.round(212 + 42 * lit);
+        d[idx + 1] = Math.round(222 + 32 * lit);
+        d[idx + 2] = Math.round(234 + 21 * lit);
+        d[idx + 3] = Math.round(Math.pow(combinedAlpha, 1.06) * 232);
       }
     }
   }
 
-  ctx.putImageData(imgData, 0, 0);
+  ctx.putImageData(img, 0, 0);
 
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob(resolve, 'image/png')
@@ -136,10 +217,54 @@ async function renderCloudTilePng(z: number, x: number, y: number): Promise<Arra
 }
 
 const cloudTileCache = new Map<string, ArrayBuffer>();
+const cloudTileInflight = new Map<string, Promise<ArrayBuffer>>();
+let cachedProfile: CloudQualityProfile | null = null;
 let cloudsRegistered = false;
 let cloudsRefCount = 0;
 
 const CLOUD_URL_RE = /^clouds:\/\/(\d+)\/(\d+)\/(\d+)$/;
+
+function getProfile(): CloudQualityProfile {
+  if (!cachedProfile) {
+    cachedProfile = detectCloudQualityProfile();
+  }
+  return cachedProfile;
+}
+
+async function generateOrGetCloudTile(
+  z: number,
+  x: number,
+  y: number
+): Promise<ArrayBuffer> {
+  const key = `${z}/${x}/${y}`;
+  const cached = cloudTileCache.get(key);
+  if (cached) {
+    cloudTileCache.delete(key);
+    cloudTileCache.set(key, cached);
+    return cached;
+  }
+
+  let pending = cloudTileInflight.get(key);
+  if (!pending) {
+    const profile = getProfile();
+    pending = renderCloudTilePng(z, x, y, profile)
+      .then((buf) => {
+        cloudTileCache.set(key, buf);
+        while (cloudTileCache.size > profile.cacheMaxEntries) {
+          const oldest = cloudTileCache.keys().next().value;
+          if (oldest !== undefined) cloudTileCache.delete(oldest);
+          else break;
+        }
+        return buf;
+      })
+      .finally(() => {
+        cloudTileInflight.delete(key);
+      });
+    cloudTileInflight.set(key, pending);
+  }
+
+  return pending;
+}
 
 async function handleCloudProtocol(
   params: RequestParameters
@@ -151,30 +276,36 @@ async function handleCloudProtocol(
   const z = Number.parseInt(match[1], 10);
   const x = Number.parseInt(match[2], 10);
   const y = Number.parseInt(match[3], 10);
-  const key = `${z}/${x}/${y}`;
-
-  const cached = cloudTileCache.get(key);
-  if (cached) {
-    // 刷新 LRU 位置
-    cloudTileCache.delete(key);
-    cloudTileCache.set(key, cached);
-    return { data: cached.slice(0) };
-  }
-
-  const buffer = await renderCloudTilePng(z, x, y);
-  cloudTileCache.set(key, buffer);
-  while (cloudTileCache.size > MAX_CACHE_ENTRIES) {
-    const oldest = cloudTileCache.keys().next().value;
-    if (oldest !== undefined) {
-      cloudTileCache.delete(oldest);
-    } else {
-      break;
-    }
-  }
+  const buffer = await generateOrGetCloudTile(z, x, y);
   return { data: buffer.slice(0) };
 }
 
-/** 安全引用计数注册 clouds:// 协议（兼容 React StrictMode 双挂载） */
+/** 温和预生成 Z1–Z2 共 20 张全球基础云层瓦片（并发 2），让封面地球首屏迅速浮现自然大气云系 */
+export async function warmCoverCloudTiles(signal?: AbortSignal): Promise<void> {
+  const coords: Array<[number, number, number]> = [];
+  for (let z = 1; z <= 2; z += 1) {
+    const n = 1 << z;
+    for (let x = 0; x < n; x += 1) {
+      for (let y = 0; y < n; y += 1) {
+        coords.push([z, x, y]);
+      }
+    }
+  }
+  let cursor = 0;
+  const workers = Array.from({ length: 2 }, async () => {
+    while (cursor < coords.length && !signal?.aborted) {
+      const [z, x, y] = coords[cursor];
+      cursor += 1;
+      try {
+        await generateOrGetCloudTile(z, x, y);
+      } catch {
+        // 静默忽略单张云瓦片异常
+      }
+    }
+  });
+  await Promise.all(workers);
+}
+
 export function acquireCloudsProtocol(): boolean {
   cloudsRefCount += 1;
   if (!cloudsRegistered) {
@@ -189,7 +320,6 @@ export function acquireCloudsProtocol(): boolean {
   return true;
 }
 
-/** 释放 clouds:// 协议引用，归零时安全注销并清缓存 */
 export function releaseCloudsProtocol(): void {
   if (cloudsRefCount > 0) {
     cloudsRefCount -= 1;
@@ -198,6 +328,7 @@ export function releaseCloudsProtocol(): void {
     removeProtocol(CLOUDS_PROTOCOL);
     cloudsRegistered = false;
     cloudTileCache.clear();
+    cloudTileInflight.clear();
   }
 }
 
@@ -209,5 +340,6 @@ if (import.meta.hot) {
     }
     cloudsRefCount = 0;
     cloudTileCache.clear();
+    cloudTileInflight.clear();
   });
 }

@@ -318,6 +318,46 @@ export class InstantSatProtocolManager {
     });
   }
 
+  /**
+   * 温和预热全球 Z0–Z2 低层级底图（总计 1+4+16=21 张小瓦片，受控并发 6）
+   * 复用共享内存缓存与去重队列，彻底消除旋转地球时的矩形黑洞且不阻塞主视口
+   */
+  async warmGlobalLowZoomTiles(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) {
+      return;
+    }
+    const queue: TileCoord[] = [];
+    for (let z = 0; z <= 2; z += 1) {
+      const n = 1 << z;
+      for (let x = 0; x < n; x += 1) {
+        for (let y = 0; y < n; y += 1) {
+          const coord: TileCoord = { z, x, y };
+          if (!this.cache.has(formatTileKey(coord))) {
+            queue.push(coord);
+          }
+        }
+      }
+    }
+    if (queue.length === 0) {
+      return;
+    }
+
+    let cursor = 0;
+    const concurrency = Math.min(6, queue.length);
+    const workers = Array.from({ length: concurrency }, async () => {
+      while (cursor < queue.length && !signal?.aborted) {
+        const coord = queue[cursor];
+        cursor += 1;
+        try {
+          await this.fetchTile(coord, signal);
+        } catch {
+          // 预热失败或取消静默忽略，绝不影响主渲染流
+        }
+      }
+    });
+    await Promise.all(workers);
+  }
+
   private readonly handleProtocolRequest: AddProtocolAction = async (
     requestParameters: RequestParameters,
     abortController: AbortController
@@ -498,6 +538,12 @@ export function getInstantSatCacheStats(): InstantSatCacheStats {
 
 export function setLocalZ0Z2BasePath(basePath: string | null): void {
   defaultInstantSatManager.setLocalZ0Z2BasePath(basePath);
+}
+
+export function warmInstantSatGlobalBaseTiles(
+  signal?: AbortSignal
+): Promise<void> {
+  return defaultInstantSatManager.warmGlobalLowZoomTiles(signal);
 }
 
 // Vite 开发期热替换清理：避免重复注册或残留旧协议处理函数与缓存

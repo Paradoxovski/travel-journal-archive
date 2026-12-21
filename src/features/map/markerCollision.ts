@@ -17,9 +17,9 @@ export interface MarkerLayoutAdjustment {
 
 /** 邻近挂卡触发通用扇形展开的屏幕像素阈值 */
 const PROXIMITY_RADIUS_PX = 132;
-/** 挂卡本体大致包围盒尺寸（以底部锚点为基准向上偏移） */
-const CARD_HALF_WIDTH = 56;
-const CARD_HEIGHT = 96;
+/** 挂卡本体大致包围盒尺寸（对应 118px 宽 6:5 纯白画廊相纸卡，以底部锚点为基准向上偏移） */
+const CARD_HALF_WIDTH = 62;
+const CARD_HEIGHT = 128;
 const CARD_BOTTOM_GAP = 16;
 
 function rectsIntersect(

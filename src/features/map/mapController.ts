@@ -20,12 +20,18 @@ import {
   isValidMapBrowsingSnapshot,
   type MapBrowsingSnapshot,
 } from '../../types/snapshot';
-import { acquireCloudsProtocol, releaseCloudsProtocol } from './cloudsProtocol';
+import {
+  acquireCloudsProtocol,
+  releaseCloudsProtocol,
+  warmCoverCloudTiles,
+} from './cloudsProtocol';
 import type { ClusterMarkerItem } from './clusterEngine';
+import { GlobeSunlightOverlay } from './globeSunlight';
 import { HemisphereDepthController } from './hemisphereDepth';
 import {
   acquireInstantSatProtocol,
   releaseInstantSatProtocol,
+  warmInstantSatGlobalBaseTiles,
 } from './instantSatProtocol';
 import {
   computeMarkerCollisionLayout,
@@ -42,6 +48,7 @@ import {
   GLOBE_LIGHT_SPEC,
   GLOBE_SKY_SPEC,
   MAP_LAYER_IDS,
+  MAP_SOURCE_IDS,
   MAP_ZOOM_LIMITS,
   ZERO_CAMERA_PADDING,
 } from './styleConfig';
@@ -54,11 +61,11 @@ import {
 } from './terrainSupport';
 import { TilePrewarmController } from './tilePrewarm';
 
-/** 全局并行图片请求上限（仅调用一次；5.16.0/5.24.2 .d.ts 均核验为顶层函数） */
-const MAX_PARALLEL_IMAGE_REQUESTS = 24;
-/** 像素比封顶：桌面端最高 2.0 保持锐利，移动端维持 1.75 兼顾显存占用 */
-const MAX_PIXEL_RATIO_DESKTOP = 2.0;
-const MAX_PIXEL_RATIO_MOBILE = 1.75;
+/** 全局并行图片请求上限（对齐 v3_2_2.html 32 并发；5.24.2 .d.ts 核验为顶层函数） */
+const MAX_PARALLEL_IMAGE_REQUESTS = 32;
+/** 像素比封顶（对齐 v3_2_2.html 1.75，高分屏下大幅减轻 GPU 填充率并杜绝卡顿） */
+const MAX_PIXEL_RATIO_DESKTOP = 1.75;
+const MAX_PIXEL_RATIO_MOBILE = 1.5;
 /** 地球慢速自转角速度（度/秒）按远近缩放分级调整 */
 const AUTO_ROTATE_MAX_ZOOM = 4.5;
 const CAMERA_ZOOM_EPSILON = 1e-4;
@@ -131,6 +138,7 @@ export class MapController {
   private readonly prewarmController = new TilePrewarmController();
   private readonly markerManager: MarkerManager;
   private readonly hemisphereDepth: HemisphereDepthController;
+  private sunlightOverlay: GlobeSunlightOverlay | null = null;
   private protocolAcquired = false;
   private cloudsProtocolAcquired = false;
   private destroyed = false;
@@ -146,7 +154,9 @@ export class MapController {
   private showHybridLayer = true;
   private showRouteLayer = true;
   private showCloudsLayer = true;
+  private cloudsUserOverrideInExplore: boolean | null = null;
   private showTerrainLayer = true;
+  private baseWarmAbortController: AbortController | null = null;
   private terrainAvailable = false;
   private cloudsAvailable = false;
   private selectedLocationId: string | null = null;
@@ -247,9 +257,9 @@ export class MapController {
         pitch: startPose.pitch,
         bearing: startPose.bearing,
         pixelRatio,
-        fadeDuration: 80,
+        fadeDuration: 60,
         refreshExpiredTiles: false,
-        maxTileCacheSize: 512,
+        maxTileCacheSize: 2048,
         attributionControl: { compact: true },
         style: createGlobeStyle({ enableCloudsSource: this.cloudsAvailable }),
       });
@@ -265,6 +275,7 @@ export class MapController {
 
     this.map = map;
     this.canvasEl = map.getCanvas();
+    this.sunlightOverlay = new GlobeSunlightOverlay(this.canvasEl);
 
     if (this.isCoverMode) {
       // 原生设置顶部大 padding 让巨大地球从屏幕下方升起，保证坐标系与拖拽/准星 100% 精准
@@ -276,7 +287,9 @@ export class MapController {
     map.on('style.load', this.handleStyleLoad);
     map.on('load', this.handleMapLoad);
     map.on('error', this.handleMapError);
+    map.on('movestart', this.handleMapMoveStart);
     map.on('move', this.handleMapMove);
+    map.on('moveend', this.handleMapMoveEnd);
     map.on('zoomend', this.handleMapZoomEnd);
     map.on('click', this.handleMapClick);
     map.on('dragstart', this.handleUserInteraction);
@@ -319,7 +332,9 @@ export class MapController {
         showPhotos: this.showPhotos,
         showHybrid: this.showHybridLayer,
         showRoute: this.showRouteLayer,
-        showClouds: this.showCloudsLayer,
+        showClouds: this.isCoverMode
+          ? this.showCloudsLayer
+          : (this.cloudsUserOverrideInExplore ?? false),
         showTerrain: this.showTerrainLayer,
       },
       terrainAvailable: this.terrainAvailable,
@@ -376,7 +391,24 @@ export class MapController {
     }
     this.markReady();
     void this.initTerrainNonBlocking();
+    // 温和暖热 Z0–Z2 全球底图与封面基础云层（走共享去重缓存，消除黑洞并立刻展现写实大气云带）
+    this.warmGlobalBaseTiles();
+    this.sunlightOverlay?.updateNow(this.map, this.projection === 'globe');
   };
+
+  private warmGlobalBaseTiles(): void {
+    // 温和预热全球 Z0–Z2 低层级小瓦片（共 21 张，走共享去重缓存与受控并发），彻底消除旋转时的矩形黑洞
+    if (this.destroyed) {
+      return;
+    }
+    this.baseWarmAbortController?.abort();
+    const controller = new AbortController();
+    this.baseWarmAbortController = controller;
+    void warmInstantSatGlobalBaseTiles(controller.signal);
+    if (this.cloudsAvailable) {
+      void warmCoverCloudTiles(controller.signal);
+    }
+  }
 
   /** 非阻塞初始化公开 DEM 与山体阴影，失败时静默降级不影响地球交互 */
   private async initTerrainNonBlocking(): Promise<void> {
@@ -412,12 +444,29 @@ export class MapController {
     });
   }
 
+  private readonly handleMapMoveStart = (): void => {
+    if (this.destroyed) {
+      return;
+    }
+    this.containerEl.classList.add('tja-is-dragging');
+  };
+
   private readonly handleMapMove = (): void => {
     if (this.destroyed) {
       return;
     }
     this.emitCameraTelemetry();
     this.hemisphereDepth.scheduleUpdate();
+    this.sunlightOverlay?.scheduleUpdate(this.map, this.projection === 'globe');
+  };
+
+  private readonly handleMapMoveEnd = (): void => {
+    if (this.destroyed) {
+      return;
+    }
+    this.containerEl.classList.remove('tja-is-dragging');
+    this.hemisphereDepth.updateNow();
+    this.sunlightOverlay?.updateNow(this.map, this.projection === 'globe');
     this.scheduleCollisionLayout();
   };
 
@@ -646,7 +695,7 @@ export class MapController {
     if (
       errorWithSource.sourceId === TERRAIN_SOURCE_ID ||
       errorWithSource.sourceId === HILLSHADE_SOURCE_ID ||
-      errorWithSource.sourceId === MAP_LAYER_IDS.clouds
+      errorWithSource.sourceId === MAP_SOURCE_IDS.clouds
     ) {
       return;
     }
@@ -747,6 +796,7 @@ export class MapController {
           this.map.setPadding(pose.padding);
         }
         this.scheduleCollisionLayout();
+        this.sunlightOverlay?.updateNow(this.map, this.projection === 'globe');
       }
     });
   }
@@ -760,6 +810,7 @@ export class MapController {
       this.map.setSky(GLOBE_SKY_SPEC);
       this.map.setLight(GLOBE_LIGHT_SPEC);
     }
+    this.sunlightOverlay?.updateNow(this.map, this.projection === 'globe');
   }
 
   private applyHybridVisibilityToMap(): void {
@@ -781,10 +832,14 @@ export class MapController {
       return;
     }
     if (this.map.getLayer(MAP_LAYER_IDS.clouds)) {
+      // 对齐 v3_2_2.html：封面态默认展现写实三尺度气候带云层，探索态默认关闭以保持高清卫星底图流畅清晰，同时尊重用户在工具栏的手动开关
+      const visible = this.isCoverMode
+        ? this.showCloudsLayer
+        : (this.cloudsUserOverrideInExplore ?? false);
       this.map.setLayoutProperty(
         MAP_LAYER_IDS.clouds,
         'visibility',
-        this.showCloudsLayer ? 'visible' : 'none'
+        visible ? 'visible' : 'none'
       );
     }
   }
@@ -912,6 +967,7 @@ export class MapController {
       this.map.doubleClickZoom.enable();
     }
     this.applyHybridVisibilityToMap();
+    this.applyCloudsVisibilityToMap();
     this.syncRoutesToMap();
     this.syncTerrainToMap();
     this.scheduleCollisionLayout();
@@ -1214,7 +1270,13 @@ export class MapController {
   }
 
   setCloudsVisible(visible: boolean): void {
-    if (this.destroyed || this.showCloudsLayer === visible) {
+    if (this.destroyed) {
+      return;
+    }
+    if (!this.isCoverMode) {
+      this.cloudsUserOverrideInExplore = visible;
+    }
+    if (this.showCloudsLayer === visible && this.isCoverMode) {
       return;
     }
     this.showCloudsLayer = visible;
@@ -1333,6 +1395,10 @@ export class MapController {
     this.destroyed = true;
     this.isCameraAnimating = false;
 
+    this.baseWarmAbortController?.abort();
+    this.baseWarmAbortController = null;
+    this.sunlightOverlay?.destroy();
+    this.sunlightOverlay = null;
     this.prewarmController.destroy();
     this.hemisphereDepth.destroy();
     this.markerManager.destroy();
@@ -1374,7 +1440,9 @@ export class MapController {
       this.map.off('style.load', this.handleStyleLoad);
       this.map.off('load', this.handleMapLoad);
       this.map.off('error', this.handleMapError);
+      this.map.off('movestart', this.handleMapMoveStart);
       this.map.off('move', this.handleMapMove);
+      this.map.off('moveend', this.handleMapMoveEnd);
       this.map.off('zoomend', this.handleMapZoomEnd);
       this.map.off('click', this.handleMapClick);
       this.map.off('dragstart', this.handleUserInteraction);
