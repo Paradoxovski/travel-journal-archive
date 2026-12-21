@@ -1,102 +1,156 @@
-.profileSection {
-  padding-bottom: 16px;
-  margin-bottom: 16px;
-  border-bottom: 1px solid var(--paper-border);
-}
+/* 右侧浅象牙画廊信息窗内部布局：继承 V3.1.7 全出血 Hero 摄影 + 浅暖档案正文区 + 放大双列自适应 */
 
-.badgeRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-right: 34px;
-  margin-bottom: 12px;
-}
-
-.coverWrap {
+.heroWrap {
   position: relative;
+  width: 100%;
+  height: 224px;
   overflow: hidden;
-  border: 1px solid var(--paper-border);
-  border-radius: 12px;
-  aspect-ratio: 4 / 3;
-  background: #e9e0d0;
-  margin-bottom: 12px;
-  box-shadow: 0 3px 10px rgba(35, 31, 26, 0.08);
+  background: #141923;
+  flex-shrink: 0;
+  transition: height 0.34s var(--ease-editorial);
 }
 
-.coverImg {
+.heroExpanded {
+  height: 272px;
+}
+
+.heroImg {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform 0.6s var(--ease-editorial);
 }
 
-.coordsTag {
+.heroWrap:hover .heroImg {
+  transform: scale(1.03);
+}
+
+.heroFade {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(10, 14, 22, 0.74);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  color: rgba(248, 250, 252, 0.94);
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(9, 13, 21, 0.24) 0%,
+    rgba(9, 13, 21, 0.08) 38%,
+    rgba(12, 14, 18, 0.72) 84%,
+    rgba(16, 17, 20, 0.9) 100%
+  );
+  pointer-events: none;
+}
+
+.heroTextWrap {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  bottom: 16px;
+  z-index: 2;
+  color: #ffffff;
+}
+
+.heroCoord {
   font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.04em;
-}
-
-.regionMeta {
+  font-size: 10.5px;
+  letter-spacing: 0.09em;
+  color: rgba(244, 245, 247, 0.82);
   margin-bottom: 4px;
-  color: #8a7c6b;
-  font-size: 11px;
-  letter-spacing: 0.06em;
 }
 
-.locationTitle {
-  margin: 0 0 8px;
+.heroTitle {
+  margin: 0;
   font-family: var(--font-serif);
-  font-size: 22px;
+  font-size: 26px;
   font-weight: 700;
-  line-height: 1.25;
-  color: var(--ink-main);
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.45);
+}
+
+.body {
+  padding: 18px 20px 24px;
+}
+
+.profileSection {
+  padding-bottom: 16px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--gallery-border);
+}
+
+.badgeRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.regionPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border: 1px solid var(--gallery-border);
+  border-radius: 999px;
+  background: var(--gallery-surface);
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .description {
   margin: 0;
-  color: #5c5146;
-  font-size: 12.5px;
-  line-height: 1.62;
+  color: #4f463c;
+  font-size: 13.5px;
+  line-height: 1.72;
 }
 
 .journalsHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 
 .sectionLabel {
-  color: #7c6d5c;
-  font-size: 11px;
+  color: var(--ink-subtle);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.14em;
   text-transform: uppercase;
 }
 
 .journalCount {
-  color: var(--rust);
+  color: var(--vermilion);
+  font-family: var(--font-mono);
   font-size: 11.5px;
   font-weight: 600;
 }
 
 .errorBox {
   padding: 12px;
-  border: 1px solid rgba(169, 82, 59, 0.3);
-  border-radius: 10px;
-  background: rgba(169, 82, 59, 0.08);
+  border: 1px solid rgba(217, 78, 59, 0.3);
+  border-radius: 12px;
+  background: rgba(217, 78, 59, 0.08);
   color: var(--rust);
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.5;
+}
+
+@media (max-width: 768px) {
+  .heroWrap {
+    height: 182px;
+  }
+
+  .heroExpanded {
+    height: 220px;
+  }
+
+  .heroTitle {
+    font-size: 22px;
+  }
+
+  .body {
+    padding: 14px 16px 20px;
+  }
 }

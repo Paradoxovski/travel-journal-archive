@@ -1,0 +1,62 @@
+/* 右侧信息窗口原地扩展至全视口的手记转场覆盖层 */
+
+.layer {
+  position: fixed;
+  z-index: var(--z-transition);
+  overflow: hidden;
+  background-color: var(--gallery-paper);
+  background-image:
+    radial-gradient(rgba(110, 95, 75, 0.05) 1px, transparent 0),
+    linear-gradient(180deg, rgba(255, 253, 248, 0.65) 0%, rgba(244, 237, 224, 0.25) 100%);
+  background-size: 16px 16px, 100% 100%;
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  will-change: left, top, width, height, border-radius, opacity;
+  transition:
+    left 0.36s var(--ease-editorial),
+    top 0.36s var(--ease-editorial),
+    width 0.36s var(--ease-editorial),
+    height 0.36s var(--ease-editorial),
+    border-radius 0.36s var(--ease-editorial),
+    opacity 0.24s ease;
+}
+
+.fading {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.innerHint {
+  padding: 24px;
+  max-width: 560px;
+  text-align: center;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.26s ease 0.1s, transform 0.3s var(--ease-editorial) 0.1s;
+}
+
+.innerHintVisible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--rust);
+  margin-bottom: 8px;
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(22px, 3vw, 32px);
+  font-weight: 700;
+  color: var(--ink-main);
+  line-height: 1.3;
+}

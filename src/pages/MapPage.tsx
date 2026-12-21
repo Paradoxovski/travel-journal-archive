@@ -1,13 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { GlassMenuButton } from '../components/GlassMenuButton';
 import { ArchivalDirectory } from '../features/archive/ArchivalDirectory';
 import { GlobeCoverOverlay } from '../features/cover/GlobeCoverOverlay';
+import { IntroPreloader } from '../features/cover/IntroPreloader';
 import { LocationDrawer } from '../features/locations/LocationDrawer';
 import { MapCanvas } from '../features/map/MapCanvas';
 import { MainMenu } from '../features/navigation/MainMenu';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { archiveRepository } from '../lib/archive';
 import { useBrowsingStore } from '../stores/useBrowsingStore';
+import {
+  useTransitionStore,
+  type JournalExpandSourceRect,
+} from '../stores/useTransitionStore';
 import type {
   LocationMapCard,
   PublicJournalSearchItem,
@@ -19,22 +25,29 @@ import type {
   MapInteractionState,
   MapLifecycleStatus,
   MapTileErrorInfo,
+  ScreenObstacleRect,
 } from '../types/map';
 import type { MapBrowsingSnapshot } from '../types/snapshot';
 import styles from './MapPage.module.css';
 
 /**
- * 公开主入口页面（Phase 4：共享单实例 3D 地球封面 + 主菜单搜索/时间探索 + 档案抽屉 + 快照恢复）
- * - 首次访问展示 Editorial 地球封面（底层单实例 MapLibre 可直接拖拽旋转）
- * - 从阅读页带快照返回或直链三级回退时直接进入档案馆视图，绝不重复弹出封面
- * - 不支持 WebGL 或初始化失败时自动降级至带完整搜索/时间筛选的纸质 ArchivalDirectory
+ * 公开主入口页面（全盛姿态三元空间架构）
+ * - 左：全高度（100dvh）深空烟灰 Liquid Glass 导航菜单
+ * - 中：动态星空 + 程序化云层 + 非阻塞 DEM + 单实例 MapLibre 3D 地球
+ * - 右：浅象牙画廊地点档案窗（正常态 / 左侧中点独立放大态 / 点击手记 FLIP 全屏转场）
+ * - 移动端：左上菜单 + 左下缩放条（彻底空出右下角 Netlify 标识）+ 双段 Bottom Sheet
  */
 export function MapPage() {
   const navigate = useNavigate();
   const isMobile = useMediaQuery('(max-width: 768px)');
+  const isCompactDesktop = useMediaQuery('(max-width: 1279px)');
   const mapRef = useRef<MapCanvasHandle | null>(null);
+  const leftDrawerRef = useRef<HTMLElement | null>(null);
+  const rightDrawerRef = useRef<HTMLElement | null>(null);
+  const bottomDockRef = useRef<HTMLDivElement | null>(null);
+  const menuPanelId = useId();
 
-  // 仅在首次挂载时消费一次性快照与直链回退目标，避免重渲染重复消费
+  // 仅首次挂载消费一次性快照与直链回退目标
   const mountSnapshotRef = useRef<MapBrowsingSnapshot | null | undefined>(
     undefined
   );
@@ -49,8 +62,13 @@ export function MapPage() {
   }
 
   const initialSnapshot = mountSnapshotRef.current;
+  const shouldStartWithIntro =
+    !initialSnapshot &&
+    !mountFallbackLocationRef.current &&
+    !useBrowsingStore.getState().hasEnteredArchive;
 
   const [status, setStatus] = useState<MapLifecycleStatus>('initializing');
+  const [dataLoaded, setDataLoaded] = useState(false);
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [tileNotice, setTileNotice] = useState<string | null>(null);
   const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
@@ -59,10 +77,15 @@ export function MapPage() {
   const [allJournals, setAllJournals] = useState<PublicJournalSearchItem[]>([]);
   const [trips, setTrips] = useState<TripWithStops[]>([]);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [terrainAvailable, setTerrainAvailable] = useState(false);
+  const [cloudsAvailable, setCloudsAvailable] = useState(true);
+  const [currentZoom, setCurrentZoom] = useState(2.55);
 
   const selectedTripId = useBrowsingStore((s) => s.selectedTripId);
   const selectedLocationId = useBrowsingStore((s) => s.selectedLocationId);
   const drawerOpen = useBrowsingStore((s) => s.drawerOpen);
+  const drawerExpanded = useBrowsingStore((s) => s.drawerExpanded);
+  const searchQuery = useBrowsingStore((s) => s.searchQuery);
   const isGlobe = useBrowsingStore((s) => s.isGlobe);
   const isAutoRotateEnabled = useBrowsingStore((s) => s.isAutoRotateEnabled);
   const activeMapLayers = useBrowsingStore((s) => s.activeMapLayers);
@@ -71,9 +94,12 @@ export function MapPage() {
   const setHasEnteredArchive = useBrowsingStore((s) => s.setHasEnteredArchive);
   const setSelectedTripId = useBrowsingStore((s) => s.setSelectedTripId);
   const storeSelectLocation = useBrowsingStore((s) => s.selectLocation);
+  const setDrawerExpanded = useBrowsingStore((s) => s.setDrawerExpanded);
+  const setSearchQuery = useBrowsingStore((s) => s.setSearchQuery);
   const closeDrawer = useBrowsingStore((s) => s.closeDrawer);
   const syncFromMapState = useBrowsingStore((s) => s.syncFromMapState);
   const saveSnapshot = useBrowsingStore((s) => s.saveSnapshot);
+  const startJournalExpand = useTransitionStore((s) => s.startJournalExpand);
 
   const tileErrorCountRef = useRef(0);
   const tileNoticeShownRef = useRef(false);
@@ -93,6 +119,8 @@ export function MapPage() {
         selectedTripId: snap.selectedTripId,
         selectedLocationId: snap.selectedLocationId,
         drawerOpen: snap.drawerOpen,
+        drawerExpanded: Boolean(snap.drawerExpanded),
+        searchQuery: snap.searchQuery ?? '',
         isGlobe: snap.isGlobe,
         isAutoRotateEnabled: snap.isAutoRotateEnabled,
         activeMapLayers: { ...snap.activeMapLayers },
@@ -103,7 +131,7 @@ export function MapPage() {
     }
   }, []);
 
-  // 并行加载公开档案馆旅程、地点与全局已发布手记索引（零新 Migration）
+  // 并行加载公开档案馆旅程、地点与全局已发布手记索引
   useEffect(() => {
     let active = true;
 
@@ -120,6 +148,7 @@ export function MapPage() {
         setTrips(loadedTrips);
         setAllJournals(loadedJournals);
         setArchiveNotice(null);
+        setDataLoaded(true);
       })
       .catch((error: unknown) => {
         if (!active) {
@@ -131,6 +160,7 @@ export function MapPage() {
             : '加载公开档案馆数据失败，请稍后重试。';
         console.error('加载公开档案馆数据失败:', error);
         setArchiveNotice(message);
+        setDataLoaded(true);
       });
 
     return () => {
@@ -138,7 +168,6 @@ export function MapPage() {
     };
   }, []);
 
-  // 按当前筛选旅程过滤地点（null = 全球视角显示全部地点）
   const visibleLocations = useMemo(() => {
     if (!selectedTripId) {
       return allLocations;
@@ -153,7 +182,15 @@ export function MapPage() {
     return allLocations.find((loc) => loc.id === selectedLocationId) ?? null;
   }, [allLocations, selectedLocationId]);
 
-  // 无快照但存在直链三级回退地点时，待数据与地图就绪后聚焦并打开该地点档案抽屉
+  const introCoordHints = useMemo(() => {
+    return allLocations.slice(0, 4).map((loc) => {
+      const latLabel = `${Math.abs(loc.lat).toFixed(4)}° ${loc.lat >= 0 ? 'N' : 'S'}`;
+      const lngLabel = `${Math.abs(loc.lng).toFixed(4)}° ${loc.lng >= 0 ? 'E' : 'W'}`;
+      return `${latLabel} · ${lngLabel} · ${loc.name}`;
+    });
+  }, [allLocations]);
+
+  // 无快照但存在直链三级回退地点时，待数据与地图就绪后聚焦并打开右侧地点档案窗
   useEffect(() => {
     if (fallbackAppliedRef.current || allLocations.length === 0) {
       return;
@@ -176,6 +213,43 @@ export function MapPage() {
       }
     }
   }, [allLocations, status, storeSelectLocation]);
+
+  const isCoverVisible = !hasEnteredArchive;
+  const isDrawerVisible = Boolean(
+    hasEnteredArchive && drawerOpen && selectedLocation
+  );
+
+  // 实时把活动面板（左全高菜单、右正常/放大信息窗、左下 HUD）矩形同步至通用挂卡避让引擎
+  const syncObstacleRects = useCallback(() => {
+    const rects: ScreenObstacleRect[] = [];
+    const pad = 8;
+    const pushIfActive = (el: HTMLElement | null, active: boolean) => {
+      if (!el || !active) return;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        rects.push({
+          left: r.left - pad,
+          top: r.top - pad,
+          right: r.right + pad,
+          bottom: r.bottom + pad,
+        });
+      }
+    };
+    pushIfActive(leftDrawerRef.current, menuOpen && !isCoverVisible);
+    pushIfActive(rightDrawerRef.current, isDrawerVisible);
+    pushIfActive(bottomDockRef.current, !isCoverVisible);
+    mapRef.current?.setObstacleRects(rects);
+  }, [menuOpen, isCoverVisible, isDrawerVisible]);
+
+  useEffect(() => {
+    syncObstacleRects();
+    const timer = setTimeout(syncObstacleRects, 420);
+    window.addEventListener('resize', syncObstacleRects, { passive: true });
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('resize', syncObstacleRects);
+    };
+  }, [syncObstacleRects, drawerExpanded]);
 
   const handleStatusChange = useCallback(
     (nextStatus: MapLifecycleStatus, message?: string) => {
@@ -204,6 +278,9 @@ export function MapPage() {
   const handleInteractionStateChange = useCallback(
     (nextState: MapInteractionState) => {
       setReducedMotion(nextState.reducedMotion);
+      setTerrainAvailable(nextState.terrainAvailable);
+      setCloudsAvailable(nextState.cloudsAvailable);
+      setCurrentZoom(nextState.zoom);
       syncFromMapState(nextState);
     },
     [syncFromMapState]
@@ -214,40 +291,47 @@ export function MapPage() {
       setHasEnteredArchive(true);
       if (targetTripId) {
         setSelectedTripId(targetTripId);
+        mapRef.current?.setCoverMode(false);
         const targetTrip =
           trips.find((trip) => trip.id === targetTripId) ?? null;
         if (targetTrip) {
           mapRef.current?.flyToTrip(targetTrip);
         }
+      } else {
+        mapRef.current?.enterArchiveFromCover(null);
       }
     },
     [setHasEnteredArchive, setSelectedTripId, trips]
   );
 
+  const handleCoverGlobeClick = useCallback(
+    (lnglat: [number, number]) => {
+      setHasEnteredArchive(true);
+      mapRef.current?.enterArchiveFromCover(lnglat);
+    },
+    [setHasEnteredArchive]
+  );
+
   const handleReturnToCover = useCallback(() => {
     setMenuOpen(false);
     closeDrawer();
-    mapRef.current?.selectLocation(null);
-    mapRef.current?.resetGlobeView();
-    if (!reducedMotion && isGlobe) {
-      mapRef.current?.setAutoRotate(true);
-    }
+    mapRef.current?.returnToCoverView();
     setHasEnteredArchive(false);
-  }, [closeDrawer, isGlobe, reducedMotion, setHasEnteredArchive]);
+  }, [closeDrawer, setHasEnteredArchive]);
 
   const handleMapLocationSelect = useCallback(
     (location: LocationMapCard | null) => {
       if (location) {
         setHasEnteredArchive(true);
         storeSelectLocation(location.id, true);
-        if (isMobile) {
+        if (isCompactDesktop) {
           setMenuOpen(false);
         }
       } else {
         closeDrawer();
       }
     },
-    [setHasEnteredArchive, storeSelectLocation, closeDrawer, isMobile]
+    [setHasEnteredArchive, storeSelectLocation, closeDrawer, isCompactDesktop]
   );
 
   const handleCloseDrawer = useCallback(() => {
@@ -255,10 +339,30 @@ export function MapPage() {
     mapRef.current?.selectLocation(null);
   }, [closeDrawer]);
 
+  const handleToggleDrawerExpand = useCallback(() => {
+    const next = !drawerExpanded;
+    setDrawerExpanded(next);
+    if (next && isCompactDesktop) {
+      setMenuOpen(false);
+    }
+  }, [drawerExpanded, setDrawerExpanded, isCompactDesktop]);
+
+  const handleToggleMenuOpen = useCallback(() => {
+    setMenuOpen((prev) => {
+      const next = !prev;
+      if (next && isCompactDesktop && drawerExpanded) {
+        setDrawerExpanded(false);
+      }
+      return next;
+    });
+  }, [isCompactDesktop, drawerExpanded, setDrawerExpanded]);
+
   const handleSelectTrip = useCallback(
     (tripId: string | null) => {
       setSelectedTripId(tripId);
-      setMenuOpen(false);
+      if (isMobile) {
+        setMenuOpen(false);
+      }
       if (
         tripId &&
         selectedLocationId &&
@@ -274,18 +378,21 @@ export function MapPage() {
         : null;
       mapRef.current?.flyToTrip(targetTrip);
     },
-    [setSelectedTripId, selectedLocationId, allLocations, closeDrawer, trips]
+    [setSelectedTripId, isMobile, selectedLocationId, allLocations, closeDrawer, trips]
   );
 
   const handleMenuSelectLocation = useCallback(
     (location: LocationMapCard) => {
       setHasEnteredArchive(true);
       storeSelectLocation(location.id, true);
+      if (isCompactDesktop) {
+        setMenuOpen(false);
+      }
       if (status !== 'webgl-unavailable' && status !== 'error') {
         mapRef.current?.focusLocationById(location.id);
       }
     },
-    [setHasEnteredArchive, storeSelectLocation, status]
+    [setHasEnteredArchive, storeSelectLocation, isCompactDesktop, status]
   );
 
   const handleToggleGlobe = useCallback(() => {
@@ -308,10 +415,20 @@ export function MapPage() {
     mapRef.current?.setRouteVisible(!activeMapLayers.showRoute);
   }, [activeMapLayers.showRoute]);
 
+  const handleToggleClouds = useCallback(() => {
+    mapRef.current?.setCloudsVisible(activeMapLayers.showClouds === false);
+  }, [activeMapLayers.showClouds]);
+
+  const handleToggleTerrain = useCallback(() => {
+    mapRef.current?.setTerrainVisible(activeMapLayers.showTerrain === false);
+  }, [activeMapLayers.showTerrain]);
+
   const handleOpenJournal = useCallback(
-    (journal: PublicJournalSummary) => {
+    (
+      journal: PublicJournalSummary,
+      sourceRect?: JournalExpandSourceRect
+    ) => {
       setHasEnteredArchive(true);
-      // 离开地图进入阅读页前，完整捕获并保存 TD-08 MapBrowsingSnapshot
       const camera = mapRef.current?.captureCameraView();
       if (camera) {
         saveSnapshot({
@@ -325,7 +442,21 @@ export function MapPage() {
           isAutoRotateEnabled,
           activeMapLayers: { ...activeMapLayers },
           drawerOpen,
+          drawerExpanded,
+          searchQuery,
         });
+      }
+
+      if (sourceRect && !reducedMotion) {
+        const started = startJournalExpand({
+          slug: journal.slug,
+          title: journal.title,
+          subtitle: journal.subtitle,
+          sourceRect,
+        });
+        if (started) {
+          return;
+        }
       }
       navigate(`/journals/${journal.slug}`);
     },
@@ -338,13 +469,21 @@ export function MapPage() {
       isAutoRotateEnabled,
       activeMapLayers,
       drawerOpen,
+      drawerExpanded,
+      searchQuery,
+      reducedMotion,
+      startJournalExpand,
       navigate,
     ]
   );
 
+  const projectScreenToLngLat = useCallback(
+    (x: number, y: number) => mapRef.current?.projectScreenToLngLat(x, y) ?? null,
+    []
+  );
+
   const isFallbackMode = status === 'webgl-unavailable' || status === 'error';
 
-  // 无 WebGL 或渲染上下文失败：直接切换至静态纸质 ArchivalDirectory，不再挂载 MapCanvas
   if (isFallbackMode) {
     return (
       <ArchivalDirectory
@@ -357,7 +496,7 @@ export function MapPage() {
         isMobile={isMobile}
         reasonMessage={
           status === 'error' && fatalError
-            ? `地图引擎未能正常运行（${fatalError}）。已自动切换为纸质静态档案目录，您仍可完整浏览全部地点档案与手记。`
+            ? `地图引擎未能正常运行（${fatalError}）。已自动切换为静态档案目录，您仍可完整浏览全部地点档案与手记。`
             : undefined
         }
         onSelectTrip={(tripId) => {
@@ -371,10 +510,6 @@ export function MapPage() {
     );
   }
 
-  const isCoverVisible = !hasEnteredArchive;
-  const isDrawerVisible = Boolean(
-    hasEnteredArchive && drawerOpen && selectedLocation
-  );
   const hudVisibilityClass = `${styles.hudLayer} ${
     isCoverVisible ? styles.hudHidden : ''
   }`;
@@ -391,39 +526,58 @@ export function MapPage() {
         trips={trips}
         selectedTripId={selectedTripId}
         initialSnapshot={initialSnapshot}
+        initialCoverMode={isCoverVisible}
+        isMobile={isMobile}
         onStatusChange={handleStatusChange}
         onTileError={handleTileError}
         onInteractionStateChange={handleInteractionStateChange}
         onLocationSelect={handleMapLocationSelect}
+        onCoverGlobeClick={handleCoverGlobeClick}
+        onRequestReturnToCover={handleReturnToCover}
+      />
+
+      <IntroPreloader
+        enabled={shouldStartWithIntro}
+        mapReady={status === 'ready'}
+        dataReady={dataLoaded}
+        coordHints={introCoordHints}
       />
 
       <GlobeCoverOverlay
         visible={isCoverVisible}
+        isMobile={isMobile}
         trips={trips}
         locationCount={allLocations.length}
         journalCount={allJournals.length}
+        projectScreenToLngLat={projectScreenToLngLat}
         onEnterArchive={handleEnterArchive}
       />
 
-      <button
-        type="button"
-        className={`${styles.brandPill} ${hudVisibilityClass}`}
-        title="返回地球封面"
-        aria-label="旅行手账档案馆，点击返回地球封面"
-        onClick={handleReturnToCover}
+      {/* 左上角：YBCA 悬浮液态玻璃菜单按钮 + 品牌胶囊（彻底离开右下角禁区） */}
+      <div
+        className={`${styles.topLeftCluster} ${hudVisibilityClass} ${
+          menuOpen && !isCoverVisible ? styles.topLeftHidden : ''
+        }`}
       >
-        <span className={styles.brandDot} aria-hidden="true" />
-        <span className={styles.brandTitle}>旅行手账档案馆</span>
-        <span className={styles.brandDivider} aria-hidden="true" />
-        <span className={styles.brandSub}>返回封面</span>
-      </button>
+        <GlassMenuButton
+          open={menuOpen && !isCoverVisible}
+          ariaControls={menuPanelId}
+          onClick={handleToggleMenuOpen}
+        />
 
-      {status === 'initializing' && !isCoverVisible ? (
-        <div className={styles.statusPill} role="status" aria-live="polite">
-          <span className={styles.statusDot} />
-          <span>正在初始化 3D 地球…</span>
-        </div>
-      ) : null}
+        <button
+          type="button"
+          className={styles.brandPill}
+          title="返回地球封面"
+          aria-label="旅行手账档案馆，点击返回地球封面"
+          onClick={handleReturnToCover}
+        >
+          <span className={styles.brandDot} aria-hidden="true" />
+          <span className={styles.brandTitle}>旅行手账档案馆</span>
+          <span className={styles.brandDivider} aria-hidden="true" />
+          <span className={styles.brandSub}>返回封面</span>
+        </button>
+      </div>
 
       {archiveNotice ? (
         <div className={styles.tileNotice} role="alert">
@@ -451,10 +605,17 @@ export function MapPage() {
         </div>
       ) : null}
 
+      {/* 左下角：馆藏统计 + 紧凑缩放与当前中心全球复位条（绝不触碰右下角 Netlify 标识） */}
       <div
-        className={`${styles.bottomLeftDock} ${hudVisibilityClass} ${
-          isDrawerVisible ? styles.dockShifted : ''
-        }`}
+        ref={bottomDockRef}
+        className={[
+          styles.bottomLeftDock,
+          hudVisibilityClass,
+          menuOpen && !isCoverVisible ? styles.dockShiftedByMenu : '',
+          isMobile && isDrawerVisible ? styles.dockHiddenForMobileSheet : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
       >
         <div className={styles.statChip} aria-live="polite">
           已收录 <strong>{allLocations.length}</strong> 处地点 ·{' '}
@@ -485,7 +646,7 @@ export function MapPage() {
           <button
             type="button"
             className={`${styles.controlBtn} ${styles.controlBtnText}`}
-            title="回到默认全球视角"
+            title="以当前位置拉远至全球视角 (Z2.55)"
             aria-label="回到默认全球视角"
             onClick={() => mapRef.current?.resetGlobeView()}
           >
@@ -494,47 +655,52 @@ export function MapPage() {
         </div>
       </div>
 
-      {!isDrawerVisible ? (
-        <div className={`${styles.hintPill} ${hudVisibilityClass}`}>
-          点击相纸挂卡展开档案 · 右上菜单搜索与时间探索
-        </div>
-      ) : null}
+      {/* 左侧全高度（100dvh）深空烟灰 Liquid Glass 导航菜单 */}
+      <MainMenu
+        open={menuOpen && !isCoverVisible}
+        isMobile={isMobile}
+        drawerRef={leftDrawerRef}
+        panelId={menuPanelId}
+        trips={trips}
+        locations={visibleLocations}
+        allLocations={allLocations}
+        journals={allJournals}
+        selectedTripId={selectedTripId}
+        searchQuery={searchQuery}
+        isGlobe={isGlobe}
+        isAutoRotateEnabled={isAutoRotateEnabled}
+        reducedMotion={reducedMotion}
+        layers={activeMapLayers}
+        terrainAvailable={terrainAvailable}
+        cloudsAvailable={cloudsAvailable}
+        currentZoom={currentZoom}
+        onSearchQueryChange={setSearchQuery}
+        onClose={() => setMenuOpen(false)}
+        onSelectTrip={handleSelectTrip}
+        onToggleGlobe={handleToggleGlobe}
+        onToggleAutoRotate={handleToggleAutoRotate}
+        onTogglePhotos={handleTogglePhotos}
+        onToggleHybrid={handleToggleHybrid}
+        onToggleRoute={handleToggleRoute}
+        onToggleClouds={handleToggleClouds}
+        onToggleTerrain={handleToggleTerrain}
+        onResetGlobeView={() => mapRef.current?.resetGlobeView()}
+        onSelectLocation={handleMenuSelectLocation}
+        onOpenJournal={handleOpenJournal}
+        onReturnToCover={handleReturnToCover}
+      />
 
+      {/* 右侧浅象牙画廊地点档案窗（支持正常态 / 左侧中点独立展宽态 / 点击手记全屏扩张转场） */}
       <LocationDrawer
         open={isDrawerVisible}
         location={selectedLocation}
         isMobile={isMobile}
+        expanded={drawerExpanded}
+        onToggleExpand={handleToggleDrawerExpand}
+        shellRef={rightDrawerRef}
         onClose={handleCloseDrawer}
         onOpenJournal={handleOpenJournal}
       />
-
-      <div className={hudVisibilityClass}>
-        <MainMenu
-          open={menuOpen && !isCoverVisible}
-          isMobile={isMobile}
-          hiddenForSheet={isMobile && isDrawerVisible}
-          trips={trips}
-          locations={visibleLocations}
-          allLocations={allLocations}
-          journals={allJournals}
-          selectedTripId={selectedTripId}
-          isGlobe={isGlobe}
-          isAutoRotateEnabled={isAutoRotateEnabled}
-          reducedMotion={reducedMotion}
-          layers={activeMapLayers}
-          onToggleOpen={() => setMenuOpen((prev) => !prev)}
-          onClose={() => setMenuOpen(false)}
-          onSelectTrip={handleSelectTrip}
-          onToggleGlobe={handleToggleGlobe}
-          onToggleAutoRotate={handleToggleAutoRotate}
-          onTogglePhotos={handleTogglePhotos}
-          onToggleHybrid={handleToggleHybrid}
-          onToggleRoute={handleToggleRoute}
-          onSelectLocation={handleMenuSelectLocation}
-          onOpenJournal={handleOpenJournal}
-          onReturnToCover={handleReturnToCover}
-        />
-      </div>
     </main>
   );
 }

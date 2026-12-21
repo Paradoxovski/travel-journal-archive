@@ -31,6 +31,7 @@ export function JournalReaderPage() {
   const [flashbackOpen, setFlashbackOpen] = useState(false);
   const [flashbackKey, setFlashbackKey] = useState(0);
   const [readProgress, setReadProgress] = useState(0);
+  const [showTopbarTitle, setShowTopbarTitle] = useState(false);
 
   const isGlobe = useBrowsingStore((s) => s.isGlobe);
   const peekValidSnapshot = useBrowsingStore((s) => s.peekValidSnapshot);
@@ -54,6 +55,7 @@ export function JournalReaderPage() {
     setErrorMsg(null);
     setFlashbackOpen(false);
     setReadProgress(0);
+    setShowTopbarTitle(false);
 
     archiveRepository
       .getPublishedJournalBySlug(slug)
@@ -104,6 +106,7 @@ export function JournalReaderPage() {
     if (!el) {
       return;
     }
+    setShowTopbarTitle(el.scrollTop > 110);
     const maxScroll = el.scrollHeight - el.clientHeight;
     if (maxScroll <= 0) {
       setReadProgress(100);
@@ -156,7 +159,13 @@ export function JournalReaderPage() {
           <span aria-hidden="true">←</span>
           <span>{backLabel}</span>
         </button>
-        <span className={styles.topbarTitle}>{journal?.title ?? '旅行手记'}</span>
+        <span
+          className={`${styles.topbarTitle} ${
+            showTopbarTitle || !journal ? styles.topbarTitleVisible : ''
+          }`}
+        >
+          {journal?.title ?? '旅行手记'}
+        </span>
         <div className={styles.topbarRight}>
           {canReplayFlashback ? (
             <button

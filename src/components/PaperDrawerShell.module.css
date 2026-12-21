@@ -1,122 +1,217 @@
-/* 纯暖米白纸质档案抽屉外壳：严禁使用 backdrop-filter 或液态玻璃覆盖内容区 */
+/* 右侧浅象牙画廊纸面档案窗口外壳（与左侧深空烟灰玻璃形成鲜明材质反差）
+ * 桌面端：右侧悬浮窗口，支持正常态 (404px) 与左侧边缘中点独立放大把手切换的放大态 (min(680px, 56vw))
+ * 移动端：底部双段高度 Bottom Sheet (56dvh ↔ 88dvh)
+ */
 
 .shell {
   position: absolute;
-  z-index: var(--z-notice);
+  z-index: var(--z-drawer-right);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  border: 1px solid var(--paper-border);
-  background-color: var(--paper-card);
-  background-image: radial-gradient(rgba(110, 95, 75, 0.055) 1px, transparent 0);
-  background-size: 16px 16px;
+  border: 1px solid var(--gallery-border);
+  background-color: var(--gallery-paper);
+  background-image: radial-gradient(rgba(110, 95, 75, 0.045) 1px, transparent 0);
+  background-size: 18px 18px;
   color: var(--ink-main);
-  box-shadow: var(--shadow-paper);
-  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+  box-shadow: var(--gallery-shadow);
+  transition:
+    transform 0.36s var(--ease-editorial),
+    width 0.38s var(--ease-editorial),
+    height 0.36s var(--ease-editorial),
+    opacity 0.24s ease;
 }
 
 .fixed {
   position: fixed;
 }
 
-.fixedDesktop {
-  top: 20px;
-  bottom: 20px;
-  left: 20px;
-  width: 380px;
+/* 桌面端右侧悬浮画廊窗：右缘锚定，放大时向左（页面中央）平滑拓宽 */
+.desktop {
+  top: 18px;
+  right: 18px;
+  bottom: 18px;
+  width: 404px;
+  max-width: calc(100vw - 36px);
+  border-radius: 20px;
 }
 
-/* 桌面端左侧浮层档案抽屉 */
-.desktop {
-  top: 68px;
-  bottom: 24px;
-  left: 16px;
-  width: 364px;
-  max-width: calc(100vw - 32px);
-  border-radius: 16px;
+.desktopExpanded {
+  width: min(680px, 56vw);
 }
 
 .desktopClosed {
   opacity: 0;
   pointer-events: none;
-  transform: translateX(-28px);
+  transform: translate3d(34px, 0, 0);
 }
 
 .desktopOpen {
   opacity: 1;
   pointer-events: auto;
-  transform: translateX(0);
+  transform: translate3d(0, 0, 0);
 }
 
-/* 移动端底部 58% 上滑 Bottom Sheet */
+/* 独立放大/还原把手：严格位于右侧信息窗最左侧边缘、垂直正中央，仅控制窗口展宽绝不打开手记 */
+.expandHandle {
+  position: absolute;
+  top: 50%;
+  left: -17px;
+  z-index: 25;
+  transform: translateY(-50%);
+  width: 34px;
+  height: 68px;
+  padding: 0;
+  border: 1px solid var(--gallery-border-strong);
+  border-radius: 999px;
+  background: var(--gallery-surface);
+  color: var(--ink-main);
+  box-shadow:
+    -6px 8px 24px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  transition:
+    transform 0.2s var(--ease-editorial),
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease;
+}
+
+.expandHandle:hover {
+  transform: translateY(-50%) scale(1.06);
+  background: #ffffff;
+  border-color: var(--vermilion);
+  color: var(--vermilion);
+}
+
+.expandArrow {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.expandMicroLabel {
+  font-size: 9px;
+  font-weight: 600;
+  writing-mode: vertical-rl;
+  letter-spacing: 0.08em;
+  opacity: 0.72;
+}
+
+/* 移动端底部双段高度 Bottom Sheet（彻底避开右下角 Netlify 标识冲突） */
 .mobile {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 58%;
-  max-height: 76dvh;
+  height: 56dvh;
+  max-height: 90dvh;
   border-radius: 24px 24px 0 0;
   border-bottom: none;
   border-left: none;
   border-right: none;
 }
 
+.mobileExpanded {
+  height: 88dvh;
+}
+
 .mobileClosed {
   opacity: 0;
   pointer-events: none;
-  transform: translateY(102%);
+  transform: translate3d(0, 102%, 0);
 }
 
 .mobileOpen {
   opacity: 1;
   pointer-events: auto;
-  transform: translateY(0);
+  transform: translate3d(0, 0, 0);
 }
 
-.handleWrap {
+.mobileHeaderBar {
   display: flex;
+  align-items: center;
   justify-content: center;
-  padding: 10px 0 4px;
+  gap: 8px;
+  padding: 9px 16px 6px;
+  border-bottom: 1px solid rgba(212, 200, 181, 0.45);
+  background: var(--gallery-surface);
+  border-radius: 24px 24px 0 0;
   flex-shrink: 0;
 }
 
-.handleBar {
-  width: 40px;
-  height: 4px;
+.mobileExpandBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border: 1px solid var(--gallery-border);
   border-radius: 999px;
-  background: #c9bca8;
+  background: var(--gallery-paper);
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mobileExpandBtn:hover {
+  border-color: var(--vermilion);
+  color: var(--vermilion);
+}
+
+.handleBar {
+  width: 30px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: #c7baa6;
+}
+
+.innerClip {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: inherit;
 }
 
 .closeBtn {
   position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 2;
+  top: 14px;
+  right: 14px;
+  z-index: 20;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   padding: 0;
-  border: none;
+  border: 1px solid rgba(255, 255, 255, 0.28);
   border-radius: 50%;
-  background: rgba(35, 31, 26, 0.08);
-  color: #5a5045;
-  font-size: 14px;
+  background: rgba(11, 15, 24, 0.54);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #f8fafc;
+  font-size: 15px;
   cursor: pointer;
-  transition: background-color 0.2s ease, color 0.2s ease;
+  transition: background-color 0.2s ease, transform 0.14s ease;
 }
 
 .closeBtn:hover {
-  background: rgba(35, 31, 26, 0.16);
-  color: var(--ink-main);
+  background: rgba(11, 15, 24, 0.82);
+  transform: scale(1.05);
 }
 
 .scrollArea {
   position: relative;
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 16px 18px 22px;
+  padding-bottom: max(22px, env(safe-area-inset-bottom));
 }
 
 .scrollArea::-webkit-scrollbar {

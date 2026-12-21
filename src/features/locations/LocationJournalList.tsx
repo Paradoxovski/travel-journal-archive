@@ -4,13 +4,15 @@ import styles from './LocationJournalList.module.css';
 interface LocationJournalListProps {
   journals: readonly PublicJournalSummary[];
   loading: boolean;
+  expanded?: boolean;
   onOpenJournal: (journal: PublicJournalSummary) => void;
 }
 
-/** 地点档案抽屉下半区：按 travel_date DESC 展示该地点关联的已发布手记列表 */
+/** 地点档案抽屉下半区：正常态为单列流，桌面放大态自动升级为双列杂志画廊网格 */
 export function LocationJournalList({
   journals,
   loading,
+  expanded = false,
   onOpenJournal,
 }: LocationJournalListProps) {
   if (loading) {
@@ -22,7 +24,11 @@ export function LocationJournalList({
   }
 
   return (
-    <div className={styles.list}>
+    <div
+      className={expanded ? styles.gridExpanded : styles.list}
+      data-testid="location-journal-list"
+      data-layout={expanded ? 'dual-grid' : 'single-list'}
+    >
       {journals.map((journal) => {
         const isSpecial = journal.nodeType === 'special';
         return (
@@ -38,6 +44,12 @@ export function LocationJournalList({
               alt={journal.title}
               loading="lazy"
               decoding="async"
+              onError={(e) => {
+                const img = e.currentTarget;
+                if (!img.src.endsWith('/fallback-cover.svg')) {
+                  img.src = '/fallback-cover.svg';
+                }
+              }}
             />
             <div className={styles.body}>
               <div className={styles.metaRow}>
@@ -52,7 +64,7 @@ export function LocationJournalList({
               ) : null}
               <div className={styles.footer}>
                 <span>{journal.displayAuthorLabel ?? ''}</span>
-                <span className={styles.readCue}>阅读手记 →</span>
+                <span className={styles.readCue}>打开手记 →</span>
               </div>
             </div>
           </button>

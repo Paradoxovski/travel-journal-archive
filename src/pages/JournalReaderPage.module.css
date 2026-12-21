@@ -70,6 +70,14 @@
   white-space: nowrap;
   text-align: center;
   min-width: 0;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.24s ease, transform 0.24s var(--ease-editorial);
+}
+
+.topbarTitleVisible {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 .topbarRight {

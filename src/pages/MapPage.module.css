@@ -7,20 +7,20 @@
   background-color: var(--space-bg);
 }
 
-/* 封面模式下隐藏球面相纸挂卡，仅展现纯粹暗夜地球；进入档案馆后淡入浮现 */
+/* 封面模式下隐藏球面相纸挂卡，仅展现纯粹暗夜地球与动态星空；进入档案馆后淡入浮现 */
 .coverMapMask :global(.maplibregl-marker) {
   opacity: 0 !important;
   pointer-events: none !important;
-  transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.45s var(--ease-editorial);
 }
 
 .archiveMapActive :global(.maplibregl-marker) {
-  transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.45s var(--ease-editorial);
 }
 
 /* 封面模式下平滑隐藏主地图 HUD，进入后浮现 */
 .hudLayer {
-  transition: opacity 0.52s cubic-bezier(0.22, 1, 0.36, 1), transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.46s var(--ease-editorial), transform 0.46s var(--ease-editorial);
 }
 
 .hudHidden {
@@ -29,16 +29,30 @@
   transform: translateY(8px);
 }
 
-/* 左上角暗夜液态玻璃品牌胶囊（点击可平滑返回地球封面） */
-.brandPill {
+/* 左上角组合入口：YBCA 悬浮液态玻璃菜单按钮 + 品牌胶囊（点击品牌可返封面） */
+.topLeftCluster {
   position: absolute;
-  top: 18px;
+  top: calc(18px + env(safe-area-inset-top));
   left: 18px;
   z-index: var(--z-hud);
   display: inline-flex;
   align-items: center;
+  gap: 10px;
+  transition: opacity 0.28s ease, transform 0.34s var(--ease-editorial);
+}
+
+.topLeftHidden {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-14px);
+}
+
+.brandPill {
+  display: inline-flex;
+  align-items: center;
   gap: 9px;
-  padding: 8px 15px;
+  height: 44px;
+  padding: 0 15px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--glass-border);
   background: var(--glass-bg);
@@ -48,12 +62,12 @@
   color: var(--glass-text);
   cursor: pointer;
   user-select: none;
-  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.16s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
 }
 
 .brandPill:hover {
   background: rgba(19, 26, 40, 0.9);
-  border-color: rgba(255, 255, 255, 0.26);
+  border-color: var(--glass-border-strong);
 }
 
 .brandDot {
@@ -61,7 +75,7 @@
   height: 7px;
   border-radius: 50%;
   background: var(--vermilion);
-  box-shadow: 0 0 10px rgba(227, 107, 85, 0.9);
+  box-shadow: 0 0 10px rgba(217, 78, 59, 0.9);
   flex-shrink: 0;
 }
 
@@ -81,54 +95,25 @@
 }
 
 .brandSub {
-  font-size: 11px;
-  font-weight: 500;
-  color: rgba(203, 213, 225, 0.72);
-  white-space: nowrap;
-}
-
-.statusPill {
-  position: absolute;
-  top: 18px;
-  right: 76px;
-  z-index: var(--z-hud);
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: min(280px, calc(100vw - 110px));
-  padding: 8px 13px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--glass-border);
-  background: var(--glass-bg);
-  box-shadow: var(--shadow-glass);
-  backdrop-filter: blur(18px) saturate(155%);
-  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
   color: var(--glass-text-muted);
-  font-size: 11px;
-  line-height: 1.3;
-}
-
-.statusDot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--vermilion);
-  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .tileNotice {
   position: absolute;
-  top: 66px;
+  top: 72px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: var(--z-hud);
+  z-index: var(--z-notice);
   display: inline-flex;
   align-items: center;
   gap: 10px;
   max-width: min(520px, calc(100vw - 24px));
   padding: 9px 14px;
   border-radius: 14px;
-  border: 1px solid rgba(227, 107, 85, 0.36);
+  border: 1px solid rgba(217, 78, 59, 0.36);
   background: rgba(11, 15, 24, 0.9);
   box-shadow: var(--shadow-glass);
   backdrop-filter: blur(14px);
@@ -149,33 +134,34 @@
   flex-shrink: 0;
 }
 
-/* 左下角馆藏状态胶囊 + 紧凑缩放控件条 */
+/* 左下角馆藏统计 + 紧凑缩放与当前中心复位条（严禁放置在右下角，避开 Netlify 标识） */
 .bottomLeftDock {
   position: absolute;
-  bottom: 22px;
+  bottom: max(22px, env(safe-area-inset-bottom));
   left: 18px;
   z-index: var(--z-hud);
   display: flex;
   align-items: center;
   gap: 10px;
-  transition: left 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+  transition: transform 0.4s var(--ease-editorial), opacity 0.24s ease;
 }
 
-/* 桌面端地点抽屉展开时移至抽屉右侧避免遮挡 */
-.dockShifted {
-  left: 396px;
+/* 桌面端左侧全高度菜单展开时，左下控件顺滑右移避让 */
+.dockShiftedByMenu {
+  transform: translate3d(368px, 0, 0);
 }
 
 .statChip {
-  padding: 7px 13px;
+  padding: 7px 14px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--glass-border);
   background: var(--glass-bg);
   box-shadow: var(--shadow-glass);
   backdrop-filter: blur(20px) saturate(160%);
   -webkit-backdrop-filter: blur(20px) saturate(160%);
-  color: rgba(203, 213, 225, 0.78);
-  font-size: 11.5px;
+  color: var(--glass-text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   user-select: none;
@@ -190,7 +176,7 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 3px;
+  padding: 3px 4px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--glass-border);
   background: var(--glass-bg);
@@ -200,8 +186,8 @@
 }
 
 .controlBtn {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -209,7 +195,7 @@
   border-radius: 50%;
   background: transparent;
   color: var(--glass-text);
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1;
   cursor: pointer;
   transition: background-color 0.18s ease, transform 0.12s ease;
@@ -225,9 +211,9 @@
 
 .controlBtnText {
   width: auto;
-  padding: 0 9px;
+  padding: 0 10px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
 }
 
@@ -237,37 +223,16 @@
   background: rgba(255, 255, 255, 0.14);
 }
 
-.hintPill {
-  position: absolute;
-  bottom: 24px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: var(--z-hud);
-  padding: 6px 14px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--glass-border);
-  background: var(--glass-bg);
-  box-shadow: var(--shadow-glass);
-  backdrop-filter: blur(14px) saturate(145%);
-  -webkit-backdrop-filter: blur(14px) saturate(145%);
-  color: rgba(203, 213, 225, 0.72);
-  font-size: 11px;
-  white-space: nowrap;
-  pointer-events: none;
-  user-select: none;
-}
-
-@media (max-width: 1080px) {
-  .hintPill {
-    display: none;
-  }
-}
-
 @media (max-width: 768px) {
-  .brandPill {
-    top: 12px;
+  .topLeftCluster {
+    top: calc(12px + env(safe-area-inset-top));
     left: 12px;
-    padding: 7px 12px;
+    gap: 8px;
+  }
+
+  .brandPill {
+    height: 40px;
+    padding: 0 12px;
   }
 
   .brandTitle {
@@ -279,27 +244,24 @@
     display: none;
   }
 
-  .statusPill {
-    top: 52px;
+  /* 移动端左下角保留紧凑缩放条，彻底空出右下角 Netlify 标识区域 */
+  .bottomLeftDock {
+    bottom: max(22px, env(safe-area-inset-bottom));
     left: 12px;
-    right: auto;
   }
 
-  .bottomLeftDock {
-    bottom: 22px;
-    left: 12px;
-    flex-direction: column-reverse;
-    align-items: flex-start;
-    gap: 8px;
+  .dockShiftedByMenu {
+    transform: none;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .dockHiddenForMobileSheet {
+    opacity: 0;
+    pointer-events: none;
   }
 
   .statChip {
     display: none;
-  }
-
-  .dockShifted {
-    left: 12px;
-    opacity: 0;
-    pointer-events: none;
   }
 }

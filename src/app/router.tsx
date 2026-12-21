@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AdminLayout } from '../features/admin/AdminLayout';
 import { AdminRouteGuard } from '../features/admin/AdminRouteGuard';
+import { JournalExpandTransition } from '../features/journals/JournalExpandTransition';
 import { JournalReaderPage } from '../pages/JournalReaderPage';
 import { MapPage } from '../pages/MapPage';
 
@@ -42,6 +43,7 @@ function RouteLoading() {
 export function AppRouter() {
   return (
     <BrowserRouter>
+      <JournalExpandTransition />
       <Routes>
         <Route path="/" element={<MapPage />} />
         <Route path="/journals/:slug" element={<JournalReaderPage />} />
