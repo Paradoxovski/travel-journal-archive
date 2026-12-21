@@ -139,6 +139,83 @@ export function collectPrewarmTiles(
 }
 
 /**
+ * 计算封面地球首屏可见圆盘及边缘附近的优先瓦片（按距离中心由近到远排序）
+ * - 先保证低一级回退影像（Z2 封面周边），再准备当前封面核心视角（Z3 / Z4）
+ * - 严格去重并控制硬上限，避免封面阶段发出大量无用请求
+ */
+export function collectCoverVisibleTiles(
+  centerLng: number,
+  centerLat: number,
+  isMobile: boolean
+): {
+  fallbackZ2: TileCoord[];
+  coreZ3: TileCoord[];
+  detailZ4: TileCoord[];
+} {
+  const fallbackZ2 = collectPrewarmTiles(centerLng, centerLat, {
+    zooms: [2],
+    radius: isMobile ? 1 : 2,
+    minZoom: 0,
+    maxTiles: isMobile ? 9 : 16,
+  });
+  const coreZ3 = collectPrewarmTiles(centerLng, centerLat, {
+    zooms: [3],
+    radius: isMobile ? 1 : 2,
+    minZoom: 0,
+    maxTiles: isMobile ? 9 : 16,
+  });
+  const detailZ4 = collectPrewarmTiles(centerLng, centerLat, {
+    zooms: [4],
+    radius: 1,
+    minZoom: 0,
+    maxTiles: isMobile ? 4 : 6,
+  });
+  return { fallbackZ2, coreZ3, detailZ4 };
+}
+
+/**
+ * 全球低级别兜底瓦片（经过数量与体积预算核算：Z0=1、Z1=4、Z2=16，总计 21 张 ~350KB）
+ */
+export function collectGlobalLowZoomTiles(maxZoom: 1 | 2 = 2): TileCoord[] {
+  const coords: TileCoord[] = [];
+  for (let z = 0; z <= maxZoom; z += 1) {
+    const n = 1 << z;
+    for (let x = 0; x < n; x += 1) {
+      for (let y = 0; y < n; y += 1) {
+        coords.push({ z, x, y });
+      }
+    }
+  }
+  return coords;
+}
+
+/**
+ * 按用户实际拖动方向动态预测即将进入视野的下一批瓦片
+ */
+export function collectDirectionalLookaheadTiles(
+  currentLng: number,
+  currentLat: number,
+  deltaLng: number,
+  deltaLat: number,
+  zoom: number,
+  maxTiles = 8
+): TileCoord[] {
+  const clampedZ = Math.max(2, Math.min(8, Math.round(zoom)));
+  const stepScale = Math.max(0.6, Math.min(2.2, Math.hypot(deltaLng, deltaLat) * 0.08));
+  const predLng = currentLng + Math.sign(deltaLng || 1) * Math.min(28, Math.max(6, Math.abs(deltaLng) * stepScale));
+  const predLat = Math.max(
+    -75,
+    Math.min(75, currentLat + deltaLat * 0.55)
+  );
+  return collectPrewarmTiles(predLng, predLat, {
+    zooms: [clampedZ],
+    radius: 1,
+    minZoom: 0,
+    maxTiles,
+  });
+}
+
+/**
  * 按需瓦片预热控制器
  * - 绝不在初始化时全量预热，仅在真实交互触发时调用 prewarmAt()
  * - 内置并发上限、单次瓦片数硬上限与 AbortController 取消能力

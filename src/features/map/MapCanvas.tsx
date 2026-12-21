@@ -164,6 +164,9 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
         cancelPrewarm() {
           controllerRef.current?.cancelPrewarm();
         },
+        scheduleLowPriorityImages(urls) {
+          controllerRef.current?.scheduleLowPriorityImages(urls);
+        },
       }),
       []
     );

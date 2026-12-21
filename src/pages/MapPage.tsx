@@ -194,14 +194,13 @@ export function MapPage() {
         setGalleryPhotos(resolvedGallery);
         setArchiveNotice(null);
         setDataLoaded(true);
-        // 后台温和预解码前 6 张画廊/地点图片，确保进入后零闪烁
-        for (const item of resolvedGallery.slice(0, 6)) {
-          if (item.storageUrl) {
-            const img = new Image();
-            img.decoding = 'async';
-            img.src = item.storageUrl;
-          }
-        }
+        // 严格遵守优先级红线：非首屏画廊照片交由统一调度器 P5 在封面就绪后温和预解码，绝不抢占首屏卫星带宽
+        mapRef.current?.scheduleLowPriorityImages(
+          resolvedGallery
+            .slice(0, 6)
+            .map((item) => item.storageUrl)
+            .filter(Boolean)
+        );
       })
       .catch((error: unknown) => {
         if (!active) {

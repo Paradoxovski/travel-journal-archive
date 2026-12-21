@@ -3,13 +3,13 @@ import {
   removeProtocol,
   type RequestParameters,
 } from 'maplibre-gl';
+import type { CloudWorkerRequest, CloudWorkerResponse } from './cloudWorker';
 
 /**
  * NASA Blue Marble 风格三尺度 3D 球面程序化云层协议（对齐 v3_2_2.html nasa-v2 算法）
- * - 1) 天气尺度大云系 + 科氏力切变 + 真实纬度气候带（ITCZ / 副热带干燥带 / 中纬度风暴带）
- * - 2) 中尺度积云群与锋面云带 + 右上向阳面柔和立体明暗（sunTap）
- * - 3) 高空细丝卷云与柔和云缘侵蚀 + 极区温和衰减防拉扯截断
- * - 性能：采用自适应档位尺寸（96~160px）+ 并发去重 inflight + LRU 缓存，消除主线程卡顿
+ * - 优先使用独立 Web Worker（cloudWorker.ts）执行全部 3D FBM 噪声数学运算，彻底释放主线程
+ * - 若当前环境不支持 Worker 或 Worker 异常，自动静默回退至主线程分片渲染，绝不中断地球渲染
+ * - 支持 LRU 内存缓存、并发请求共享去重、真实诊断统计与 HMR/卸载安全销毁
  */
 export const CLOUDS_PROTOCOL = 'clouds';
 export const CLOUDS_TILE_URL_TEMPLATE = `${CLOUDS_PROTOCOL}://{z}/{x}/{y}`;
@@ -23,6 +23,19 @@ interface CloudQualityProfile {
   octavesMid: number;
   octavesFine: number;
   cacheMaxEntries: number;
+}
+
+export interface CloudProtocolStats {
+  workerActive: boolean;
+  workerFallbackUsed: boolean;
+  workerTaskCount: number;
+  workerTotalMs: number;
+  cacheEntryCount: number;
+  cacheTotalBytes: number;
+  cacheHits: number;
+  cacheMisses: number;
+  dedupedRequests: number;
+  inflightCount: number;
 }
 
 function detectCloudQualityProfile(): CloudQualityProfile {
@@ -99,31 +112,20 @@ function fbm3(x: number, y: number, z: number, octaves: number): number {
   return norm > 0 ? v / norm : v;
 }
 
-async function renderCloudTilePng(
+async function computePixelsFallback(
   z: number,
   x: number,
   y: number,
+  size: number,
   profile: CloudQualityProfile
-): Promise<ArrayBuffer> {
-  const size = z >= 3 ? profile.z3Size : profile.lowZSize;
+): Promise<Uint8ClampedArray> {
   const n = 1 << z;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Cannot acquire 2D context for procedural clouds');
-  }
-
-  const img = ctx.createImageData(size, size);
-  const d = img.data;
+  const d = new Uint8ClampedArray(size * size * 4);
 
   for (let py = 0; py < size; py += 1) {
-    // 每 36 行温和让出一次事件循环，兼顾出图速度与 60fps 拖拽流畅度，且不因视口微移中断已算进度
-    if (py > 0 && py % 36 === 0) {
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 0);
-      });
+    // 主线程降级模式下每 20 行让出一次事件循环，保障拖动帧率
+    if (py > 0 && py % 20 === 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
     const mercY = Math.PI * (1 - (2 * (y + (py + 0.5) / size)) / n);
     const lat = Math.atan(Math.sinh(mercY));
@@ -131,8 +133,6 @@ async function renderCloudTilePng(
     const cosLat = Math.cos(lat);
     const sinLat = Math.sin(lat);
 
-    // 严格还原 v3_2_2.html 真实纬度气候带云量调制：
-    // - 赤道辐合带 (ITCZ) 适度增云 / 副热带下沉干燥带 (-0.068) 露出大陆与深海纹理 / 中纬度风暴带增云
     const itcz = 0.068 * Math.exp(-Math.pow(lat / 0.21, 2));
     const subtropDry = -0.068 * Math.exp(-Math.pow((absLat - 0.45) / 0.19, 2));
     const stormTrack = 0.065 * Math.exp(-Math.pow((absLat - 0.92) / 0.26, 2));
@@ -185,7 +185,6 @@ async function renderCloudTilePng(
 
       if (combinedAlpha > 0.012) {
         const idx = (py * size + px) * 4;
-        // 严格还原 v3_2_2.html 柔和内部层次与轻微向阳面明暗（暗部冷蓝灰 206,218,232 → 亮部柔白 246,249,253）
         const sunTap = valueNoise3(
           (sx + 0.06) * 4.65 + 7.1,
           (sy + 0.05) * 5.05 - 2.3,
@@ -203,7 +202,138 @@ async function renderCloudTilePng(
     }
   }
 
-  ctx.putImageData(img, 0, 0);
+  return d;
+}
+
+// Web Worker 懒创建单例管理
+let cloudWorker: Worker | null = null;
+let workerUnavailable = false;
+let workerReqSeq = 0;
+let workerTaskCount = 0;
+let workerTotalMs = 0;
+const workerPending = new Map<
+  number,
+  {
+    resolve: (res: CloudWorkerResponse) => void;
+    reject: (err: unknown) => void;
+  }
+>();
+
+function getOrCreateCloudWorker(): Worker | null {
+  if (workerUnavailable || typeof Worker === 'undefined') {
+    return null;
+  }
+  if (cloudWorker) {
+    return cloudWorker;
+  }
+  try {
+    const w = new Worker(new URL('./cloudWorker.ts', import.meta.url), {
+      type: 'module',
+    });
+    w.onmessage = (event: MessageEvent<CloudWorkerResponse>) => {
+      const pending = workerPending.get(event.data.id);
+      if (!pending) return;
+      workerPending.delete(event.data.id);
+      workerTotalMs += event.data.elapsedMs;
+      pending.resolve(event.data);
+    };
+    w.onerror = () => {
+      // Worker 运行期异常时平滑降级到主线程分片渲染并释放
+      workerUnavailable = true;
+      const entries = Array.from(workerPending.values());
+      workerPending.clear();
+      for (const p of entries) {
+        p.reject(new Error('Cloud worker error'));
+      }
+      try {
+        w.terminate();
+      } catch {
+        // 忽略释放异常
+      }
+      if (cloudWorker === w) {
+        cloudWorker = null;
+      }
+    };
+    cloudWorker = w;
+    return w;
+  } catch {
+    workerUnavailable = true;
+    return null;
+  }
+}
+
+function terminateCloudWorker(): void {
+  if (cloudWorker) {
+    try {
+      cloudWorker.terminate();
+    } catch {
+      // 忽略释放异常
+    }
+    cloudWorker = null;
+  }
+  const entries = Array.from(workerPending.values());
+  workerPending.clear();
+  for (const p of entries) {
+    p.reject(new Error('Cloud worker terminated'));
+  }
+}
+
+async function computeCloudPixelsAsync(
+  z: number,
+  x: number,
+  y: number,
+  size: number,
+  profile: CloudQualityProfile
+): Promise<Uint8ClampedArray> {
+  const worker = getOrCreateCloudWorker();
+  if (worker) {
+    workerReqSeq += 1;
+    const id = workerReqSeq;
+    workerTaskCount += 1;
+    const req: CloudWorkerRequest = {
+      id,
+      z,
+      x,
+      y,
+      size,
+      octavesLarge: profile.octavesLarge,
+      octavesMid: profile.octavesMid,
+      octavesFine: profile.octavesFine,
+    };
+    try {
+      const res = await new Promise<CloudWorkerResponse>((resolve, reject) => {
+        workerPending.set(id, { resolve, reject });
+        worker.postMessage(req);
+      });
+      return new Uint8ClampedArray(res.rgbaBuffer);
+    } catch {
+      // 若单个 Worker 任务失败，透明回退主线程分片计算，确保云层不丢失
+    }
+  }
+  return computePixelsFallback(z, x, y, size, profile);
+}
+
+async function renderCloudTilePng(
+  z: number,
+  x: number,
+  y: number,
+  profile: CloudQualityProfile
+): Promise<ArrayBuffer> {
+  const size = z >= 3 ? profile.z3Size : profile.lowZSize;
+  const pixels = await computeCloudPixelsAsync(z, x, y, size, profile);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Cannot acquire 2D context for procedural clouds');
+  }
+
+  // 创建标准 ImageData 缓冲区，避免类型收窄冲突
+  const imgData = ctx.createImageData(size, size);
+  imgData.data.set(pixels);
+  ctx.putImageData(imgData, 0, 0);
 
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob(resolve, 'image/png')
@@ -216,6 +346,10 @@ async function renderCloudTilePng(
 
 const cloudTileCache = new Map<string, ArrayBuffer>();
 const cloudTileInflight = new Map<string, Promise<ArrayBuffer>>();
+let cloudCacheBytes = 0;
+let cloudCacheHits = 0;
+let cloudCacheMisses = 0;
+let cloudDedupedRequests = 0;
 let cachedProfile: CloudQualityProfile | null = null;
 let cloudsRegistered = false;
 let cloudsRefCount = 0;
@@ -229,29 +363,44 @@ function getProfile(): CloudQualityProfile {
   return cachedProfile;
 }
 
-async function generateOrGetCloudTile(
+/** 供统一调度器按 P3 优先级预生成单张云层瓦片（共享缓存与去重队列） */
+export async function generateOrGetCloudTile(
   z: number,
   x: number,
   y: number
-): Promise<ArrayBuffer> {
+): Promise<{ buffer: ArrayBuffer; cacheHit: boolean }> {
   const key = `${z}/${x}/${y}`;
   const cached = cloudTileCache.get(key);
   if (cached) {
+    cloudCacheHits += 1;
     cloudTileCache.delete(key);
     cloudTileCache.set(key, cached);
-    return cached;
+    return { buffer: cached, cacheHit: true };
   }
 
+  cloudCacheMisses += 1;
   let pending = cloudTileInflight.get(key);
-  if (!pending) {
+  if (pending) {
+    cloudDedupedRequests += 1;
+  } else {
     const profile = getProfile();
     pending = renderCloudTilePng(z, x, y, profile)
       .then((buf) => {
+        const old = cloudTileCache.get(key);
+        if (old) {
+          cloudCacheBytes -= old.byteLength;
+          cloudTileCache.delete(key);
+        }
         cloudTileCache.set(key, buf);
+        cloudCacheBytes += buf.byteLength;
         while (cloudTileCache.size > profile.cacheMaxEntries) {
-          const oldest = cloudTileCache.keys().next().value;
-          if (oldest !== undefined) cloudTileCache.delete(oldest);
-          else break;
+          const oldestKey = cloudTileCache.keys().next().value;
+          if (oldestKey === undefined) break;
+          const oldestBuf = cloudTileCache.get(oldestKey);
+          cloudTileCache.delete(oldestKey);
+          if (oldestBuf) {
+            cloudCacheBytes = Math.max(0, cloudCacheBytes - oldestBuf.byteLength);
+          }
         }
         return buf;
       })
@@ -261,7 +410,27 @@ async function generateOrGetCloudTile(
     cloudTileInflight.set(key, pending);
   }
 
-  return pending;
+  const buffer = await pending;
+  return { buffer, cacheHit: false };
+}
+
+export function isCloudTileCached(z: number, x: number, y: number): boolean {
+  return cloudTileCache.has(`${z}/${x}/${y}`);
+}
+
+export function getCloudProtocolStats(): CloudProtocolStats {
+  return {
+    workerActive: Boolean(cloudWorker),
+    workerFallbackUsed: workerUnavailable,
+    workerTaskCount,
+    workerTotalMs,
+    cacheEntryCount: cloudTileCache.size,
+    cacheTotalBytes: cloudCacheBytes,
+    cacheHits: cloudCacheHits,
+    cacheMisses: cloudCacheMisses,
+    dedupedRequests: cloudDedupedRequests,
+    inflightCount: cloudTileInflight.size,
+  };
 }
 
 async function handleCloudProtocol(
@@ -274,11 +443,11 @@ async function handleCloudProtocol(
   const z = Number.parseInt(match[1], 10);
   const x = Number.parseInt(match[2], 10);
   const y = Number.parseInt(match[3], 10);
-  const buffer = await generateOrGetCloudTile(z, x, y);
+  const { buffer } = await generateOrGetCloudTile(z, x, y);
   return { data: buffer.slice(0) };
 }
 
-/** 温和预生成 Z1–Z2 共 20 张全球基础云层瓦片（并发 2）并上报真实进度 */
+/** 兼容旧调用的温和预生成方法 */
 export async function warmCoverCloudTiles(
   signal?: AbortSignal,
   onProgress?: (done: number, total: number) => void
@@ -294,25 +463,10 @@ export async function warmCoverCloudTiles(
   }
   const total = coords.length;
   let done = 0;
-  const queue: Array<[number, number, number]> = [];
-  for (const item of coords) {
-    const key = `${item[0]}/${item[1]}/${item[2]}`;
-    if (cloudTileCache.has(key)) {
-      done += 1;
-    } else {
-      queue.push(item);
-    }
-  }
-  onProgress?.(done, total);
-
-  if (queue.length === 0) {
-    return;
-  }
-
   let cursor = 0;
   const workers = Array.from({ length: 2 }, async () => {
-    while (cursor < queue.length && !signal?.aborted) {
-      const [z, x, y] = queue[cursor];
+    while (cursor < coords.length && !signal?.aborted) {
+      const [z, x, y] = coords[cursor];
       cursor += 1;
       try {
         await generateOrGetCloudTile(z, x, y);
@@ -350,6 +504,8 @@ export function releaseCloudsProtocol(): void {
     cloudsRegistered = false;
     cloudTileCache.clear();
     cloudTileInflight.clear();
+    cloudCacheBytes = 0;
+    terminateCloudWorker();
   }
 }
 
@@ -362,5 +518,7 @@ if (import.meta.hot) {
     cloudsRefCount = 0;
     cloudTileCache.clear();
     cloudTileInflight.clear();
+    cloudCacheBytes = 0;
+    terminateCloudWorker();
   });
 }

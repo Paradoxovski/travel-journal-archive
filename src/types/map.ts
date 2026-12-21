@@ -105,4 +105,5 @@ export interface MapCanvasHandle {
   restoreSnapshot(snapshot: MapBrowsingSnapshot): boolean;
   prewarmAt(lng: number, lat: number): void;
   cancelPrewarm(): void;
+  scheduleLowPriorityImages(urls: readonly string[]): void;
 }

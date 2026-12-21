@@ -52,9 +52,24 @@ export interface InstantSatCacheStats {
   cacheMisses: number;
   evictions: number;
   dedupedRequests: number;
+  succeededRequests: number;
+  failedRequests: number;
+  cancelledRequests: number;
+  retriedRequests: number;
+  avgLatencyMs: number;
+  p50LatencyMs: number;
+  p95LatencyMs: number;
+  protectedKeyCount: number;
   isRegistered: boolean;
   refCount: number;
   localZ0Z2Enabled: boolean;
+}
+
+export interface FetchInstantSatOptions {
+  /** urgent = MapLibre 当前视口正常请求；preload = 后台预热请求 */
+  priority?: 'urgent' | 'preload';
+  /** 非取消瞬时错误的最大重试次数（默认 urgent=1, preload=1） */
+  maxRetries?: number;
 }
 
 interface WaiterEntry {
@@ -148,11 +163,17 @@ export class InstantSatProtocolManager {
 
   private readonly cache = new Map<string, ArrayBuffer>();
   private readonly inflight = new Map<string, InflightEntry>();
+  private protectedKeys = new Set<string>();
   private totalBytes = 0;
   private cacheHits = 0;
   private cacheMisses = 0;
   private evictions = 0;
   private dedupedRequests = 0;
+  private succeededRequests = 0;
+  private failedRequests = 0;
+  private cancelledRequests = 0;
+  private retriedRequests = 0;
+  private latencySamples: number[] = [];
   private registered = false;
   private refCount = 0;
 
@@ -236,7 +257,41 @@ export class InstantSatProtocolManager {
     this.totalBytes = 0;
   }
 
+  /** 更新当前视口受保护热瓦片键集合，防止后台预加载把用户正在查看的瓦片挤出缓存 */
+  setProtectedKeys(keys: Iterable<string>): void {
+    this.protectedKeys = new Set(keys);
+  }
+
+  /** 判断指定瓦片是否已命中内存缓存 */
+  hasCached(coord: TileCoord): boolean {
+    return this.cache.has(formatTileKey(coord));
+  }
+
+  private recordLatency(ms: number): void {
+    if (!Number.isFinite(ms) || ms < 0) return;
+    this.latencySamples.push(ms);
+    if (this.latencySamples.length > 240) {
+      this.latencySamples.shift();
+    }
+  }
+
+  private computePercentile(p: number): number {
+    if (this.latencySamples.length === 0) return 0;
+    const sorted = this.latencySamples.slice().sort((a, b) => a - b);
+    const idx = Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * p));
+    return Number(sorted[idx].toFixed(1));
+  }
+
   getStats(): InstantSatCacheStats {
+    const avgLatencyMs =
+      this.latencySamples.length > 0
+        ? Number(
+            (
+              this.latencySamples.reduce((sum, v) => sum + v, 0) /
+              this.latencySamples.length
+            ).toFixed(1)
+          )
+        : 0;
     return {
       entryCount: this.cache.size,
       totalBytes: this.totalBytes,
@@ -247,6 +302,14 @@ export class InstantSatProtocolManager {
       cacheMisses: this.cacheMisses,
       evictions: this.evictions,
       dedupedRequests: this.dedupedRequests,
+      succeededRequests: this.succeededRequests,
+      failedRequests: this.failedRequests,
+      cancelledRequests: this.cancelledRequests,
+      retriedRequests: this.retriedRequests,
+      avgLatencyMs,
+      p50LatencyMs: this.computePercentile(0.5),
+      p95LatencyMs: this.computePercentile(0.95),
+      protectedKeyCount: this.protectedKeys.size,
       isRegistered: this.registered,
       refCount: this.refCount,
       localZ0Z2Enabled: Boolean(this.localZ0Z2BasePath),
@@ -254,13 +317,18 @@ export class InstantSatProtocolManager {
   }
 
   /**
-   * 获取指定标准 XYZ 瓦片数据（供 MapLibre 协议回调与按需预热共享同一缓存和去重队列）
+   * 获取指定标准 XYZ 瓦片数据（供 MapLibre 协议回调与统一调度器共享同一缓存和去重队列）
    * 每次返回独立拷贝的 ArrayBuffer，防止 Worker transfer 导致缓存缓冲区失效
    */
-  fetchTile(coord: TileCoord, callerSignal?: AbortSignal): Promise<ArrayBuffer> {
+  fetchTile(
+    coord: TileCoord,
+    callerSignal?: AbortSignal,
+    options?: FetchInstantSatOptions
+  ): Promise<ArrayBuffer> {
     const key = formatTileKey(coord);
 
     if (callerSignal?.aborted) {
+      this.cancelledRequests += 1;
       return Promise.reject(createAbortError());
     }
 
@@ -279,7 +347,8 @@ export class InstantSatProtocolManager {
     if (entry) {
       this.dedupedRequests += 1;
     } else {
-      entry = this.createInflightEntry(key, coord);
+      const maxRetries = options?.maxRetries ?? (options?.priority === 'urgent' ? 1 : 1);
+      entry = this.createInflightEntry(key, coord, maxRetries);
     }
 
     const activeEntry = entry;
@@ -297,10 +366,12 @@ export class InstantSatProtocolManager {
           if (!activeEntry.waiters.delete(waiter)) {
             return;
           }
+          this.cancelledRequests += 1;
           reject(createAbortError());
 
-          // 关键隔离：仅当所有等待者均已取消时，才中止底层共享网络请求
-          if (activeEntry.waiters.size === 0) {
+          // 关键隔离：仅当所有等待者均已取消时才中止底层请求；
+          // 但对于 Z0–Z2 全球核心基础瓦片（体积小、复用率极高），允许完成入缓存以消除取消-重拉浪费
+          if (activeEntry.waiters.size === 0 && coord.z >= 3) {
             if (this.inflight.get(key) === activeEntry) {
               this.inflight.delete(key);
             }
@@ -406,30 +477,67 @@ export class InstantSatProtocolManager {
     abortController: AbortController
   ) => {
     const coord = parseInstantSatUrl(requestParameters.url);
-    const data = await this.fetchTile(coord, abortController?.signal);
+    const data = await this.fetchTile(coord, abortController?.signal, {
+      priority: 'urgent',
+      maxRetries: 1,
+    });
     return { data };
   };
 
-  private createInflightEntry(key: string, coord: TileCoord): InflightEntry {
+  private createInflightEntry(
+    key: string,
+    coord: TileCoord,
+    maxRetries = 1
+  ): InflightEntry {
     const upstreamController = new AbortController();
     const entry: InflightEntry = {
       upstreamController,
       waiters: new Set<WaiterEntry>(),
     };
     this.inflight.set(key, entry);
+    const startedAt =
+      typeof performance !== 'undefined' ? performance.now() : Date.now();
 
-    this.loadTileFromSource(coord, upstreamController.signal)
+    const attemptLoad = async (attempt: number): Promise<ArrayBuffer> => {
+      try {
+        return await this.loadTileFromSource(coord, upstreamController.signal);
+      } catch (err) {
+        const isAbort =
+          upstreamController.signal.aborted ||
+          (err instanceof Error && err.name === 'AbortError');
+        if (isAbort || attempt >= maxRetries) {
+          throw err;
+        }
+        this.retriedRequests += 1;
+        await new Promise<void>((resolve) =>
+          setTimeout(resolve, 220 * (attempt + 1))
+        );
+        if (upstreamController.signal.aborted) {
+          throw createAbortError();
+        }
+        return attemptLoad(attempt + 1);
+      }
+    };
+
+    attemptLoad(0)
       .then((buffer) => {
         if (this.inflight.get(key) === entry) {
           this.inflight.delete(key);
         }
 
-        // 只有在途任务尚未被全部取消时才写入缓存并通知等待者
-        if (upstreamController.signal.aborted || entry.waiters.size === 0) {
+        // 若为正常取消且所有等待者已撤出（Z3+），丢弃结果不入缓存；
+        // Z0–Z2 核心全球基础底图即便中途被单次取消，仍完成写入缓存供下次旋转秒开
+        if (upstreamController.signal.aborted) {
           return;
         }
-
+        const endedAt =
+          typeof performance !== 'undefined' ? performance.now() : Date.now();
+        this.recordLatency(endedAt - startedAt);
+        this.succeededRequests += 1;
         this.writeCache(key, buffer.slice(0));
+        if (entry.waiters.size === 0) {
+          return;
+        }
 
         const waiters = Array.from(entry.waiters);
         entry.waiters.clear();
@@ -441,6 +549,10 @@ export class InstantSatProtocolManager {
       .catch((error: unknown) => {
         if (this.inflight.get(key) === entry) {
           this.inflight.delete(key);
+        }
+
+        if (!upstreamController.signal.aborted) {
+          this.failedRequests += 1;
         }
 
         const waiters = Array.from(entry.waiters);
@@ -513,14 +625,23 @@ export class InstantSatProtocolManager {
     this.cache.set(key, buffer);
     this.totalBytes += byteLength;
 
-    // 严格遵守条目数上限与总字节预算上限，任一超限即按 FIFO 淘汰最早条目
+    // 严格遵守条目数上限与总字节预算上限，淘汰时优先跳过当前视口受保护热瓦片
     while (this.cache.size > this.maxEntries || this.totalBytes > this.maxBytes) {
-      const oldestKey = this.cache.keys().next().value;
-      if (oldestKey === undefined) {
+      let victimKey: string | undefined;
+      for (const candidateKey of this.cache.keys()) {
+        if (!this.protectedKeys.has(candidateKey)) {
+          victimKey = candidateKey;
+          break;
+        }
+      }
+      if (victimKey === undefined) {
+        victimKey = this.cache.keys().next().value;
+      }
+      if (victimKey === undefined) {
         break;
       }
-      const oldestBuffer = this.cache.get(oldestKey);
-      this.cache.delete(oldestKey);
+      const oldestBuffer = this.cache.get(victimKey);
+      this.cache.delete(victimKey);
       if (oldestBuffer) {
         this.totalBytes -= oldestBuffer.byteLength;
       }
@@ -570,9 +691,18 @@ export function isInstantSatProtocolRegistered(): boolean {
 
 export function fetchInstantSatTile(
   coord: TileCoord,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: FetchInstantSatOptions
 ): Promise<ArrayBuffer> {
-  return defaultInstantSatManager.fetchTile(coord, signal);
+  return defaultInstantSatManager.fetchTile(coord, signal, options);
+}
+
+export function isInstantSatTileCached(coord: TileCoord): boolean {
+  return defaultInstantSatManager.hasCached(coord);
+}
+
+export function setInstantSatProtectedKeys(keys: Iterable<string>): void {
+  defaultInstantSatManager.setProtectedKeys(keys);
 }
 
 export function getInstantSatCacheStats(): InstantSatCacheStats {

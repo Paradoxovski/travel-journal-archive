@@ -23,15 +23,26 @@ import {
 } from '../../types/snapshot';
 import {
   acquireCloudsProtocol,
+  generateOrGetCloudTile,
+  getCloudProtocolStats,
+  isCloudTileCached,
   releaseCloudsProtocol,
-  warmCoverCloudTiles,
 } from './cloudsProtocol';
 import type { ClusterMarkerItem } from './clusterEngine';
+import {
+  detectIsSlowNetwork,
+  GlobePreloadScheduler,
+} from './globePreloadScheduler';
 import { HemisphereDepthController } from './hemisphereDepth';
 import {
   acquireInstantSatProtocol,
+  fetchInstantSatTile,
+  formatTileKey,
+  getInstantSatCacheStats,
+  isInstantSatTileCached,
   releaseInstantSatProtocol,
-  warmInstantSatStartupTiles,
+  setInstantSatProtectedKeys,
+  type TileCoord,
 } from './instantSatProtocol';
 import {
   computeMarkerCollisionLayout,
@@ -59,10 +70,20 @@ import {
   TERRAIN_SOURCE_ID,
   HILLSHADE_SOURCE_ID,
 } from './terrainSupport';
-import { lngLatToTile, TilePrewarmController } from './tilePrewarm';
+import {
+  collectCoverVisibleTiles,
+  collectDirectionalLookaheadTiles,
+  collectGlobalLowZoomTiles,
+  collectPrewarmTiles,
+  TilePrewarmController,
+} from './tilePrewarm';
 
-/** 全局并行图片请求上限（对齐 v3_2_2.html 32 并发；5.24.2 .d.ts 核验为顶层函数） */
-const MAX_PARALLEL_IMAGE_REQUESTS = 32;
+/** 自适应全局并行图片请求上限（避免 32 过高并发造成服务器拥塞与排队抖动） */
+function computeMaxParallelImageRequests(): number {
+  if (detectIsSlowNetwork()) return 10;
+  if (typeof window !== 'undefined' && window.innerWidth <= 768) return 16;
+  return 24;
+}
 /** 像素比封顶（对齐 v3_2_2.html 1.75，高分屏下大幅减轻 GPU 填充率并杜绝卡顿） */
 const MAX_PIXEL_RATIO_DESKTOP = 1.75;
 const MAX_PIXEL_RATIO_MOBILE = 1.5;
@@ -140,8 +161,20 @@ export class MapController {
   private canvasEl: HTMLCanvasElement | null = null;
   private reducedMotionQuery: MediaQueryList | null = null;
   private readonly prewarmController = new TilePrewarmController();
+  private readonly preloadScheduler: GlobePreloadScheduler;
   private readonly markerManager: MarkerManager;
   private readonly hemisphereDepth: HemisphereDepthController;
+  private readonly bootAtMs =
+    typeof performance !== 'undefined' ? performance.now() : Date.now();
+  private mapInitMs: number | null = null;
+  private styleLoadedMs: number | null = null;
+  private coverReadyMs: number | null = null;
+  private firstExploreMs: number | null = null;
+  private contextLostCount = 0;
+  private terrainInitStarted = false;
+  private pendingLowPriorityImages: string[] = [];
+  private lastMoveCenter: [number, number] | null = null;
+  private diagTimerId: ReturnType<typeof setInterval> | null = null;
   private protocolAcquired = false;
   private cloudsProtocolAcquired = false;
   private destroyed = false;
@@ -235,9 +268,18 @@ export class MapController {
     }));
 
     if (!parallelRequestsConfigured) {
-      setMaxParallelImageRequests(MAX_PARALLEL_IMAGE_REQUESTS);
+      setMaxParallelImageRequests(computeMaxParallelImageRequests());
       parallelRequestsConfigured = true;
     }
+
+    this.preloadScheduler = new GlobePreloadScheduler({
+      onStatsChange: () => {
+        this.publishRuntimeDiag();
+      },
+    });
+    this.preloadScheduler.transitionTo(
+      this.isCoverMode ? 'COVER_LOADING' : 'EXPLORATION_PREPARING'
+    );
 
     acquireInstantSatProtocol();
     this.protocolAcquired = true;
@@ -340,6 +382,52 @@ export class MapController {
 
     this.emitCameraTelemetry();
     this.emitInteractionState();
+    this.mapInitMs = Math.round(
+      (typeof performance !== 'undefined' ? performance.now() : Date.now()) -
+        this.bootAtMs
+    );
+    this.publishRuntimeDiag();
+    // 定期同步轻量实时诊断快照（零模拟数据）
+    this.diagTimerId = setInterval(() => {
+      this.publishRuntimeDiag();
+    }, 1000);
+  }
+
+  /** 在现有 window.__GLOBE_RUNTIME_DIAG__ 约定上扩展真实运行时指标 */
+  private publishRuntimeDiag(): void {
+    if (typeof window === 'undefined' || this.destroyed) {
+      return;
+    }
+    const satStats = getInstantSatCacheStats();
+    const cloudStats = getCloudProtocolStats();
+    const schedStats = this.preloadScheduler.getStats();
+    const totalSatLookups = satStats.cacheHits + satStats.cacheMisses;
+    const hitRate =
+      totalSatLookups > 0
+        ? Number(((satStats.cacheHits / totalSatLookups) * 100).toFixed(1))
+        : 0;
+    const w = window as Window & {
+      __GLOBE_RUNTIME_DIAG__?: Record<string, unknown>;
+    };
+    w.__GLOBE_RUNTIME_DIAG__ = {
+      ...(w.__GLOBE_RUNTIME_DIAG__ ?? {}),
+      phase: schedStats.phase,
+      timings: {
+        mapInitMs: this.mapInitMs,
+        styleLoadedMs: this.styleLoadedMs,
+        coverReadyMs: this.coverReadyMs,
+        firstExploreMs: this.firstExploreMs,
+      },
+      contextLostCount: this.contextLostCount,
+      terrainAvailable: this.terrainAvailable,
+      cloudsAvailable: this.cloudsAvailable,
+      scheduler: schedStats,
+      satellite: {
+        ...satStats,
+        cacheHitRatePct: hitRate,
+      },
+      clouds: cloudStats,
+    };
   }
 
   getInteractionState(): MapInteractionState {
@@ -389,6 +477,10 @@ export class MapController {
       return;
     }
     this.styleLoaded = true;
+    this.styleLoadedMs = Math.round(
+      (typeof performance !== 'undefined' ? performance.now() : Date.now()) -
+        this.bootAtMs
+    );
     if (this.pendingSnapshot) {
       const snap = this.pendingSnapshot;
       this.pendingSnapshot = null;
@@ -410,134 +502,272 @@ export class MapController {
       this.syncAutoRotateLoop();
     }
     this.markReady();
-    void this.initTerrainNonBlocking();
-    // 启动真实前置预加载管线（Z0–Z2 全球 21 张 + 封面/探索中心 Z3–Z4 + 云层 Z1–Z2 + 首帧 idle 校验）
+    // 严格遵守优先级红线：封面阶段零 DEM 探测请求，仅在真正进入探索态后按 P4 延后挂载
+    if (!this.isCoverMode) {
+      this.scheduleDeferredTerrainInit();
+    }
+    // 启动智能分级预加载管线（P0 封面核心 → P2 探索预热 & P3 Web Worker 云层/全球低层级）
     this.startStartupPreload();
   };
 
-  /** 构建首屏封面与默认探索中心的高优先级预加载瓦片列表（去重且严格控制规模） */
-  private collectStartupExtraSatTiles() {
-    const coords = [];
-    const seen = new Set<string>();
-    const addSquare = (lng: number, lat: number, z: number, radius: number) => {
-      const n = 1 << z;
-      const center = lngLatToTile(lng, lat, z);
-      for (let dx = -radius; dx <= radius; dx += 1) {
-        for (let dy = -radius; dy <= radius; dy += 1) {
-          const x = (((center.x + dx) % n) + n) % n;
-          const y = center.y + dy;
-          if (y < 0 || y >= n) continue;
-          const key = `${z}/${x}/${y}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          coords.push({ z, x, y });
-        }
-      }
-    };
-
-    // 封面主视角 [96, 26]：Z3 周围 3x3 (9张) + Z4 中心 2x2 近似 (1张中心及相邻)
-    addSquare(COVER_GLOBE_VIEW.center[0], COVER_GLOBE_VIEW.center[1], 3, 1);
-    const coverZ4 = lngLatToTile(COVER_GLOBE_VIEW.center[0], COVER_GLOBE_VIEW.center[1], 4);
-    for (const [dx, dy] of [
-      [0, 0],
-      [1, 0],
-      [0, 1],
-      [1, 1],
-    ]) {
-      const n = 1 << 4;
-      const x = (((coverZ4.x + dx) % n) + n) % n;
-      const y = Math.max(0, Math.min(n - 1, coverZ4.y + dy));
-      const key = `4/${x}/${y}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        coords.push({ z: 4, x, y });
-      }
+  /** 将指定卫星瓦片列表按优先级提交给统一预加载调度器 */
+  private enqueueSatTiles(
+    coords: readonly TileCoord[],
+    ownerPage: 'cover' | 'exploration' | 'global',
+    priority: 0 | 1 | 2 | 3
+  ): void {
+    for (const coord of coords) {
+      const key = `sat:${formatTileKey(coord)}`;
+      this.preloadScheduler.enqueue({
+        resourceKey: key,
+        resourceType: 'sat-tile',
+        ownerPage,
+        priority,
+        taskCategory: 'network',
+        estimatedBytes: coord.z <= 2 ? 18 * 1024 : 26 * 1024,
+        maxRetries: 1,
+        execute: async (signal) => {
+          const hit = isInstantSatTileCached(coord);
+          const buf = await fetchInstantSatTile(coord, signal, {
+            priority: priority <= 1 ? 'urgent' : 'preload',
+            maxRetries: 1,
+          });
+          return { cacheHit: hit, bytes: buf.byteLength };
+        },
+      });
     }
-
-    // 默认探索中心 [104, 32]：补充东侧日本/东亚方向 Z3 瓦片，确保进入档案馆瞬间清晰
-    addSquare(DEFAULT_GLOBE_VIEW.center[0], DEFAULT_GLOBE_VIEW.center[1], 3, 1);
-    return coords;
   }
 
+  /** 将 Z1–Z2 云层瓦片提交给独立 Web Worker 后台 CPU 调度通道（零主线程 FBM 阻塞） */
+  private enqueueCloudTiles(priority: 2 | 3 | 4 = 3): void {
+    if (!this.cloudsAvailable) {
+      return;
+    }
+    const maxZoom = 2;
+    for (let z = 1; z <= maxZoom; z += 1) {
+      const n = 1 << z;
+      for (let x = 0; x < n; x += 1) {
+        for (let y = 0; y < n; y += 1) {
+          const key = `cloud:${z}/${x}/${y}`;
+          this.preloadScheduler.enqueue({
+            resourceKey: key,
+            resourceType: 'cloud-tile',
+            ownerPage: 'cover',
+            priority,
+            taskCategory: 'cpu',
+            estimatedBytes: 22 * 1024,
+            maxRetries: 0,
+            execute: async () => {
+              const hit = isCloudTileCached(z, x, y);
+              const { buffer } = await generateOrGetCloudTile(z, x, y);
+              return { cacheHit: hit, bytes: buffer.byteLength };
+            },
+          });
+        }
+      }
+    }
+  }
+
+  /** 刷新当前视口受保护热瓦片集合（含低一级父瓦片回退键），防止淘汰正在显示的影像 */
+  private refreshProtectedViewportKeys(): void {
+    if (!this.map) return;
+    const c = this.map.getCenter();
+    const z = Math.max(0, Math.min(8, Math.round(this.map.getZoom())));
+    const keys = new Set<string>();
+    const currentTiles = collectPrewarmTiles(c.lng, c.lat, {
+      zooms: [z],
+      radius: 2,
+      minZoom: 0,
+      maxTiles: 25,
+    });
+    for (const t of currentTiles) keys.add(formatTileKey(t));
+    if (z > 0) {
+      const parentTiles = collectPrewarmTiles(c.lng, c.lat, {
+        zooms: [z - 1],
+        radius: 1,
+        minZoom: 0,
+        maxTiles: 9,
+      });
+      for (const t of parentTiles) keys.add(formatTileKey(t));
+    }
+    // 始终保护全球 Z0–Z1 基础底图（共 5 张）
+    for (const base of collectGlobalLowZoomTiles(1)) {
+      keys.add(formatTileKey(base));
+    }
+    setInstantSatProtectedKeys(keys);
+  }
+
+  /** 分阶段启动预加载：阶段 A 仅保封面 P0，完成后再于动画期/空闲期开启 P2/P3/P5 */
   private startStartupPreload(): void {
     if (this.destroyed || this.hasStartedPreload) {
       return;
     }
     this.hasStartedPreload = true;
-    this.baseWarmAbortController?.abort();
-    const controller = new AbortController();
-    this.baseWarmAbortController = controller;
+    const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
 
-    const extraSatCoords = this.collectStartupExtraSatTiles();
-    let satDone = 0;
-    let satTotal = 21 + extraSatCoords.length;
-    let cloudDone = 0;
-    let cloudTotal = this.cloudsAvailable ? 20 : 0;
+    this.refreshProtectedViewportKeys();
 
-    const report = (stage?: string) => {
-      if (this.destroyed) return;
-      const total = Math.max(1, satTotal + cloudTotal);
-      const ratio = Math.max(0, Math.min(1, (satDone + cloudDone) / total));
-      const pct = Math.round(26 + ratio * 66);
-      this.callbacks.onPreloadProgress?.({
-        progress: pct,
-        stage:
-          stage ??
-          `正在预加载全球底图与球面云层（${satDone + cloudDone}/${total}）…`,
-        ready: false,
-      });
-    };
+    // 阶段 A：仅提交封面核心可见卫星瓦片（P0 = Z2 回退 + Z3 核心，严格不掺杂云层/探索/DEM）
+    const coverPlan = collectCoverVisibleTiles(
+      COVER_GLOBE_VIEW.center[0],
+      COVER_GLOBE_VIEW.center[1],
+      isMobile
+    );
+    const p0Coords = this.isCoverMode
+      ? [...coverPlan.fallbackZ2, ...coverPlan.coreZ3]
+      : collectPrewarmTiles(DEFAULT_GLOBE_VIEW.center[0], DEFAULT_GLOBE_VIEW.center[1], {
+          zooms: [2, 3],
+          radius: 1,
+          minZoom: 0,
+          maxTiles: 16,
+        });
 
-    report('正在预加载全球卫星瓦片与球面云层…');
-
-    const satTask = warmInstantSatStartupTiles(
-      extraSatCoords,
-      (done, total) => {
-        satDone = done;
-        satTotal = total;
-        report();
-      },
-      controller.signal
+    this.enqueueSatTiles(
+      p0Coords,
+      this.isCoverMode ? 'cover' : 'exploration',
+      0
     );
 
-    const cloudTask = this.cloudsAvailable
-      ? warmCoverCloudTiles(controller.signal, (done, total) => {
-          cloudDone = done;
-          cloudTotal = total;
-          report();
-        })
-      : Promise.resolve();
-
-    void Promise.all([satTask, cloudTask]).then(() => {
-      if (this.destroyed || controller.signal.aborted) {
-        return;
-      }
-      this.callbacks.onPreloadProgress?.({
-        progress: 94,
-        stage: '正在完成地球首帧合成渲染…',
-        ready: false,
-      });
-
-      let finished = false;
-      const finalize = () => {
-        if (finished || this.destroyed) return;
-        finished = true;
-        if (this.preloadIdleTimerId !== null) {
-          clearTimeout(this.preloadIdleTimerId);
-          this.preloadIdleTimerId = null;
-        }
-        this.callbacks.onPreloadProgress?.({
-          progress: 100,
-          stage: '卫星底图与球面云层预渲染完成',
-          ready: true,
-        });
-      };
-
-      if (this.map && !this.map.isMoving()) {
-        this.map.once('idle', finalize);
-      }
-      this.preloadIdleTimerId = setTimeout(finalize, 680);
+    this.callbacks.onPreloadProgress?.({
+      progress: 24,
+      stage: '正在优先加载封面地球卫星影像…',
+      ready: false,
     });
+
+    const owner = this.isCoverMode ? 'cover' : 'exploration';
+    void this.preloadScheduler
+      .waitForBucket(
+        owner,
+        0,
+        (done, total) => {
+          if (this.destroyed) return;
+          const ratio = total > 0 ? done / total : 1;
+          const pct = Math.round(24 + ratio * 66);
+          this.callbacks.onPreloadProgress?.({
+            progress: Math.min(92, pct),
+            stage: `正在加载首屏卫星影像（${done}/${total}）…`,
+            ready: false,
+          });
+        },
+        2400
+      )
+      .then(() => {
+        if (this.destroyed) return;
+        this.finalizeCoverAndScheduleBackground(coverPlan.detailZ4);
+      });
+  }
+
+  /** 阶段 B：封面核心已就绪 → 立刻开放可交互，再温和利用动画/空闲时间预热 P2/P3/P5 */
+  private finalizeCoverAndScheduleBackground(coverDetailZ4: readonly TileCoord[]): void {
+    if (this.destroyed) return;
+
+    const markCoverDone = () => {
+      if (this.destroyed || this.coverReadyMs !== null) return;
+      this.coverReadyMs = Math.round(
+        (typeof performance !== 'undefined' ? performance.now() : Date.now()) -
+          this.bootAtMs
+      );
+      this.preloadScheduler.transitionTo(
+        this.isCoverMode ? 'INTRO_ANIMATING' : 'EXPLORATION_ACTIVE'
+      );
+      this.callbacks.onPreloadProgress?.({
+        progress: 100,
+        stage: '封面地球已就绪，正在后台准备探索地图…',
+        ready: true,
+      });
+      this.publishRuntimeDiag();
+
+      // P1：补足封面细节 Z4 边缘瓦片
+      if (this.isCoverMode) {
+        this.enqueueSatTiles(coverDetailZ4, 'cover', 1);
+      }
+
+      // P2：利用封面进场动画与停留窗口，提前温和预热探索初始视角（DEFAULT_GLOBE_VIEW）卫星瓦片
+      const exploreCore = collectPrewarmTiles(
+        DEFAULT_GLOBE_VIEW.center[0],
+        DEFAULT_GLOBE_VIEW.center[1],
+        {
+          zooms: [3],
+          radius: 1,
+          minZoom: 0,
+          maxTiles: 9,
+        }
+      );
+      this.enqueueSatTiles(exploreCore, 'exploration', 2);
+
+      // P3：通过独立 Web Worker 后台预生成 Z1–Z2 云层（零主线程阻塞）+ 全球 Z0–Z2 兜底影像（21 张）
+      this.enqueueCloudTiles(3);
+      this.enqueueSatTiles(collectGlobalLowZoomTiles(2), 'global', 3);
+
+      // P5：如果有延后登记的画廊照片 URL，在封面就绪后空闲期温和预解码
+      this.flushLowPriorityImages();
+    };
+
+    if (this.map && !this.map.isMoving()) {
+      this.map.once('idle', markCoverDone);
+    }
+    this.preloadIdleTimerId = setTimeout(markCoverDone, 480);
+  }
+
+  /** P4：仅在进入探索态后才延后探测并挂载 DEM/Hillshade，确保封面阶段零 DEM 请求 */
+  private scheduleDeferredTerrainInit(): void {
+    if (this.destroyed || this.terrainInitStarted || this.projection !== 'globe') {
+      return;
+    }
+    this.terrainInitStarted = true;
+    this.preloadScheduler.enqueue({
+      resourceKey: 'dem:aws-terrarium-probe',
+      resourceType: 'dem-probe',
+      ownerPage: 'exploration',
+      priority: 4,
+      taskCategory: 'network',
+      estimatedBytes: 96 * 1024,
+      maxRetries: 0,
+      execute: async () => {
+        await this.initTerrainNonBlocking();
+      },
+    });
+  }
+
+  /** P5：供页面登记非首屏画廊照片预解码任务，严禁抢占封面首屏卫星带宽 */
+  scheduleLowPriorityImages(urls: readonly string[]): void {
+    if (this.destroyed || urls.length === 0) {
+      return;
+    }
+    for (const url of urls) {
+      if (url && !this.pendingLowPriorityImages.includes(url)) {
+        this.pendingLowPriorityImages.push(url);
+      }
+    }
+    if (this.coverReadyMs !== null) {
+      this.flushLowPriorityImages();
+    }
+  }
+
+  private flushLowPriorityImages(): void {
+    if (this.destroyed || this.pendingLowPriorityImages.length === 0) {
+      return;
+    }
+    const urls = this.pendingLowPriorityImages.splice(0, 6);
+    for (const url of urls) {
+      this.preloadScheduler.enqueue({
+        resourceKey: `img:${url}`,
+        resourceType: 'image',
+        ownerPage: 'exploration',
+        priority: 5,
+        taskCategory: 'network',
+        estimatedBytes: 120 * 1024,
+        maxRetries: 0,
+        execute: () =>
+          new Promise<void>((resolve) => {
+            const img = new Image();
+            img.decoding = 'async';
+            img.onload = () => resolve();
+            img.onerror = () => resolve();
+            img.src = url;
+          }),
+      });
+    }
   }
 
   /** 非阻塞初始化公开 DEM 与山体阴影，失败时静默降级不影响地球交互 */
@@ -580,6 +810,15 @@ export class MapController {
       return;
     }
     this.containerEl.classList.add('tja-is-dragging');
+    // 交互让位红线：开始拖动/缩放时立刻暂停低优先级后台预加载，把全部网络与 CPU 让给当前视口
+    if (this.map) {
+      const c = this.map.getCenter();
+      this.lastMoveCenter = [c.lng, c.lat];
+    }
+    this.preloadScheduler.setInteracting(true);
+    if (this.isCoverMode) {
+      this.preloadScheduler.transitionTo('COVER_INTERACTING');
+    }
   };
 
   private readonly handleMapMove = (): void => {
@@ -597,6 +836,36 @@ export class MapController {
     this.containerEl.classList.remove('tja-is-dragging');
     this.hemisphereDepth.updateNow();
     this.scheduleCollisionLayout();
+    this.refreshProtectedViewportKeys();
+
+    // 按实际拖动方向动态预热即将进入视野的少量 P1 瓦片，随后平滑恢复后台队列
+    if (this.map && this.lastMoveCenter) {
+      const c = this.map.getCenter();
+      let dLng = c.lng - this.lastMoveCenter[0];
+      if (dLng > 180) dLng -= 360;
+      if (dLng < -180) dLng += 360;
+      const dLat = c.lat - this.lastMoveCenter[1];
+      if (Math.hypot(dLng, dLat) >= 2.5) {
+        const ahead = collectDirectionalLookaheadTiles(
+          c.lng,
+          c.lat,
+          dLng,
+          dLat,
+          this.map.getZoom(),
+          6
+        );
+        this.enqueueSatTiles(
+          ahead,
+          this.isCoverMode ? 'cover' : 'exploration',
+          1
+        );
+      }
+      this.lastMoveCenter = [c.lng, c.lat];
+    }
+    this.preloadScheduler.setInteracting(false);
+    if (this.isCoverMode && this.coverReadyMs !== null) {
+      this.preloadScheduler.transitionTo('COVER_READY');
+    }
   };
 
   private readonly handleMapZoomEnd = (): void => {
@@ -887,6 +1156,8 @@ export class MapController {
     if (this.destroyed) {
       return;
     }
+    this.contextLostCount += 1;
+    this.publishRuntimeDiag();
     this.clearCameraAnimationListener();
     this.isCameraAnimating = false;
     this.stopAutoRotateLoop();
@@ -1115,9 +1386,19 @@ export class MapController {
     if (isCover) {
       this.map.scrollZoom.disable();
       this.map.doubleClickZoom.disable();
+      this.preloadScheduler.transitionTo('COVER_READY');
     } else {
       this.map.scrollZoom.enable();
       this.map.doubleClickZoom.enable();
+      if (this.firstExploreMs === null) {
+        this.firstExploreMs = Math.round(
+          (typeof performance !== 'undefined' ? performance.now() : Date.now()) -
+            this.bootAtMs
+        );
+      }
+      // 切换进入探索态：立刻提权探索资源并按 P4 延后启动 DEM 探测
+      this.preloadScheduler.transitionTo('EXPLORATION_ACTIVE');
+      this.scheduleDeferredTerrainInit();
     }
     this.applyHybridVisibilityToMap();
     this.applyCloudsVisibilityToMap();
@@ -1135,6 +1416,9 @@ export class MapController {
     if (active) {
       this.stopAutoRotateLoop();
     } else {
+      if (this.isCoverMode && this.coverReadyMs !== null) {
+        this.preloadScheduler.transitionTo('COVER_READY');
+      }
       this.syncAutoRotateLoop();
     }
   }
@@ -1599,6 +1883,11 @@ export class MapController {
       clearTimeout(this.preloadIdleTimerId);
       this.preloadIdleTimerId = null;
     }
+    if (this.diagTimerId !== null) {
+      clearInterval(this.diagTimerId);
+      this.diagTimerId = null;
+    }
+    this.preloadScheduler.destroy();
     this.prewarmController.destroy();
     this.hemisphereDepth.destroy();
     this.markerManager.destroy();
