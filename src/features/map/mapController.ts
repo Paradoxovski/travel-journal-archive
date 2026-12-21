@@ -12,6 +12,7 @@ import type {
   MapCameraView,
   MapInteractionState,
   MapLifecycleStatus,
+  MapPreloadProgress,
   MapProjectionType,
   MapTileErrorInfo,
   ScreenObstacleRect,
@@ -26,12 +27,11 @@ import {
   warmCoverCloudTiles,
 } from './cloudsProtocol';
 import type { ClusterMarkerItem } from './clusterEngine';
-import { GlobeSunlightOverlay } from './globeSunlight';
 import { HemisphereDepthController } from './hemisphereDepth';
 import {
   acquireInstantSatProtocol,
   releaseInstantSatProtocol,
-  warmInstantSatGlobalBaseTiles,
+  warmInstantSatStartupTiles,
 } from './instantSatProtocol';
 import {
   computeMarkerCollisionLayout,
@@ -59,7 +59,7 @@ import {
   TERRAIN_SOURCE_ID,
   HILLSHADE_SOURCE_ID,
 } from './terrainSupport';
-import { TilePrewarmController } from './tilePrewarm';
+import { lngLatToTile, TilePrewarmController } from './tilePrewarm';
 
 /** 全局并行图片请求上限（对齐 v3_2_2.html 32 并发；5.24.2 .d.ts 核验为顶层函数） */
 const MAX_PARALLEL_IMAGE_REQUESTS = 32;
@@ -79,6 +79,7 @@ export interface MapControllerCallbacks {
   onInteractionStateChange?: (state: MapInteractionState) => void;
   onLocationSelect?: (location: LocationMapCard | null) => void;
   onCameraTelemetry?: (telemetry: MapCameraTelemetry) => void;
+  onPreloadProgress?: (progress: MapPreloadProgress) => void;
   onCoverGlobeClick?: (lnglat: [number, number]) => void;
   onRequestReturnToCover?: () => void;
 }
@@ -88,6 +89,8 @@ export interface MapControllerOptions extends MapControllerCallbacks {
   initialSnapshot?: MapBrowsingSnapshot | null;
   /** 是否以封面态初始化（锁定滚轮缩放、可自由拖拽旋转） */
   initialCoverMode?: boolean;
+  /** 开场预加载幕布是否仍在显示（期间暂停自转以优先完成首屏瓦片预渲染） */
+  initialIntroActive?: boolean;
 }
 
 function readReducedMotionPreference(): boolean {
@@ -138,17 +141,22 @@ export class MapController {
   private readonly prewarmController = new TilePrewarmController();
   private readonly markerManager: MarkerManager;
   private readonly hemisphereDepth: HemisphereDepthController;
-  private sunlightOverlay: GlobeSunlightOverlay | null = null;
   private protocolAcquired = false;
   private cloudsProtocolAcquired = false;
   private destroyed = false;
   private styleLoaded = false;
   private hasEmittedReady = false;
+  private hasStartedPreload = false;
+  private introActive = false;
+  private preloadIdleTimerId: ReturnType<typeof setTimeout> | null = null;
   private readonly callbacks: MapControllerCallbacks;
 
   private projection: MapProjectionType = 'globe';
   private reducedMotion = readReducedMotionPreference();
   private isAutoRotateEnabled = !this.reducedMotion;
+  private savedGlobePitch = DEFAULT_GLOBE_VIEW.pitch;
+  private savedGlobeBearing = DEFAULT_GLOBE_VIEW.bearing;
+  private savedGlobeAutoRotate = !this.reducedMotion;
   private isCoverMode = false;
   private showPhotos = true;
   private showHybridLayer = true;
@@ -170,10 +178,21 @@ export class MapController {
   private pointerDownPos: { x: number; y: number } | null = null;
 
   constructor(container: HTMLElement, options: MapControllerOptions = {}) {
-    const { initialSnapshot, initialCoverMode = false, ...callbacks } = options;
+    const {
+      initialSnapshot,
+      initialCoverMode = false,
+      initialIntroActive = false,
+      ...callbacks
+    } = options;
     this.containerEl = container;
     this.callbacks = callbacks;
+    this.introActive = initialIntroActive;
     this.callbacks.onStatusChange?.('initializing');
+    this.callbacks.onPreloadProgress?.({
+      progress: 12,
+      stage: '正在初始化 WebGL 3D 卫星引擎…',
+      ready: false,
+    });
 
     const validInitialSnapshot =
       initialSnapshot && isValidMapBrowsingSnapshot(initialSnapshot)
@@ -275,7 +294,6 @@ export class MapController {
 
     this.map = map;
     this.canvasEl = map.getCanvas();
-    this.sunlightOverlay = new GlobeSunlightOverlay(this.canvasEl);
 
     if (this.isCoverMode) {
       // 原生设置顶部大 padding 让巨大地球从屏幕下方升起，保证坐标系与拖拽/准星 100% 精准
@@ -283,6 +301,7 @@ export class MapController {
       map.scrollZoom.disable();
       map.doubleClickZoom.disable();
     }
+    this.syncDragRotateCapability();
 
     map.on('style.load', this.handleStyleLoad);
     map.on('load', this.handleMapLoad);
@@ -391,23 +410,133 @@ export class MapController {
     }
     this.markReady();
     void this.initTerrainNonBlocking();
-    // 温和暖热 Z0–Z2 全球底图与封面基础云层（走共享去重缓存，消除黑洞并立刻展现写实大气云带）
-    this.warmGlobalBaseTiles();
-    this.sunlightOverlay?.updateNow(this.map, this.projection === 'globe');
+    // 启动真实前置预加载管线（Z0–Z2 全球 21 张 + 封面/探索中心 Z3–Z4 + 云层 Z1–Z2 + 首帧 idle 校验）
+    this.startStartupPreload();
   };
 
-  private warmGlobalBaseTiles(): void {
-    // 温和预热全球 Z0–Z2 低层级小瓦片（共 21 张，走共享去重缓存与受控并发），彻底消除旋转时的矩形黑洞
-    if (this.destroyed) {
+  /** 构建首屏封面与默认探索中心的高优先级预加载瓦片列表（去重且严格控制规模） */
+  private collectStartupExtraSatTiles() {
+    const coords = [];
+    const seen = new Set<string>();
+    const addSquare = (lng: number, lat: number, z: number, radius: number) => {
+      const n = 1 << z;
+      const center = lngLatToTile(lng, lat, z);
+      for (let dx = -radius; dx <= radius; dx += 1) {
+        for (let dy = -radius; dy <= radius; dy += 1) {
+          const x = (((center.x + dx) % n) + n) % n;
+          const y = center.y + dy;
+          if (y < 0 || y >= n) continue;
+          const key = `${z}/${x}/${y}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          coords.push({ z, x, y });
+        }
+      }
+    };
+
+    // 封面主视角 [96, 26]：Z3 周围 3x3 (9张) + Z4 中心 2x2 近似 (1张中心及相邻)
+    addSquare(COVER_GLOBE_VIEW.center[0], COVER_GLOBE_VIEW.center[1], 3, 1);
+    const coverZ4 = lngLatToTile(COVER_GLOBE_VIEW.center[0], COVER_GLOBE_VIEW.center[1], 4);
+    for (const [dx, dy] of [
+      [0, 0],
+      [1, 0],
+      [0, 1],
+      [1, 1],
+    ]) {
+      const n = 1 << 4;
+      const x = (((coverZ4.x + dx) % n) + n) % n;
+      const y = Math.max(0, Math.min(n - 1, coverZ4.y + dy));
+      const key = `4/${x}/${y}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        coords.push({ z: 4, x, y });
+      }
+    }
+
+    // 默认探索中心 [104, 32]：补充东侧日本/东亚方向 Z3 瓦片，确保进入档案馆瞬间清晰
+    addSquare(DEFAULT_GLOBE_VIEW.center[0], DEFAULT_GLOBE_VIEW.center[1], 3, 1);
+    return coords;
+  }
+
+  private startStartupPreload(): void {
+    if (this.destroyed || this.hasStartedPreload) {
       return;
     }
+    this.hasStartedPreload = true;
     this.baseWarmAbortController?.abort();
     const controller = new AbortController();
     this.baseWarmAbortController = controller;
-    void warmInstantSatGlobalBaseTiles(controller.signal);
-    if (this.cloudsAvailable) {
-      void warmCoverCloudTiles(controller.signal);
-    }
+
+    const extraSatCoords = this.collectStartupExtraSatTiles();
+    let satDone = 0;
+    let satTotal = 21 + extraSatCoords.length;
+    let cloudDone = 0;
+    let cloudTotal = this.cloudsAvailable ? 20 : 0;
+
+    const report = (stage?: string) => {
+      if (this.destroyed) return;
+      const total = Math.max(1, satTotal + cloudTotal);
+      const ratio = Math.max(0, Math.min(1, (satDone + cloudDone) / total));
+      const pct = Math.round(26 + ratio * 66);
+      this.callbacks.onPreloadProgress?.({
+        progress: pct,
+        stage:
+          stage ??
+          `正在预加载全球底图与球面云层（${satDone + cloudDone}/${total}）…`,
+        ready: false,
+      });
+    };
+
+    report('正在预加载全球卫星瓦片与球面云层…');
+
+    const satTask = warmInstantSatStartupTiles(
+      extraSatCoords,
+      (done, total) => {
+        satDone = done;
+        satTotal = total;
+        report();
+      },
+      controller.signal
+    );
+
+    const cloudTask = this.cloudsAvailable
+      ? warmCoverCloudTiles(controller.signal, (done, total) => {
+          cloudDone = done;
+          cloudTotal = total;
+          report();
+        })
+      : Promise.resolve();
+
+    void Promise.all([satTask, cloudTask]).then(() => {
+      if (this.destroyed || controller.signal.aborted) {
+        return;
+      }
+      this.callbacks.onPreloadProgress?.({
+        progress: 94,
+        stage: '正在完成地球首帧合成渲染…',
+        ready: false,
+      });
+
+      let finished = false;
+      const finalize = () => {
+        if (finished || this.destroyed) return;
+        finished = true;
+        if (this.preloadIdleTimerId !== null) {
+          clearTimeout(this.preloadIdleTimerId);
+          this.preloadIdleTimerId = null;
+        }
+        this.callbacks.onPreloadProgress?.({
+          progress: 100,
+          stage: '卫星底图与球面云层预渲染完成',
+          ready: true,
+        });
+      };
+
+      if (this.map && !this.map.isMoving()) {
+        this.map.once('idle', finalize);
+      }
+      this.preloadIdleTimerId = setTimeout(finalize, 680);
+    });
   }
 
   /** 非阻塞初始化公开 DEM 与山体阴影，失败时静默降级不影响地球交互 */
@@ -439,7 +568,8 @@ export class MapController {
     }
     syncTerrainState(this.map, {
       available: this.terrainAvailable,
-      enabled: this.showTerrainLayer && !this.isCoverMode,
+      enabled:
+        this.showTerrainLayer && !this.isCoverMode && this.projection === 'globe',
       zoom: this.map.getZoom(),
     });
   }
@@ -457,7 +587,6 @@ export class MapController {
     }
     this.emitCameraTelemetry();
     this.hemisphereDepth.scheduleUpdate();
-    this.sunlightOverlay?.scheduleUpdate(this.map, this.projection === 'globe');
   };
 
   private readonly handleMapMoveEnd = (): void => {
@@ -466,7 +595,6 @@ export class MapController {
     }
     this.containerEl.classList.remove('tja-is-dragging');
     this.hemisphereDepth.updateNow();
-    this.sunlightOverlay?.updateNow(this.map, this.projection === 'globe');
     this.scheduleCollisionLayout();
   };
 
@@ -582,6 +710,7 @@ export class MapController {
         center: [location.lng, location.lat],
         zoom: targetZoom,
         pitch: this.projection === 'globe' ? 32 : 0,
+        bearing: this.projection === 'globe' ? this.map.getBearing() : 0,
       },
       680
     );
@@ -602,6 +731,7 @@ export class MapController {
         center: cluster.lnglat,
         zoom: targetZoom,
         pitch: this.projection === 'globe' ? 30 : 0,
+        bearing: this.projection === 'globe' ? this.map.getBearing() : 0,
       },
       650
     );
@@ -796,9 +926,22 @@ export class MapController {
           this.map.setPadding(pose.padding);
         }
         this.scheduleCollisionLayout();
-        this.sunlightOverlay?.updateNow(this.map, this.projection === 'globe');
       }
     });
+  }
+
+  /** 根据当前投影安全启用或禁用拖拽旋转与双指俯仰手势（2D 平面严格保持正北俯视） */
+  private syncDragRotateCapability(): void {
+    if (this.destroyed || !this.map) {
+      return;
+    }
+    if (this.projection === 'globe') {
+      this.map.dragRotate.enable();
+      this.map.touchPitch.enable();
+    } else {
+      this.map.dragRotate.disable();
+      this.map.touchPitch.disable();
+    }
   }
 
   private applyProjectionToMap(): void {
@@ -810,7 +953,7 @@ export class MapController {
       this.map.setSky(GLOBE_SKY_SPEC);
       this.map.setLight(GLOBE_LIGHT_SPEC);
     }
-    this.sunlightOverlay?.updateNow(this.map, this.projection === 'globe');
+    this.syncDragRotateCapability();
   }
 
   private applyHybridVisibilityToMap(): void {
@@ -887,7 +1030,12 @@ export class MapController {
     }
 
     this.isCameraAnimating = true;
-    this.map.easeTo({ ...cameraOptions, duration });
+    this.map.easeTo({
+      ...cameraOptions,
+      duration,
+      easing: (t) => 1 - Math.pow(1 - t, 3),
+      essential: true,
+    });
 
     if (this.map.isEasing()) {
       this.hasCameraMoveEndListener = true;
@@ -905,6 +1053,7 @@ export class MapController {
       this.destroyed ||
       !this.map ||
       !this.styleLoaded ||
+      this.introActive ||
       document.hidden ||
       this.reducedMotion ||
       !this.isAutoRotateEnabled ||
@@ -920,6 +1069,7 @@ export class MapController {
       if (
         this.destroyed ||
         !this.map ||
+        this.introActive ||
         document.hidden ||
         !this.isAutoRotateEnabled ||
         this.reducedMotion ||
@@ -971,6 +1121,19 @@ export class MapController {
     this.syncRoutesToMap();
     this.syncTerrainToMap();
     this.scheduleCollisionLayout();
+  }
+
+  /** 控制开场加载幕布状态：退场完成后平滑启动地球自转 */
+  setIntroActive(active: boolean): void {
+    if (this.destroyed || this.introActive === active) {
+      return;
+    }
+    this.introActive = active;
+    if (active) {
+      this.stopAutoRotateLoop();
+    } else {
+      this.syncAutoRotateLoop();
+    }
   }
 
   /** 从封面平滑飞入档案馆探索态：同时将封面 padding 归零恢复标准探索构图 */
@@ -1050,17 +1213,43 @@ export class MapController {
     if (this.destroyed || this.projection === nextProjection) {
       return;
     }
-    this.projection = nextProjection;
-    if (nextProjection === 'mercator' && this.isAutoRotateEnabled) {
+
+    if (nextProjection === 'mercator') {
+      // 3D -> 2D：记录当前 3D 斜视角与自转偏好，关闭自转与地形，丝滑回正至正北俯视
+      if (this.map) {
+        const curPitch = this.map.getPitch();
+        this.savedGlobePitch = curPitch > 4 ? curPitch : DEFAULT_GLOBE_VIEW.pitch;
+        this.savedGlobeBearing = this.map.getBearing();
+      }
+      this.savedGlobeAutoRotate = this.isAutoRotateEnabled;
       this.isAutoRotateEnabled = false;
       this.stopAutoRotateLoop();
+
+      this.projection = 'mercator';
+      this.applyProjectionToMap();
+      this.syncTerrainToMap();
+      this.hemisphereDepth.updateNow();
+      this.emitInteractionState();
+      this.runCameraTransition({ pitch: 0, bearing: 0 }, 560);
+      return;
     }
+
+    // 2D -> 3D：恢复 3D 球面、原生大气、拖拽倾斜及原有斜视角，动画结束后平滑恢复自转
+    this.projection = 'globe';
     this.applyProjectionToMap();
     this.syncTerrainToMap();
+    if (!this.reducedMotion && this.savedGlobeAutoRotate && !this.selectedLocationId) {
+      this.isAutoRotateEnabled = true;
+    }
     this.hemisphereDepth.updateNow();
-    this.scheduleCollisionLayout();
-    this.syncAutoRotateLoop();
     this.emitInteractionState();
+    this.runCameraTransition(
+      {
+        pitch: this.savedGlobePitch,
+        bearing: this.savedGlobeBearing,
+      },
+      580
+    );
   }
 
   setAutoRotate(enabled: boolean): void {
@@ -1149,8 +1338,8 @@ export class MapController {
     this.map.jumpTo({
       center: snapshot.center,
       zoom: snapshot.zoom,
-      pitch: snapshot.pitch,
-      bearing: snapshot.bearing,
+      pitch: this.projection === 'globe' ? snapshot.pitch : 0,
+      bearing: this.projection === 'globe' ? snapshot.bearing : 0,
       padding: ZERO_CAMERA_PADDING,
     });
     this.applyHybridVisibilityToMap();
@@ -1331,7 +1520,7 @@ export class MapController {
     if (Math.abs(targetZoom - currentZoom) <= CAMERA_ZOOM_EPSILON) {
       return;
     }
-    this.runCameraTransition({ zoom: targetZoom }, 240);
+    this.runCameraTransition({ zoom: targetZoom }, 320);
   }
 
   /** 立即打断当前相机飞行与自转，立刻响应缩小操作 */
@@ -1346,7 +1535,7 @@ export class MapController {
     if (Math.abs(targetZoom - currentZoom) <= CAMERA_ZOOM_EPSILON) {
       return;
     }
-    this.runCameraTransition({ zoom: targetZoom }, 240);
+    this.runCameraTransition({ zoom: targetZoom }, 320);
   }
 
   /**
@@ -1397,8 +1586,10 @@ export class MapController {
 
     this.baseWarmAbortController?.abort();
     this.baseWarmAbortController = null;
-    this.sunlightOverlay?.destroy();
-    this.sunlightOverlay = null;
+    if (this.preloadIdleTimerId !== null) {
+      clearTimeout(this.preloadIdleTimerId);
+      this.preloadIdleTimerId = null;
+    }
     this.prewarmController.destroy();
     this.hemisphereDepth.destroy();
     this.markerManager.destroy();

@@ -280,8 +280,11 @@ async function handleCloudProtocol(
   return { data: buffer.slice(0) };
 }
 
-/** 温和预生成 Z1–Z2 共 20 张全球基础云层瓦片（并发 2），让封面地球首屏迅速浮现自然大气云系 */
-export async function warmCoverCloudTiles(signal?: AbortSignal): Promise<void> {
+/** 温和预生成 Z1–Z2 共 20 张全球基础云层瓦片（并发 2）并上报真实进度 */
+export async function warmCoverCloudTiles(
+  signal?: AbortSignal,
+  onProgress?: (done: number, total: number) => void
+): Promise<void> {
   const coords: Array<[number, number, number]> = [];
   for (let z = 1; z <= 2; z += 1) {
     const n = 1 << z;
@@ -291,15 +294,35 @@ export async function warmCoverCloudTiles(signal?: AbortSignal): Promise<void> {
       }
     }
   }
+  const total = coords.length;
+  let done = 0;
+  const queue: Array<[number, number, number]> = [];
+  for (const item of coords) {
+    const key = `${item[0]}/${item[1]}/${item[2]}`;
+    if (cloudTileCache.has(key)) {
+      done += 1;
+    } else {
+      queue.push(item);
+    }
+  }
+  onProgress?.(done, total);
+
+  if (queue.length === 0) {
+    return;
+  }
+
   let cursor = 0;
   const workers = Array.from({ length: 2 }, async () => {
-    while (cursor < coords.length && !signal?.aborted) {
-      const [z, x, y] = coords[cursor];
+    while (cursor < queue.length && !signal?.aborted) {
+      const [z, x, y] = queue[cursor];
       cursor += 1;
       try {
         await generateOrGetCloudTile(z, x, y);
       } catch {
         // 静默忽略单张云瓦片异常
+      } finally {
+        done += 1;
+        onProgress?.(done, total);
       }
     }
   });

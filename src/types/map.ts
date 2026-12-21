@@ -24,6 +24,13 @@ export interface MapTileErrorInfo {
   message: string;
 }
 
+/** 进场阶段地图底图与球面云层预加载进度快照 */
+export interface MapPreloadProgress {
+  progress: number;
+  stage: string;
+  ready: boolean;
+}
+
 /** 地图投影类型（Globe 3D 球体 / Mercator 2D 平面） */
 export type MapProjectionType = 'globe' | 'mercator';
 
@@ -83,6 +90,7 @@ export interface MapCanvasHandle {
   setCloudsVisible(visible: boolean): void;
   setTerrainVisible(visible: boolean): void;
   setCoverMode(isCover: boolean): void;
+  setIntroActive(active: boolean): void;
   enterArchiveFromCover(targetLngLat?: [number, number] | null): void;
   returnToCoverView(): void;
   selectLocation(locationId: string | null): void;

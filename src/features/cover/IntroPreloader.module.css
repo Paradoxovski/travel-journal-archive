@@ -1,4 +1,4 @@
-/* 阶段一：轻量轨道遥测开场预加载（线框地球 + 地平线晨光扫掠 + 真实进度 + 超时兜底） */
+/* 阶段一：纯黑宇宙 × 与首页封面地球同轮廓的底部升起地平线光弧开场预加载 */
 
 .preloader {
   position: absolute;
@@ -9,9 +9,9 @@
   align-items: center;
   justify-content: flex-end;
   overflow: hidden;
-  background: radial-gradient(circle at 50% 48%, #070d1a 0%, #020409 68%, #000000 100%);
+  background: #000000;
   opacity: 1;
-  transition: opacity 0.72s var(--ease-editorial);
+  transition: opacity 0.76s var(--ease-editorial);
 }
 
 .done {
@@ -29,9 +29,9 @@
 
 .wirePath {
   fill: none;
-  stroke: rgba(214, 230, 255, 0.22);
-  stroke-width: 0.9;
-  stroke-dasharray: 1400;
+  stroke: rgba(214, 230, 255, 0.2);
+  stroke-width: 1;
+  stroke-dasharray: 1600;
   transition: stroke-dashoffset 0.35s ease-out;
 }
 
@@ -39,9 +39,9 @@
   fill: none;
   stroke: url(#tjaHorizonGrad);
   stroke-width: 14;
-  opacity: 0.28;
-  filter: blur(10px);
-  stroke-dasharray: 1200;
+  opacity: 0.24;
+  filter: blur(11px);
+  stroke-dasharray: 1380;
   transition: stroke-dashoffset 0.28s ease-out;
 }
 
@@ -50,8 +50,8 @@
   stroke: url(#tjaHorizonGrad);
   stroke-width: 2.2;
   stroke-linecap: round;
-  filter: drop-shadow(0 0 12px rgba(96, 165, 250, 0.75));
-  stroke-dasharray: 1200;
+  filter: drop-shadow(0 0 12px rgba(96, 165, 250, 0.72));
+  stroke-dasharray: 1380;
   transition: stroke-dashoffset 0.28s ease-out;
 }
 
@@ -62,8 +62,8 @@
     104deg,
     transparent 36%,
     rgba(125, 195, 255, 0.14) 47%,
-    rgba(251, 191, 108, 0.36) 51%,
-    rgba(255, 255, 255, 0.18) 53.5%,
+    rgba(251, 191, 108, 0.34) 51%,
+    rgba(255, 255, 255, 0.16) 53.5%,
     transparent 64%
   );
   transform: translateX(-75%);
@@ -72,7 +72,7 @@
 }
 
 .sweeping .dawnSweep {
-  animation: tjaDawnSweep 0.95s var(--ease-editorial) forwards;
+  animation: tjaDawnSweep 0.96s var(--ease-editorial) forwards;
 }
 
 @keyframes tjaDawnSweep {
@@ -126,7 +126,7 @@
 
 .progressBar {
   position: relative;
-  width: 148px;
+  width: 164px;
   height: 1.5px;
   background: rgba(255, 255, 255, 0.16);
   overflow: hidden;
@@ -136,13 +136,13 @@
   position: absolute;
   inset: 0 auto 0 0;
   background: linear-gradient(90deg, rgba(147, 197, 253, 0.95), rgba(251, 191, 108, 0.95));
-  transition: width 0.24s ease-out;
+  transition: width 0.22s ease-out;
 }
 
 .detail {
   font-family: var(--font-mono);
   font-size: 10.5px;
   letter-spacing: 0.08em;
-  color: rgba(196, 212, 236, 0.52);
+  color: rgba(196, 212, 236, 0.56);
   text-align: center;
 }

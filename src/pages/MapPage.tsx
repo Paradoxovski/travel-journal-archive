@@ -24,6 +24,7 @@ import type {
   MapCanvasHandle,
   MapInteractionState,
   MapLifecycleStatus,
+  MapPreloadProgress,
   MapTileErrorInfo,
   ScreenObstacleRect,
 } from '../types/map';
@@ -69,6 +70,11 @@ export function MapPage() {
 
   const [status, setStatus] = useState<MapLifecycleStatus>('initializing');
   const [dataLoaded, setDataLoaded] = useState(false);
+  const [preloadState, setPreloadState] = useState<MapPreloadProgress>({
+    progress: shouldStartWithIntro ? 8 : 100,
+    stage: '正在初始化 WebGL 3D 卫星引擎…',
+    ready: !shouldStartWithIntro,
+  });
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [tileNotice, setTileNotice] = useState<string | null>(null);
   const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
@@ -149,6 +155,14 @@ export function MapPage() {
         setAllJournals(loadedJournals);
         setArchiveNotice(null);
         setDataLoaded(true);
+        // 后台温和预解码前 6 张地点缩略图，让进入探索态后照片挂卡立即可见（不阻塞进场）
+        for (const loc of loadedLocations.slice(0, 6)) {
+          if (loc.resolvedThumbUrl) {
+            const img = new Image();
+            img.decoding = 'async';
+            img.src = loc.resolvedThumbUrl;
+          }
+        }
       })
       .catch((error: unknown) => {
         if (!active) {
@@ -273,6 +287,14 @@ export function MapPage() {
     setTileNotice(
       `部分在线卫星底图暂未加载${sourceSuffix}，地球交互仍可正常使用。`
     );
+  }, []);
+
+  const handlePreloadProgress = useCallback((info: MapPreloadProgress) => {
+    setPreloadState(info);
+  }, []);
+
+  const handleIntroFinished = useCallback(() => {
+    mapRef.current?.setIntroActive(false);
   }, []);
 
   const handleInteractionStateChange = useCallback(
@@ -527,10 +549,12 @@ export function MapPage() {
         selectedTripId={selectedTripId}
         initialSnapshot={initialSnapshot}
         initialCoverMode={isCoverVisible}
+        initialIntroActive={shouldStartWithIntro}
         isMobile={isMobile}
         onStatusChange={handleStatusChange}
         onTileError={handleTileError}
         onInteractionStateChange={handleInteractionStateChange}
+        onPreloadProgress={handlePreloadProgress}
         onLocationSelect={handleMapLocationSelect}
         onCoverGlobeClick={handleCoverGlobeClick}
         onRequestReturnToCover={handleReturnToCover}
@@ -538,9 +562,13 @@ export function MapPage() {
 
       <IntroPreloader
         enabled={shouldStartWithIntro}
-        mapReady={status === 'ready'}
+        preloadProgress={preloadState.progress}
+        preloadStage={preloadState.stage}
+        preloadReady={preloadState.ready}
         dataReady={dataLoaded}
+        isMobile={isMobile}
         coordHints={introCoordHints}
+        onFinished={handleIntroFinished}
       />
 
       <GlobeCoverOverlay

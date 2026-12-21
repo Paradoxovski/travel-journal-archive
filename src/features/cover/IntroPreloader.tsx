@@ -5,10 +5,16 @@ import styles from './IntroPreloader.module.css';
 export interface IntroPreloaderProps {
   /** 是否需要执行开场（有浏览快照或已进入档案馆时直接跳过） */
   enabled: boolean;
-  /** 地图核心引擎是否已就绪 */
-  mapReady: boolean;
+  /** 地图底图与球面云层真实预加载进度（0–100） */
+  preloadProgress: number;
+  /** 当前预加载阶段提示文字 */
+  preloadStage: string;
+  /** 地图核心瓦片、云层与首帧是否已预渲染完成 */
+  preloadReady: boolean;
   /** 公开档案馆业务数据是否已就绪 */
   dataReady: boolean;
+  /** 是否为移动端窄屏（用于精准匹配首页封面地球地平线弧度） */
+  isMobile?: boolean;
   /** 动态轮播的经纬度足迹提示（优先取真实地点坐标） */
   coordHints?: readonly string[];
   onFinished?: () => void;
@@ -20,17 +26,24 @@ const DEFAULT_COORD_HINTS = [
   '64.1355° N · 21.8954° W · NORTH ATLANTIC',
 ];
 
-const HARD_TIMEOUT_MS = 2800;
+/** 弱网硬超时兜底，保证绝不会永久卡在加载幕布 */
+const HARD_TIMEOUT_MS = 5200;
 
 /**
- * 阶段一：轻量轨道遥测开场预加载
- * - 真实跟踪 mapReady + dataReady 首屏状态，绝不伪造长时间阻塞
- * - 含 2.8s 硬超时兜底与 prefers-reduced-motion 极速退场
+ * 阶段一：真实预加载 × 像素级同轮廓地平线光弧开场幕布
+ * - 桌面端与移动端均采用与真实首页封面地球（computeCoverCameraPose）实测弦高反算的精确圆方程，
+ *   所有经纬线严格使用 SVG clipPath 裁剪于球体圆盘内部，绝不出现越界尖顶，
+ *   淡出时与真实 3D 卫星地球无缝重合显影
+ * - 真实跟踪 Z0–Z2 全球底图 + 封面/探索中心 Z3–Z4 瓦片 + 云层预生成 + 首帧 idle 进度
+ * - 退场时通知 MapController 开启地球自转，消除加载期抢占带宽
  */
 export function IntroPreloader({
   enabled,
-  mapReady,
+  preloadProgress,
+  preloadStage,
+  preloadReady,
   dataReady,
+  isMobile = false,
   coordHints,
   onFinished,
 }: IntroPreloaderProps) {
@@ -63,15 +76,14 @@ export function IntroPreloader({
     };
   }, [enabled, hints.length]);
 
-  const progress = timedOut
-    ? 100
-    : Math.min(
-        100,
-        24 + (mapReady ? 48 : 16) + (dataReady ? 28 : 0)
-      );
+  // 真实融合：地图瓦片与云层预渲染占 85%，业务数据占 15%
+  const rawProgress = Math.round(
+    Math.max(0, Math.min(100, preloadProgress)) * 0.85 + (dataReady ? 15 : 0)
+  );
+  const progress = timedOut ? 100 : preloadReady && dataReady ? 100 : rawProgress;
 
   const readyToDismiss =
-    !enabled || timedOut || (mapReady && (dataReady || reducedMotion));
+    !enabled || timedOut || (preloadReady && (dataReady || reducedMotion));
 
   useEffect(() => {
     if (!enabled || removed || !readyToDismiss) {
@@ -86,11 +98,11 @@ export function IntroPreloader({
     setSweeping(true);
     const fadeTimer = setTimeout(() => {
       setFading(true);
-    }, 340);
+    }, 280);
     const removeTimer = setTimeout(() => {
       setRemoved(true);
       onFinished?.();
-    }, 1040);
+    }, 1020);
 
     return () => {
       clearTimeout(fadeTimer);
@@ -102,14 +114,37 @@ export function IntroPreloader({
     return null;
   }
 
-  const wireOffset = Math.round(1400 * (1 - progress / 100));
-  const arcOffset = Math.round(1200 * (1 - progress / 100));
+  const wireOffset = Math.round(1600 * (1 - progress / 100));
+  const arcOffset = Math.round(1600 * (1 - progress / 100));
   const statusDetail =
     progress >= 100
-      ? '轨道同步完成 · 正在呈现卫星地球'
-      : mapReady
-        ? '地球引擎已就绪 · 正在载入馆藏坐标'
-        : '正在初始化 WebGL 3D 卫星轨道';
+      ? '卫星底图与球面云层预渲染完成 · 正在呈现首页地球'
+      : preloadStage || '正在预加载全球卫星瓦片与球面云层…';
+
+  // 基于真实首页封面截图反算的精确球体圆参数（cx, cy, r），确保弧顶与两侧切边 1:1 吻合
+  // - 桌面端 1440×900：弧顶 y=556（61.8%），触底 x≈18/1422 -> R=888, cy=1444
+  // - 移动端 390×844：弧顶 y=574（68.0%），左右出界微弧 -> R=325, cy=899
+  const geo = isMobile
+    ? {
+        viewBox: '0 0 390 844',
+        cx: 195,
+        cy: 899,
+        r: 325,
+        arcD: 'M -40 660 A 325 325 0 0 1 430 660',
+        arcLen: 560,
+      }
+    : {
+        viewBox: '0 0 1440 900',
+        cx: 720,
+        cy: 1444,
+        r: 888,
+        arcD: 'M 18 900 A 888 888 0 0 1 1422 900',
+        arcLen: 1560,
+      };
+
+  const scaledArcOffset = Math.round(geo.arcLen * (1 - progress / 100));
+  const topY = geo.cy - geo.r;
+  const clipId = isMobile ? 'tjaEarthClipMobile' : 'tjaEarthClipDesktop';
 
   return (
     <div
@@ -121,57 +156,100 @@ export function IntroPreloader({
     >
       <svg
         className={styles.svgStage}
-        viewBox="0 0 1200 720"
-        preserveAspectRatio="xMidYMid slice"
+        viewBox={geo.viewBox}
+        preserveAspectRatio="xMidYMax slice"
         aria-hidden="true"
       >
         <defs>
           <linearGradient id="tjaHorizonGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="rgba(96, 165, 250, 0)" />
-            <stop offset="32%" stopColor="rgba(125, 195, 255, 0.85)" />
-            <stop offset="52%" stopColor="rgba(251, 191, 108, 0.92)" />
-            <stop offset="72%" stopColor="rgba(125, 195, 255, 0.78)" />
-            <stop offset="100%" stopColor="rgba(96, 165, 250, 0)" />
+            <stop offset="0%" stopColor="rgba(56, 139, 253, 0.08)" />
+            <stop offset="28%" stopColor="rgba(125, 196, 255, 0.9)" />
+            <stop offset="56%" stopColor="rgba(255, 255, 255, 0.98)" />
+            <stop offset="80%" stopColor="rgba(251, 182, 92, 0.92)" />
+            <stop offset="100%" stopColor="rgba(245, 130, 66, 0.12)" />
           </linearGradient>
+          <clipPath id={clipId}>
+            <circle cx={geo.cx} cy={geo.cy} r={geo.r} />
+          </clipPath>
         </defs>
 
-        {/* 经纬线框球体 */}
-        <g transform="translate(600, 360)">
+        {/* 所有经纬线严格裁剪在真实封面地球圆盘内部，零越界尖顶 */}
+        <g clipPath={`url(#${clipId})`}>
           <circle
-            r="220"
+            cx={geo.cx}
+            cy={geo.cy}
+            r={geo.r}
             className={styles.wirePath}
             style={{ strokeDashoffset: wireOffset }}
           />
+          {/* 同心纬线弧 */}
           <ellipse
-            rx="220"
-            ry="88"
+            cx={geo.cx}
+            cy={topY + geo.r * 0.24}
+            rx={geo.r * 0.72}
+            ry={geo.r * 0.15}
             className={styles.wirePath}
-            style={{ strokeDashoffset: Math.round(wireOffset * 0.92) }}
+            style={{ strokeDashoffset: Math.round(wireOffset * 0.9) }}
           />
           <ellipse
-            rx="126"
-            ry="220"
+            cx={geo.cx}
+            cy={topY + geo.r * 0.48}
+            rx={geo.r * 0.92}
+            ry={geo.r * 0.22}
             className={styles.wirePath}
-            style={{ strokeDashoffset: Math.round(wireOffset * 0.86) }}
+            style={{ strokeDashoffset: Math.round(wireOffset * 0.85) }}
           />
           <ellipse
-            rx="56"
-            ry="220"
+            cx={geo.cx}
+            cy={topY + geo.r * 0.72}
+            rx={geo.r * 0.99}
+            ry={geo.r * 0.28}
+            className={styles.wirePath}
+            style={{ strokeDashoffset: Math.round(wireOffset * 0.82) }}
+          />
+          {/* 同球心经线弧 */}
+          <line
+            x1={geo.cx}
+            y1={topY}
+            x2={geo.cx}
+            y2={geo.cy}
             className={styles.wirePath}
             style={{ strokeDashoffset: Math.round(wireOffset * 0.8) }}
           />
+          <ellipse
+            cx={geo.cx}
+            cy={geo.cy}
+            rx={geo.r * 0.34}
+            ry={geo.r}
+            className={styles.wirePath}
+            style={{ strokeDashoffset: Math.round(wireOffset * 0.78) }}
+          />
+          <ellipse
+            cx={geo.cx}
+            cy={geo.cy}
+            rx={geo.r * 0.66}
+            ry={geo.r}
+            className={styles.wirePath}
+            style={{ strokeDashoffset: Math.round(wireOffset * 0.76) }}
+          />
         </g>
 
-        {/* 地平线晨光弧线 */}
+        {/* 与首页真实地球边缘完全重合的地平线大气光弧 */}
         <path
-          d="M 140 525 Q 600 350 1060 525"
+          d={geo.arcD}
           className={styles.horizonGlow}
-          style={{ strokeDashoffset: arcOffset }}
+          style={{
+            strokeDasharray: geo.arcLen,
+            strokeDashoffset: scaledArcOffset,
+          }}
         />
         <path
-          d="M 140 525 Q 600 350 1060 525"
+          d={geo.arcD}
           className={styles.horizonArc}
-          style={{ strokeDashoffset: arcOffset }}
+          style={{
+            strokeDasharray: geo.arcLen,
+            strokeDashoffset: arcOffset === 0 ? 0 : scaledArcOffset,
+          }}
         />
       </svg>
 
@@ -180,14 +258,14 @@ export function IntroPreloader({
       <div className={styles.hud}>
         <div className={styles.ticker}>{hints[tickerIndex]}</div>
         <div className={styles.progressRow}>
-          <span>ORBIT TELEMETRY</span>
+          <span>ORBITAL SYNC</span>
           <div className={styles.progressBar}>
             <div
               className={styles.progressFill}
               style={{ width: `${progress}%` }}
             />
           </div>
-          <span>{progress}%</span>
+          <span>{String(progress).padStart(2, '0')}%</span>
         </div>
         <div className={styles.detail}>{statusDetail}</div>
       </div>

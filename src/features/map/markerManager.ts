@@ -181,7 +181,7 @@ function buildRenderSignature(
   const itemPart = items
     .map((item) =>
       item.kind === 'cluster'
-        ? `C:${item.id}:${item.locationCount}:${item.hasSpecial ? 1 : 0}`
+        ? `C:${item.id}:${item.label}:${item.locationCount}:${item.hasSpecial ? 1 : 0}`
         : `L:${item.id}:${item.location.publishedJournalCount}:${
             item.location.hasSpecialJournal ? 1 : 0
           }:${item.location.resolvedThumbUrl}`

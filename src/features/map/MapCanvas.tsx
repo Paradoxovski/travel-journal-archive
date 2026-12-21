@@ -5,6 +5,7 @@ import type {
   MapCanvasHandle,
   MapInteractionState,
   MapLifecycleStatus,
+  MapPreloadProgress,
   MapTileErrorInfo,
 } from '../../types/map';
 import type { MapBrowsingSnapshot } from '../../types/snapshot';
@@ -20,10 +21,12 @@ interface MapCanvasProps {
   selectedTripId?: string | null;
   initialSnapshot?: MapBrowsingSnapshot | null;
   initialCoverMode?: boolean;
+  initialIntroActive?: boolean;
   isMobile?: boolean;
   onStatusChange?: (status: MapLifecycleStatus, message?: string) => void;
   onTileError?: (info: MapTileErrorInfo) => void;
   onInteractionStateChange?: (state: MapInteractionState) => void;
+  onPreloadProgress?: (info: MapPreloadProgress) => void;
   onLocationSelect?: (location: LocationMapCard | null) => void;
   onCoverGlobeClick?: (lnglat: [number, number]) => void;
   onRequestReturnToCover?: () => void;
@@ -45,10 +48,12 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
       selectedTripId = null,
       initialSnapshot = null,
       initialCoverMode = false,
+      initialIntroActive = false,
       isMobile = false,
       onStatusChange,
       onTileError,
       onInteractionStateChange,
+      onPreloadProgress,
       onLocationSelect,
       onCoverGlobeClick,
       onRequestReturnToCover,
@@ -60,11 +65,13 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
     const statusCallbackRef = useRef(onStatusChange);
     const tileErrorCallbackRef = useRef(onTileError);
     const interactionCallbackRef = useRef(onInteractionStateChange);
+    const preloadCallbackRef = useRef(onPreloadProgress);
     const locationSelectCallbackRef = useRef(onLocationSelect);
     const coverClickCallbackRef = useRef(onCoverGlobeClick);
     const returnCoverCallbackRef = useRef(onRequestReturnToCover);
     const initialSnapshotRef = useRef<MapBrowsingSnapshot | null>(initialSnapshot);
     const initialCoverModeRef = useRef<boolean>(initialCoverMode);
+    const initialIntroActiveRef = useRef<boolean>(initialIntroActive);
     const latestDataRef = useRef({ locations, trips, selectedTripId });
 
     // 高频相机遥测 ref，直通 CosmicStarfield 实现 0 React 重渲染的多层星空视差
@@ -79,6 +86,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
     statusCallbackRef.current = onStatusChange;
     tileErrorCallbackRef.current = onTileError;
     interactionCallbackRef.current = onInteractionStateChange;
+    preloadCallbackRef.current = onPreloadProgress;
     locationSelectCallbackRef.current = onLocationSelect;
     coverClickCallbackRef.current = onCoverGlobeClick;
     returnCoverCallbackRef.current = onRequestReturnToCover;
@@ -119,6 +127,9 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
         },
         setCoverMode(isCover) {
           controllerRef.current?.setCoverMode(isCover);
+        },
+        setIntroActive(active) {
+          controllerRef.current?.setIntroActive(active);
         },
         enterArchiveFromCover(targetLngLat) {
           controllerRef.current?.enterArchiveFromCover(targetLngLat);
@@ -173,6 +184,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
         controller = new MapController(container, {
           initialSnapshot: initialSnapshotRef.current,
           initialCoverMode: initialCoverModeRef.current,
+          initialIntroActive: initialIntroActiveRef.current,
           onStatusChange: (status, message) => {
             statusCallbackRef.current?.(status, message);
           },
@@ -181,6 +193,9 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
           },
           onInteractionStateChange: (state) => {
             interactionCallbackRef.current?.(state);
+          },
+          onPreloadProgress: (info) => {
+            preloadCallbackRef.current?.(info);
           },
           onLocationSelect: (location) => {
             locationSelectCallbackRef.current?.(location);

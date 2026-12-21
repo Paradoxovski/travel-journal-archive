@@ -6,8 +6,8 @@ const MAX_MERCATOR_LAT = 85.05112878;
 
 /** 低于该缩放级别时启用远景像素距离空间聚合，达到后自动展开为单地点挂卡 */
 export const CLUSTER_EXPAND_ZOOM = 4.2;
-/** 远景空间聚合默认屏幕像素半径 */
-export const DEFAULT_CLUSTER_RADIUS_PX = 76;
+/** 远景空间聚合默认屏幕像素半径（收紧至 56px，避免常规缩放把相隔千里的跨国地点过早合并） */
+export const DEFAULT_CLUSTER_RADIUS_PX = 56;
 
 export interface SingleLocationMarkerItem {
   kind: 'location';
@@ -87,25 +87,51 @@ function computeCentroidLngLat(
   return [avgLng, avgLat];
 }
 
-/** 根据成员地点动态推导聚落标题（严禁硬编码具体国家或旅程名称） */
+/**
+ * 根据成员地点严格推导聚落标题（严禁硬编码或用单个子区域错误概括跨国集合）
+ * - 同国聚合：仅当全部成员均有非空且相同的 region 时才返回 region（如京都+大阪 -> 关西），否则返回国家名
+ * - 两国聚合：返回「国家A · 国家B」（如中国 · 日本）
+ * - 三国及以上聚合：返回「国家A · 国家B 等N国」
+ */
 function buildClusterLabel(members: readonly LocationMapCard[]): string {
   const countries = Array.from(
     new Set(members.map((loc) => loc.country.trim()).filter(Boolean))
   );
+
   if (countries.length === 1) {
+    const rawRegions = members.map((loc) => loc.region?.trim() ?? '');
+    const allHaveRegion = rawRegions.every((r) => r.length > 0);
+    if (allHaveRegion) {
+      const uniqueRegions = Array.from(new Set(rawRegions));
+      if (uniqueRegions.length === 1) {
+        return uniqueRegions[0];
+      }
+    }
     return countries[0];
   }
-  const regions = Array.from(
-    new Set(
-      members
-        .map((loc) => loc.region?.trim() ?? '')
-        .filter(Boolean)
-    )
-  );
-  if (regions.length === 1) {
-    return regions[0];
+
+  if (countries.length === 2) {
+    return `${countries[0]} · ${countries[1]}`;
   }
-  return members[0].name;
+
+  if (countries.length >= 3) {
+    return `${countries[0]} · ${countries[1]} 等${countries.length}国`;
+  }
+
+  // 若全部成员均无国家字段，则退化为精确地名组合
+  const names = Array.from(
+    new Set(members.map((loc) => loc.name.trim()).filter(Boolean))
+  );
+  if (names.length === 1) {
+    return names[0];
+  }
+  if (names.length === 2) {
+    return `${names[0]} · ${names[1]}`;
+  }
+  if (names.length >= 3) {
+    return `${names[0]} 等${members.length}处`;
+  }
+  return `${members.length} 处地点`;
 }
 
 /** 选择聚落代表封面（优先特殊记忆且手记数更多的地点） */

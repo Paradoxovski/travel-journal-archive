@@ -319,25 +319,58 @@ export class InstantSatProtocolManager {
   }
 
   /**
-   * 温和预热全球 Z0–Z2 低层级底图（总计 1+4+16=21 张小瓦片，受控并发 6）
-   * 复用共享内存缓存与去重队列，彻底消除旋转地球时的矩形黑洞且不阻塞主视口
+   * 温和预热启动瓦片：Z0–Z2 全球 21 张低层级底图 + 封面/探索中心额外 Z3/Z4 核心瓦片
+   * 复用共享内存缓存与去重队列，并发 6 并逐张回调进度，彻底消除进入后的黑洞与等待
    */
-  async warmGlobalLowZoomTiles(signal?: AbortSignal): Promise<void> {
+  async warmStartupTiles(
+    extraCoords: readonly TileCoord[] = [],
+    onProgress?: (done: number, total: number) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
     if (signal?.aborted) {
       return;
     }
-    const queue: TileCoord[] = [];
+
+    const seen = new Set<string>();
+    const allCoords: TileCoord[] = [];
+    const enqueue = (coord: TileCoord) => {
+      const key = formatTileKey(coord);
+      if (seen.has(key)) {
+        return;
+      }
+      seen.add(key);
+      allCoords.push(coord);
+    };
+
     for (let z = 0; z <= 2; z += 1) {
       const n = 1 << z;
       for (let x = 0; x < n; x += 1) {
         for (let y = 0; y < n; y += 1) {
-          const coord: TileCoord = { z, x, y };
-          if (!this.cache.has(formatTileKey(coord))) {
-            queue.push(coord);
-          }
+          enqueue({ z, x, y });
         }
       }
     }
+    for (const coord of extraCoords) {
+      enqueue(coord);
+    }
+
+    const total = allCoords.length;
+    if (total === 0) {
+      onProgress?.(0, 0);
+      return;
+    }
+
+    let done = 0;
+    const queue: TileCoord[] = [];
+    for (const coord of allCoords) {
+      if (this.cache.has(formatTileKey(coord))) {
+        done += 1;
+      } else {
+        queue.push(coord);
+      }
+    }
+    onProgress?.(done, total);
+
     if (queue.length === 0) {
       return;
     }
@@ -352,10 +385,20 @@ export class InstantSatProtocolManager {
           await this.fetchTile(coord, signal);
         } catch {
           // 预热失败或取消静默忽略，绝不影响主渲染流
+        } finally {
+          done += 1;
+          onProgress?.(done, total);
         }
       }
     });
     await Promise.all(workers);
+  }
+
+  /**
+   * 温和预热全球 Z0–Z2 低层级底图（总计 1+4+16=21 张小瓦片，受控并发 6）
+   */
+  async warmGlobalLowZoomTiles(signal?: AbortSignal): Promise<void> {
+    await this.warmStartupTiles([], undefined, signal);
   }
 
   private readonly handleProtocolRequest: AddProtocolAction = async (
@@ -544,6 +587,14 @@ export function warmInstantSatGlobalBaseTiles(
   signal?: AbortSignal
 ): Promise<void> {
   return defaultInstantSatManager.warmGlobalLowZoomTiles(signal);
+}
+
+export function warmInstantSatStartupTiles(
+  extraCoords: readonly TileCoord[] = [],
+  onProgress?: (done: number, total: number) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  return defaultInstantSatManager.warmStartupTiles(extraCoords, onProgress, signal);
 }
 
 // Vite 开发期热替换清理：避免重复注册或残留旧协议处理函数与缓存
