@@ -118,7 +118,7 @@ export function BlockRenderer({
 
   return (
     <div className={styles.blocks}>
-      {orderedBlocks.map((block) => {
+      {orderedBlocks.map((block, index) => {
         if (!block || !block.payload) {
           return null;
         }
@@ -130,11 +130,21 @@ export function BlockRenderer({
               return null;
             }
             return block.payload.level === 2 ? (
-              <h2 key={block.id} className={styles.heading2}>
+              <h2
+                key={block.id}
+                className={styles.heading2}
+                data-preview-block={index}
+                data-preview-block-type={block.blockType}
+              >
                 {text}
               </h2>
             ) : (
-              <h3 key={block.id} className={styles.heading3}>
+              <h3
+                key={block.id}
+                className={styles.heading3}
+                data-preview-block={index}
+                data-preview-block-type={block.blockType}
+              >
                 {text}
               </h3>
             );
@@ -145,7 +155,12 @@ export function BlockRenderer({
               return null;
             }
             return (
-              <p key={block.id} className={styles.paragraph}>
+              <p
+                key={block.id}
+                className={styles.paragraph}
+                data-preview-block={index}
+                data-preview-block-type={block.blockType}
+              >
                 {content}
               </p>
             );
@@ -153,7 +168,12 @@ export function BlockRenderer({
           case 'image': {
             const caption = block.payload.caption?.trim();
             return (
-              <figure key={block.id} className={styles.figure}>
+              <figure
+                key={block.id}
+                className={styles.figure}
+                data-preview-block={index}
+                data-preview-block-type={block.blockType}
+              >
                 <SafeBlockImage
                   src={block.payload.url}
                   alt={caption || journalTitle}
@@ -175,7 +195,12 @@ export function BlockRenderer({
               return null;
             }
             return (
-              <div key={block.id} className={styles.dualGrid}>
+              <div
+                key={block.id}
+                className={styles.dualGrid}
+                data-preview-block={index}
+                data-preview-block-type={block.blockType}
+              >
                 {items.map((item, idx) => {
                   const caption = item.caption?.trim();
                   return (
@@ -207,6 +232,8 @@ export function BlockRenderer({
               <div
                 key={unknownBlock.id ?? Math.random()}
                 className={styles.unsupportedNotice}
+                data-preview-block={index}
+                data-preview-block-type={unknownBlock.blockType ?? 'unknown'}
               >
                 暂不支持显示此内容块（{unknownBlock.blockType ?? 'unknown'}）
               </div>

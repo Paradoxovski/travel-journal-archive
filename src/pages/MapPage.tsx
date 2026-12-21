@@ -305,7 +305,7 @@ export function MapPage() {
     pushIfActive(leftDrawerRef.current, menuOpen && !isCoverVisible);
     pushIfActive(
       galleryPanelRef.current,
-      isGalleryOpen && !galleryCollapsed && !isGalleryTempHidden && !isMobile
+      isGalleryOpen && !isGalleryTempHidden && !isMobile
     );
     pushIfActive(rightDrawerRef.current, isDrawerVisible);
     pushIfActive(bottomDockRef.current, !isCoverVisible);
@@ -780,6 +780,17 @@ export function MapPage() {
             −
           </button>
           <div className={styles.divider} aria-hidden="true" />
+          <div
+            className={styles.zoomReadout}
+            role="status"
+            aria-label={`当前地图缩放倍率 ${currentZoom.toFixed(2)}`}
+            title="当前地图缩放倍率（数值越大越近）"
+            data-testid="map-zoom-readout"
+          >
+            <span>Z</span>
+            <strong>{currentZoom.toFixed(2)}</strong>
+          </div>
+          <div className={styles.divider} aria-hidden="true" />
           <button
             type="button"
             className={`${styles.controlBtn} ${styles.controlBtnText}`}
@@ -840,7 +851,7 @@ export function MapPage() {
         onRevealPhoto={handleRevealPhotoFromGallery}
       />
 
-      {/* 右侧浅象牙画廊地点档案窗（支持自由调宽 / 双击约 80% 伪全屏 / 点击手记全屏扩张转场） */}
+      {/* 右侧浅象牙画廊地点档案窗（支持自由调宽 / 双击约 80% 伪全屏 / 直接展示完整手记图文） */}
       <LocationDrawer
         open={isDrawerVisible}
         location={selectedLocation}
@@ -851,7 +862,6 @@ export function MapPage() {
         showBackToGallery={galleryPhotos.length > 0}
         onBackToGallery={handleBackToGallery}
         onClose={handleCloseDrawer}
-        onOpenJournal={handleOpenJournal}
       />
     </main>
   );

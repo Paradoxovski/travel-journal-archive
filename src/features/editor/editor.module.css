@@ -99,9 +99,17 @@
   overflow-y: auto;
 }
 
+.previewTopline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
 .previewBadge {
   display: inline-block;
-  margin-bottom: 14px;
   padding: 3px 10px;
   border-radius: 999px;
   background: #efe7d8;
@@ -109,6 +117,30 @@
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
+}
+
+.previewFollowToggle {
+  padding: 4px 10px;
+  border: 1px solid #d7cbb8;
+  border-radius: 999px;
+  background: #fffdf8;
+  color: #7c6d5c;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background-color 0.18s ease, color 0.18s ease;
+}
+
+.previewFollowToggle:hover {
+  border-color: #b28c5d;
+  color: #6d4f2d;
+}
+
+.previewFollowToggleActive {
+  border-color: rgba(176, 86, 58, 0.38);
+  background: #fff6ec;
+  color: #8b3f27;
 }
 
 .blockCard {

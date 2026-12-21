@@ -1100,6 +1100,8 @@ export class MapController {
       zoom: this.map.getZoom(),
       showPhotos: this.showPhotos,
       viewportOffset: { left: containerRect.left, top: containerRect.top },
+      viewportWidth: this.containerEl.clientWidth,
+      viewportHeight: this.containerEl.clientHeight,
     });
     this.markerManager.applyCollisionLayout(adjustments);
   }

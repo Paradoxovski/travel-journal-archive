@@ -588,6 +588,7 @@ export function TravelGalleryPanel({
     const teaserUrl = activeTeaser.thumbUrl || activeTeaser.storageUrl;
     return (
       <div
+        ref={panelRef as RefObject<HTMLDivElement | null> | undefined}
         className={`${isMobile ? styles.mobileCollapsedGroup : styles.desktopCollapsedGroup} ${
           isVisible ? styles.tabVisible : styles.tabHidden
         }`}

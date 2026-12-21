@@ -2,12 +2,13 @@ import { useEffect, useState, type RefObject } from 'react';
 import { PaperDrawerShell } from '../../components/PaperDrawerShell';
 import { StampBadge } from '../../components/StampBadge';
 import { archiveRepository } from '../../lib/archive';
-import type { JournalExpandSourceRect } from '../../stores/useTransitionStore';
 import type {
   LocationMapCard,
-  PublicJournalSummary,
 } from '../../types/domain';
-import { LocationJournalList } from './LocationJournalList';
+import {
+  LocationJournalList,
+  type LocationJournalEntry,
+} from './LocationJournalList';
 import styles from './LocationDrawer.module.css';
 
 interface LocationDrawerProps {
@@ -23,10 +24,6 @@ interface LocationDrawerProps {
   /** 专职返回旅图画廊回调（确保同时展开旅图橱窗并关闭介绍栏） */
   onBackToGallery?: () => void;
   onClose: () => void;
-  onOpenJournal: (
-    journal: PublicJournalSummary,
-    sourceRect?: JournalExpandSourceRect
-  ) => void;
 }
 
 function formatWgs84(lng: number, lat: number): string {
@@ -36,9 +33,9 @@ function formatWgs84(lng: number, lat: number): string {
 }
 
 /**
- * 右侧浅象牙画廊式地点档案窗口（正常态 / 独立展宽放大态 / 点击手记全屏扩张转场）
+ * 右侧浅象牙画廊式地点档案窗口（正常态 / 独立展宽放大态，内嵌完整手记图文）
  * - 继承 V3.1.7 全出血摄影 Hero，衔接浅暖画廊纸面正文，与左侧深空烟灰玻璃菜单形成清晰反差
- * - 放大态自动将下方关联手记切换为双列杂志卡片流
+ * - 下方直接铺开该地点关联手记的完整图文内容（复用公开端 BlockRenderer），无需再次点击打开
  */
 export function LocationDrawer({
   open,
@@ -51,9 +48,8 @@ export function LocationDrawer({
   showBackToGallery = false,
   onBackToGallery,
   onClose,
-  onOpenJournal,
 }: LocationDrawerProps) {
-  const [journals, setJournals] = useState<PublicJournalSummary[]>([]);
+  const [journalEntries, setJournalEntries] = useState<LocationJournalEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -65,18 +61,70 @@ export function LocationDrawer({
     let cancelled = false;
     setLoading(true);
     setErrorMsg(null);
+    setJournalEntries([]);
 
     archiveRepository
       .listPublishedJournalsByLocation(location.id)
       .then((items) => {
-        if (!cancelled) {
-          setJournals(items);
-          setLoading(false);
+        if (cancelled) {
+          return;
         }
+        setJournalEntries(
+          items.map((summary) => ({
+            summary,
+            detail: null,
+            pending: true,
+            error: null,
+          }))
+        );
+        setLoading(false);
+
+        // 摘要先到即先铺开文章骨架；每篇正文独立请求、独立回填，单篇失败不影响其他手记。
+        items.forEach((summary, index) => {
+          archiveRepository
+            .getPublishedJournalBySlug(summary.slug)
+            .then((detail) => {
+              if (cancelled) {
+                return;
+              }
+              setJournalEntries((prev) =>
+                prev.map((entry, entryIndex) =>
+                  entryIndex === index
+                    ? {
+                        ...entry,
+                        detail,
+                        pending: false,
+                        error: detail ? null : '这篇手记当前不可访问或尚未发布。',
+                      }
+                    : entry
+                )
+              );
+            })
+            .catch((detailError: unknown) => {
+              if (cancelled) {
+                return;
+              }
+              setJournalEntries((prev) =>
+                prev.map((entry, entryIndex) =>
+                  entryIndex === index
+                    ? {
+                        ...entry,
+                        detail: null,
+                        pending: false,
+                        error:
+                          detailError instanceof Error
+                            ? `正文加载失败：${detailError.message}`
+                            : '手记正文加载失败',
+                      }
+                    : entry
+                )
+              );
+            });
+        });
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          setJournals([]);
+          setJournalEntries([]);
           setLoading(false);
           setErrorMsg(
             error instanceof Error ? error.message : '加载该地点手记列表失败'
@@ -92,22 +140,6 @@ export function LocationDrawer({
   const regionText = location
     ? [location.country, location.region].filter(Boolean).join(' · ')
     : '';
-
-  const handleOpenJournalFromDrawer = (journal: PublicJournalSummary) => {
-    const el = shellRef?.current;
-    if (el) {
-      const rect = el.getBoundingClientRect();
-      onOpenJournal(journal, {
-        left: rect.left,
-        top: rect.top,
-        width: rect.width,
-        height: rect.height,
-        borderRadius: isMobile ? 24 : 20,
-      });
-    } else {
-      onOpenJournal(journal);
-    }
-  };
 
   return (
     <PaperDrawerShell
@@ -197,7 +229,7 @@ export function LocationDrawer({
             <section aria-label="收录旅行手记">
               <div className={styles.journalsHeader}>
                 <span className={styles.sectionLabel}>
-                  关联手记 · 点击展开全文
+                  地点手记 · 完整图文
                 </span>
                 <span className={styles.journalCount}>
                   {location.publishedJournalCount} 篇
@@ -208,10 +240,8 @@ export function LocationDrawer({
                 <div className={styles.errorBox}>{errorMsg}</div>
               ) : (
                 <LocationJournalList
-                  journals={journals}
+                  entries={journalEntries}
                   loading={loading}
-                  expanded={!isMobile && expanded}
-                  onOpenJournal={handleOpenJournalFromDrawer}
                 />
               )}
             </section>

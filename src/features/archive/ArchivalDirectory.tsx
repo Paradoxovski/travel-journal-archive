@@ -344,7 +344,6 @@ export function ArchivalDirectory({
         isMobile={isMobile}
         fixed
         onClose={onCloseDrawer}
-        onOpenJournal={onOpenJournal}
       />
     </main>
   );

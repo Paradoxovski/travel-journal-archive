@@ -15,6 +15,7 @@ import {
   updateJournal,
   type AdminTripWithStops,
 } from '../../lib/supabase/adminApi';
+import { useReducedMotion } from '../../hooks/useReducedMotion';
 import type { AuthorDisplayMode, PublicJournalDetail } from '../../types/domain';
 import { formatDbError } from '../../utils/errorFormat';
 import { isValidSlug, normalizeSlug } from '../../utils/slug';
@@ -84,6 +85,14 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
   const [form, setForm] = useState<JournalEditorFormDraft | null>(null);
   const [blocks, setBlocks] = useState<EditableBlock[]>([]);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [activeEditBlockKey, setActiveEditBlockKey] = useState<string | null>(null);
+  const [previewFollowEnabled, setPreviewFollowEnabled] = useState(true);
+  const editorRootRef = useRef<HTMLDivElement | null>(null);
+  const editPaneRef = useRef<HTMLDivElement | null>(null);
+  const previewPaperRef = useRef<HTMLDivElement | null>(null);
+  const previewArticleRef = useRef<HTMLElement | null>(null);
+  const lastPreviewScrollKeyRef = useRef<string | null | undefined>(undefined);
+  const reducedMotion = useReducedMotion();
 
   // 崩溃恢复提示状态
   const [pendingSnapshot, setPendingSnapshot] = useState<JournalCrashSnapshot | null>(null);
@@ -537,6 +546,105 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
     return { detail, previewBlocks };
   }, [form, blocks, locations, mediaMap, trips, journalId, existingPublishedAt]);
 
+  // 监听后台实际滚动容器（AdminLayout 的 <main>）：把左侧视口位置映射为当前编辑块，
+  // 让右侧粘性预览在滚动长手记时自动翻到对应段落/图片，而不是一直停在文章顶部。
+  useEffect(() => {
+    const root = editorRootRef.current;
+    if (loading || !root) {
+      return;
+    }
+    const scrollContainer = root.closest<HTMLElement>('main');
+    const editPane = editPaneRef.current;
+    if (!scrollContainer || !editPane) {
+      return;
+    }
+
+    let rafId: number | null = null;
+    const updateActiveBlock = () => {
+      rafId = null;
+      if (editPane.offsetParent === null) {
+        return;
+      }
+      const containerRect = scrollContainer.getBoundingClientRect();
+      const anchorY = containerRect.top + Math.min(containerRect.height * 0.36, 360);
+      const blockCards = editPane.querySelectorAll<HTMLElement>('[data-block-key]');
+      let nextKey: string | null = null;
+      for (const card of blockCards) {
+        if (card.getBoundingClientRect().top <= anchorY) {
+          nextKey = card.dataset.blockKey ?? null;
+        } else {
+          break;
+        }
+      }
+      setActiveEditBlockKey((prev) => (prev === nextKey ? prev : nextKey));
+    };
+    const handleScroll = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(updateActiveBlock);
+      }
+    };
+
+    scrollContainer.addEventListener('scroll', handleScroll, { passive: true });
+    updateActiveBlock();
+    return () => {
+      scrollContainer.removeEventListener('scroll', handleScroll);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [loading, journalId]);
+
+  // 预览跟随：保持当前编辑块（或左上角基础档案）在预览窗视口上方。
+  // 首次切换块时平滑滚动；同一块内编辑/输入只做像素级保持，不重复重启动画。
+  useEffect(() => {
+    const previewPaper = previewPaperRef.current;
+    const previewArticle = previewArticleRef.current;
+    if (!previewPaper || !previewArticle || !previewFollowEnabled) {
+      lastPreviewScrollKeyRef.current = undefined;
+      return;
+    }
+
+    let targetTop = 0;
+    if (activeEditBlockKey !== null) {
+      const blockIndex = blocks.findIndex(
+        (block) => block._clientKey === activeEditBlockKey
+      );
+      if (blockIndex < 0) {
+        return;
+      }
+      const target = previewArticle.querySelector<HTMLElement>(
+        `[data-preview-block="${blockIndex}"]`
+      );
+      if (!target) {
+        // 空标题/空正文等尚未进入渲染的块：待用户输入出现可预览节点后本 effect 会随 blocks 重新执行。
+        return;
+      }
+      targetTop =
+        target.getBoundingClientRect().top -
+        previewPaper.getBoundingClientRect().top +
+        previewPaper.scrollTop -
+        14;
+      targetTop = Math.max(0, targetTop);
+    }
+
+    if (Math.abs(previewPaper.scrollTop - targetTop) <= 2) {
+      lastPreviewScrollKeyRef.current = activeEditBlockKey;
+      return;
+    }
+    const sameBlock = lastPreviewScrollKeyRef.current === activeEditBlockKey;
+    lastPreviewScrollKeyRef.current = activeEditBlockKey;
+    previewPaper.scrollTo({
+      top: targetTop,
+      behavior: reducedMotion || sameBlock ? 'auto' : 'smooth',
+    });
+  }, [
+    activeEditBlockKey,
+    blocks,
+    mobilePane,
+    previewFollowEnabled,
+    reducedMotion,
+  ]);
+
   if (loading) {
     return <div className={adminStyles.emptyText}>正在加载手记编辑器…</div>;
   }
@@ -581,7 +689,19 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
           : '';
 
   return (
-    <div className={styles.editorRoot}>
+    <div
+      ref={editorRootRef}
+      className={styles.editorRoot}
+      onFocusCapture={(event) => {
+        const target = event.target as HTMLElement | null;
+        const editPane = editPaneRef.current;
+        if (!target || !editPane?.contains(target)) {
+          return;
+        }
+        const blockCard = target?.closest<HTMLElement>('[data-block-key]');
+        setActiveEditBlockKey(blockCard?.dataset.blockKey ?? null);
+      }}
+    >
       {/* 吸顶头部容器：确保滚动编辑长手记时保存按钮与恢复提示横幅始终清晰可见 */}
       <div className={styles.stickyHeader}>
         {/* 顶部工具栏 */}
@@ -687,6 +807,7 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
       {/* 左右分栏工作区：左侧编辑表单 + 4 块编辑，右侧复用共用 BlockRenderer 实时预览 */}
       <div className={styles.workbench}>
         <div
+          ref={editPaneRef}
           className={`${styles.pane} ${mobilePane !== 'edit' ? styles.hiddenPaneMobile : ''}`}
         >
           <section className={adminStyles.panel}>
@@ -905,9 +1026,22 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
           className={`${styles.pane} ${mobilePane !== 'preview' ? styles.hiddenPaneMobile : ''}`}
           aria-label="手记实时预览"
         >
-          <div className={styles.previewPaper}>
-            <span className={styles.previewBadge}>实时预览 · 与公开阅读页共用 BlockRenderer</span>
-            <article>
+          <div ref={previewPaperRef} className={styles.previewPaper}>
+            <div className={styles.previewTopline}>
+              <span className={styles.previewBadge}>实时预览 · 跟随当前编辑位置</span>
+              <button
+                type="button"
+                className={`${styles.previewFollowToggle} ${
+                  previewFollowEnabled ? styles.previewFollowToggleActive : ''
+                }`}
+                aria-pressed={previewFollowEnabled}
+                title="开启后，滚动或聚焦左侧编辑内容时，右侧实时预览会自动翻到对应段落"
+                onClick={() => setPreviewFollowEnabled((prev) => !prev)}
+              >
+                {previewFollowEnabled ? '跟随已开启' : '跟随已关闭'}
+              </button>
+            </div>
+            <article ref={previewArticleRef}>
               <JournalMetaHeader journal={previewModel.detail} />
               <BlockRenderer
                 blocks={previewModel.previewBlocks}

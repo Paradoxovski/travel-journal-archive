@@ -66,9 +66,9 @@ function createStarCatalog(compact: boolean): StarSpec[] {
       layer: 0,
       radius: 0.45 + rand() * 0.65,
       baseAlpha: 0.16 + rand() * 0.4,
-      twinkleSpeed: 0.5 + rand() * 1.35,
+      twinkleSpeed: 0.65 + rand() * 1.5,
       twinklePhase: rand() * Math.PI * 2,
-      twinkleAmp: 0.28 + rand() * 0.34,
+      twinkleAmp: 0.4 + rand() * 0.38,
       color: STAR_PALETTES[Math.floor(rand() * STAR_PALETTES.length)],
       hasFlare: false,
     });
@@ -81,11 +81,11 @@ function createStarCatalog(compact: boolean): StarSpec[] {
       layer: 1,
       radius: 0.8 + rand() * 0.75,
       baseAlpha: 0.36 + rand() * 0.48,
-      twinkleSpeed: 0.7 + rand() * 1.55,
+      twinkleSpeed: 0.8 + rand() * 1.7,
       twinklePhase: rand() * Math.PI * 2,
-      twinkleAmp: 0.3 + rand() * 0.38,
+      twinkleAmp: 0.48 + rand() * 0.38,
       color: STAR_PALETTES[Math.floor(rand() * STAR_PALETTES.length)],
-      hasFlare: false,
+      hasFlare: rand() > 0.86,
     });
   }
 
@@ -96,11 +96,11 @@ function createStarCatalog(compact: boolean): StarSpec[] {
       layer: 2,
       radius: 1.2 + rand() * 0.75,
       baseAlpha: 0.65 + rand() * 0.32,
-      twinkleSpeed: 0.6 + rand() * 1.15,
+      twinkleSpeed: 0.75 + rand() * 1.35,
       twinklePhase: rand() * Math.PI * 2,
-      twinkleAmp: 0.24 + rand() * 0.28,
+      twinkleAmp: 0.4 + rand() * 0.32,
       color: STAR_PALETTES[Math.floor(rand() * 3)],
-      hasFlare: rand() > 0.45,
+      hasFlare: rand() > 0.32,
     });
   }
 
@@ -211,16 +211,24 @@ export function CosmicStarfield({
         const x = wrapUnit(s.nx - smoothLng * p + slowDriftX * (s.layer + 1)) * width;
         const y = wrapUnit(s.ny + smoothLat * p * 0.75 + slowDriftY * (s.layer + 1)) * height;
 
+        // 双频叠加：主波决定明暗呼吸，次波制造不规则的碎闪；平方波峰让亮起时更像真实的星芒一闪。
+        const primaryWave = Math.sin(tSec * s.twinkleSpeed + s.twinklePhase);
+        const secondaryWave = Math.sin(
+          tSec * s.twinkleSpeed * 2.13 + s.twinklePhase * 1.37
+        );
+        const shimmer = Math.max(
+          0,
+          Math.min(1, 0.5 + 0.5 * (primaryWave * 0.82 + secondaryWave * 0.18))
+        );
         const twinkle = reducedMotion
           ? 1
-          : 1 -
-            s.twinkleAmp * 0.5 +
-            Math.sin(tSec * s.twinkleSpeed + s.twinklePhase) * (s.twinkleAmp * 0.5);
+          : 1 - s.twinkleAmp + s.twinkleAmp * Math.pow(shimmer, 1.35);
         const alpha = Math.max(0.06, Math.min(1, s.baseAlpha * twinkle * zoomFade));
+        const peak = reducedMotion ? 0.55 : Math.pow(shimmer, 2.4);
 
         if (s.layer === 2) {
-          const haloSize = s.radius * 9.5;
-          ctx.globalAlpha = alpha * 0.62;
+          const haloSize = s.radius * (8.6 + peak * 2.4);
+          ctx.globalAlpha = alpha * (0.48 + peak * 0.3);
           ctx.drawImage(
             haloSprite,
             x - haloSize * 0.5,
@@ -229,16 +237,20 @@ export function CosmicStarfield({
             haloSize
           );
           ctx.globalAlpha = 1;
+        }
 
-          if (s.hasFlare) {
-            const flareLen = s.radius * 3.1;
-            ctx.strokeStyle = `rgba(${s.color}, ${(alpha * 0.28).toFixed(3)})`;
-            ctx.lineWidth = 0.65;
+        if (s.hasFlare) {
+          // 中远景的少量十字星芒跟随亮度峰值显现，形成「一闪一闪亮晶晶」的层次而不增加节点。
+          const flareLen = s.radius * (s.layer === 2 ? 3.6 : 2.9);
+          const flareAlpha = alpha * (0.1 + peak * 0.52);
+          if (flareAlpha > 0.035) {
+            ctx.strokeStyle = `rgba(${s.color}, ${flareAlpha.toFixed(3)})`;
+            ctx.lineWidth = s.layer === 2 ? 0.72 : 0.55;
             ctx.beginPath();
             ctx.moveTo(x - flareLen, y);
             ctx.lineTo(x + flareLen, y);
-            ctx.moveTo(x, y - flareLen * 0.85);
-            ctx.lineTo(x, y + flareLen * 0.85);
+            ctx.moveTo(x, y - flareLen * 0.86);
+            ctx.lineTo(x, y + flareLen * 0.86);
             ctx.stroke();
           }
         }

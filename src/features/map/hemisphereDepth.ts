@@ -11,7 +11,7 @@ export interface HemisphereDepthResult {
   opacity: string;
   filter: string;
   isFarside: boolean;
-  /** 背面深度较大时关闭指针命中，避免误触球体背面卡片（选中态除外） */
+  /** 保留字段以兼容调用方；当前所有可见的半透明背侧挂卡都允许点击飞往对应地点 */
   disablePointer: boolean;
   zIndex: string;
 }
@@ -61,8 +61,9 @@ export function computeHemisphereDepthStyle(
   const blurPx = (1 - smooth) * 1.6;
   const saturation = 0.65 + smooth * 0.35;
   const isFarside = dot < 0.02;
-  // 只要挂卡仍处在可见地平线边缘（dot >= -0.32），始终允许用户点击；仅完全转到地球背面不可见时禁用指针
-  const disablePointer = !isSelected && dot < -0.32;
+  // 地球另一端以半透明展示的挂卡同样承担快速导航：始终允许点击并由相机飞往对应区域。
+  // 仅通过透明度与景深表达“尚未转到正面”，不再用 pointer-events 阻断交互。
+  const disablePointer = false;
 
   return {
     opacity: opacity.toFixed(3),
