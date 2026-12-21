@@ -239,6 +239,9 @@
   min-height: 0;
   overflow-y: auto;
   padding-bottom: max(22px, env(safe-area-inset-bottom));
+  /* 启用 CSS 容器查询：拖动调宽时零延迟实时切换内部封面与卡片网格布局 */
+  container-type: inline-size;
+  container-name: paper-drawer;
 }
 
 .scrollArea::-webkit-scrollbar {

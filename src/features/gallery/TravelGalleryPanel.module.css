@@ -149,36 +149,38 @@
 
 .desktopTeaserCard {
   pointer-events: auto;
-  width: 68px;
-  height: 82px;
-  padding: 2px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(12, 16, 26, 0.72);
+  width: 154px;
+  height: 130px;
+  padding: 3px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: rgba(12, 16, 26, 0.78);
   overflow: hidden;
   cursor: pointer;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.52);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.58);
   transition:
     opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1),
     transform 0.7s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.2s ease;
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .desktopTeaserCard:hover {
-  border-color: rgba(255, 255, 255, 0.58);
+  border-color: rgba(255, 255, 255, 0.68);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.68);
 }
 
 .mobileTeaserCard {
   pointer-events: auto;
-  width: 44px;
-  height: 44px;
+  width: 78px;
+  height: 66px;
   padding: 2px;
   border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(12, 16, 26, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(12, 16, 26, 0.78);
   overflow: hidden;
   cursor: pointer;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.54);
   transition:
     opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1),
     transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
@@ -405,6 +407,38 @@
   flex-direction: column;
   gap: 12px;
   margin-bottom: 12px;
+}
+
+/* 拖动调宽实时切换的多列杂志画报布局（替代单纯放大缩小） */
+.editorialGrid {
+  display: grid;
+  grid-auto-flow: dense;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.gridBalanced {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.gridWide {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.gridGallery {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.gridSpan2 {
+  grid-column: span 2;
+}
+
+.gridItem {
+  min-width: 0;
+}
+
+.gridItem .photoCard {
+  height: 100%;
 }
 
 .singleRow {

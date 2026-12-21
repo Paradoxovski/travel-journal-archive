@@ -121,52 +121,58 @@ export function LocationDrawer({
       onClose={onClose}
     >
       {location ? (
-        <>
-          <div
-            className={`${styles.heroWrap} ${
-              expanded ? styles.heroExpanded : ''
-            }`}
-          >
-            <img
-              className={styles.heroImg}
-              src={location.resolvedStorageUrl || '/fallback-cover.svg'}
-              alt={`${location.name}代表照片`}
-              decoding="async"
-              onError={(e) => {
-                const img = e.currentTarget;
-                if (!img.src.endsWith('/fallback-cover.svg')) {
-                  img.src = '/fallback-cover.svg';
-                }
-              }}
-            />
-            <div className={styles.heroFade} aria-hidden="true" />
-            {showBackToGallery ? (
-              <button
-                type="button"
-                className={styles.backToGalleryBtn}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (onBackToGallery) {
-                    onBackToGallery();
-                  } else {
-                    onClose();
+        <div className={styles.drawerContent}>
+          <div className={styles.topShowcase}>
+            <div
+              className={`${styles.heroWrap} ${
+                expanded ? styles.heroExpanded : ''
+              }`}
+            >
+              <img
+                className={styles.heroImg}
+                src={location.resolvedStorageUrl || '/fallback-cover.svg'}
+                alt={`${location.name}代表照片`}
+                decoding="async"
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  if (!img.src.endsWith('/fallback-cover.svg')) {
+                    img.src = '/fallback-cover.svg';
                   }
                 }}
-                data-testid="back-to-gallery-btn"
-              >
-                ← 返回旅图画廊
-              </button>
-            ) : null}
-            <div className={styles.heroTextWrap}>
-              <div className={styles.heroCoord}>
-                {formatWgs84(location.lng, location.lat)}
+              />
+              <div className={styles.heroFade} aria-hidden="true" />
+              {showBackToGallery ? (
+                <button
+                  type="button"
+                  className={styles.backToGalleryBtn}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onBackToGallery) {
+                      onBackToGallery();
+                    } else {
+                      onClose();
+                    }
+                  }}
+                  data-testid="back-to-gallery-btn"
+                >
+                  ← 返回旅图画廊
+                </button>
+              ) : null}
+              <div className={styles.heroTextWrap}>
+                <div className={styles.heroCoord}>
+                  {formatWgs84(location.lng, location.lat)}
+                </div>
+                <h2 className={styles.heroTitle}>{location.name}</h2>
               </div>
-              <h2 className={styles.heroTitle}>{location.name}</h2>
             </div>
-          </div>
 
-          <div className={styles.body}>
             <section className={styles.profileSection} aria-label="地点基本档案">
+              <div className={styles.profileWideHeading}>
+                <div className={styles.profileWideCoord}>
+                  {formatWgs84(location.lng, location.lat)}
+                </div>
+                <h2 className={styles.profileWideTitle}>{location.name}</h2>
+              </div>
               <div className={styles.badgeRow}>
                 {regionText ? (
                   <span className={styles.regionPill}>{regionText}</span>
@@ -185,7 +191,9 @@ export function LocationDrawer({
                 <p className={styles.description}>{location.description}</p>
               ) : null}
             </section>
+          </div>
 
+          <div className={styles.body}>
             <section aria-label="收录旅行手记">
               <div className={styles.journalsHeader}>
                 <span className={styles.sectionLabel}>
@@ -208,7 +216,7 @@ export function LocationDrawer({
               )}
             </section>
           </div>
-        </>
+        </div>
       ) : null}
     </PaperDrawerShell>
   );

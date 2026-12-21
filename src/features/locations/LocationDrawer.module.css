@@ -1,4 +1,14 @@
-/* 右侧浅象牙画廊信息窗内部布局：继承 V3.1.7 全出血 Hero 摄影 + 浅暖档案正文区 + 放大双列自适应 */
+/* 右侧浅象牙画廊信息窗内部布局：继承 V3.1.7 全出血 Hero 摄影 + 容器查询实时切换杂志分栏与多列网格 */
+
+.drawerContent {
+  display: flex;
+  flex-direction: column;
+}
+
+.topShowcase {
+  display: flex;
+  flex-direction: column;
+}
 
 .heroWrap {
   position: relative;
@@ -12,6 +22,28 @@
 
 .heroExpanded {
   height: 272px;
+}
+
+.profileWideHeading {
+  display: none;
+}
+
+.profileWideCoord {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--ink-subtle);
+  margin-bottom: 6px;
+}
+
+.profileWideTitle {
+  margin: 0 0 14px;
+  font-family: var(--font-serif);
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: 0.02em;
+  color: var(--ink-main);
 }
 
 .heroImg {
@@ -95,13 +127,75 @@
 }
 
 .body {
-  padding: 18px 20px 24px;
+  padding: 18px 20px 26px;
 }
 
 .profileSection {
-  padding-bottom: 16px;
-  margin-bottom: 18px;
+  padding: 16px 20px 16px;
   border-bottom: 1px solid var(--gallery-border);
+}
+
+/* 宽幅 / 伪全屏下自动切换为「左摄影主图 + 右浅象牙文字档案」杂志分栏 */
+@container paper-drawer (min-width: 560px) {
+  .heroWrap {
+    height: 280px;
+  }
+
+  .body {
+    padding: 20px 26px 28px;
+  }
+
+  .profileSection {
+    padding: 18px 26px 18px;
+  }
+}
+
+@container paper-drawer (min-width: 780px) {
+  .topShowcase {
+    display: grid;
+    grid-template-columns: minmax(0, 1.28fr) minmax(260px, 0.92fr);
+    align-items: stretch;
+    border-bottom: 1px solid var(--gallery-border);
+  }
+
+  .heroWrap,
+  .heroExpanded {
+    height: 360px;
+  }
+
+  .heroFade {
+    background: linear-gradient(
+      180deg,
+      rgba(9, 13, 21, 0.24) 0%,
+      rgba(9, 13, 21, 0.04) 48%,
+      rgba(12, 14, 18, 0.34) 100%
+    );
+  }
+
+  .heroTextWrap {
+    display: none;
+  }
+
+  .profileSection {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 58px 30px 28px;
+    border-bottom: none;
+    background: linear-gradient(
+      180deg,
+      rgba(255, 253, 249, 0.65) 0%,
+      rgba(248, 243, 234, 0.55) 100%
+    );
+  }
+
+  .profileWideHeading {
+    display: block;
+  }
+
+  .body {
+    padding: 24px 30px 32px;
+  }
 }
 
 .badgeRow {

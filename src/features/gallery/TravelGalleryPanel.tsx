@@ -38,6 +38,15 @@ export interface TravelGalleryPanelProps {
   onRevealPhoto: (photo: PublicGalleryPhoto) => void;
 }
 
+type GalleryLayoutMode = 'compact' | 'balanced' | 'wide' | 'gallery';
+
+function computeGalleryLayoutMode(widthPx: number): GalleryLayoutMode {
+  if (widthPx >= 1080) return 'gallery';
+  if (widthPx >= 800) return 'wide';
+  if (widthPx >= 520) return 'balanced';
+  return 'compact';
+}
+
 interface LookbookBlock {
   kind: 'hero' | 'pair' | 'cinema' | 'square';
   items: Array<{ photo: PublicGalleryPhoto; index: number }>;
@@ -155,6 +164,9 @@ export function TravelGalleryPanel({
   const [teaserLoaded, setTeaserLoaded] = useState(false);
 
   const blocks = useMemo(() => buildEditorialBlocks(photos), [photos]);
+  const layoutMode: GalleryLayoutMode = isMobile
+    ? 'compact'
+    : computeGalleryLayoutMode(resizeCtrl.widthPx);
   const shouldLoop = photos.length >= 2;
   const isVisible = open && !tempHidden && photos.length > 0;
   const isTrackPlaying =
@@ -203,7 +215,7 @@ export function TravelGalleryPanel({
     [isMobile, shouldLoop, photos.length, scrollMemoryRef]
   );
 
-  // 打开或返回橱窗时，立刻精准还原上次记忆的轨道偏移
+  // 打开或返回橱窗时，立刻精准还原上次记忆的轨道偏移；布局档位切换时同步重算无缝折返周期
   useEffect(() => {
     if (!isVisible || collapsed) {
       return;
@@ -215,7 +227,7 @@ export function TravelGalleryPanel({
       applyTrackOffset(saved);
     });
     return () => cancelAnimationFrame(raf);
-  }, [isVisible, collapsed, isMobile, scrollMemoryRef, applyTrackOffset]);
+  }, [isVisible, collapsed, isMobile, layoutMode, scrollMemoryRef, applyTrackOffset]);
 
   // 收起态按钮旁边真实照片持续渐显 → 停留 → 渐隐轮播
   useEffect(() => {
@@ -534,40 +546,81 @@ export function TravelGalleryPanel({
     );
   };
 
-  const renderDesktopSegment = (suffix: string) => (
-    <div
-      ref={suffix === 'a' ? firstSegmentRef : undefined}
-      className={styles.editorialSegment}
-      aria-hidden={suffix === 'b'}
-    >
-      {blocks.map((block, bIdx) => {
-        if (block.kind === 'pair') {
+  const renderDesktopSegment = (suffix: string) => {
+    if (layoutMode !== 'compact') {
+      const gridClass =
+        layoutMode === 'gallery'
+          ? styles.gridGallery
+          : layoutMode === 'wide'
+            ? styles.gridWide
+            : styles.gridBalanced;
+      return (
+        <div
+          ref={suffix === 'a' ? firstSegmentRef : undefined}
+          className={`${styles.editorialGrid} ${gridClass}`}
+          aria-hidden={suffix === 'b'}
+          data-gallery-layout-segment={layoutMode}
+        >
+          {photos.map((photo, idx) => {
+            // 不同列数下呈现真实的杂志跨栏节奏，而非单纯把同一张图拉大
+            const isFeature =
+              (layoutMode === 'balanced' && idx % 5 === 0) ||
+              (layoutMode === 'wide' && idx % 6 === 0) ||
+              (layoutMode === 'gallery' && idx % 7 === 0);
+            const aspectClass = isFeature
+              ? styles.aspectCinema
+              : idx % 3 === 1
+                ? styles.aspectPortrait
+                : styles.aspectHero;
+            return (
+              <div
+                key={`${suffix}-${layoutMode}-${photo.id}-${idx}`}
+                className={`${styles.gridItem} ${isFeature ? styles.gridSpan2 : ''}`}
+              >
+                {renderPhotoCard(photo, idx, aspectClass, `${suffix}-g-${idx}`)}
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    return (
+      <div
+        ref={suffix === 'a' ? firstSegmentRef : undefined}
+        className={styles.editorialSegment}
+        aria-hidden={suffix === 'b'}
+        data-gallery-layout-segment="compact"
+      >
+        {blocks.map((block, bIdx) => {
+          if (block.kind === 'pair') {
+            return (
+              <div key={`${suffix}-pair-${bIdx}`} className={styles.pairRow}>
+                <div className={styles.pairColTall}>
+                  {renderPhotoCard(block.items[0].photo, block.items[0].index, styles.aspectPortrait, `${suffix}-p0`)}
+                </div>
+                <div className={styles.pairColOffset}>
+                  {renderPhotoCard(block.items[1].photo, block.items[1].index, styles.aspectSoftTall, `${suffix}-p1`)}
+                </div>
+              </div>
+            );
+          }
+          const item = block.items[0];
+          const aspectClass =
+            block.kind === 'hero'
+              ? styles.aspectHero
+              : block.kind === 'cinema'
+                ? styles.aspectCinema
+                : styles.aspectSquare;
           return (
-            <div key={`${suffix}-pair-${bIdx}`} className={styles.pairRow}>
-              <div className={styles.pairColTall}>
-                {renderPhotoCard(block.items[0].photo, block.items[0].index, styles.aspectPortrait, `${suffix}-p0`)}
-              </div>
-              <div className={styles.pairColOffset}>
-                {renderPhotoCard(block.items[1].photo, block.items[1].index, styles.aspectSoftTall, `${suffix}-p1`)}
-              </div>
+            <div key={`${suffix}-${block.kind}-${bIdx}`} className={styles.singleRow}>
+              {renderPhotoCard(item.photo, item.index, aspectClass, `${suffix}-s${bIdx}`)}
             </div>
           );
-        }
-        const item = block.items[0];
-        const aspectClass =
-          block.kind === 'hero'
-            ? styles.aspectHero
-            : block.kind === 'cinema'
-              ? styles.aspectCinema
-              : styles.aspectSquare;
-        return (
-          <div key={`${suffix}-${block.kind}-${bIdx}`} className={styles.singleRow}>
-            {renderPhotoCard(item.photo, item.index, aspectClass, `${suffix}-s${bIdx}`)}
-          </div>
-        );
-      })}
-    </div>
-  );
+        })}
+      </div>
+    );
+  };
 
   const renderMobileSegment = (suffix: string) => (
     <div
@@ -597,6 +650,7 @@ export function TravelGalleryPanel({
         aria-label="动态旅行画廊"
         aria-hidden={!isVisible}
         data-testid="travel-gallery-panel"
+        data-layout-mode={layoutMode}
         data-pseudo-fullscreen={resizeCtrl.isPseudoFullscreen ? 'true' : 'false'}
       >
         {/* 桌面端左侧中央控制点：左右拖动自由调节宽度，双击进退约 80% 伪全屏（不关闭窗口） */}
