@@ -35,6 +35,21 @@
   transition: stroke-dashoffset 0.35s ease-out;
 }
 
+/* 从顶端极点向下延伸的四条对称透视射线（置于球盘裁剪层外，呼应样板轨道构图） */
+.apexRay {
+  fill: none;
+  stroke: rgba(214, 230, 255, 0.26);
+  stroke-width: 1;
+  stroke-linecap: round;
+  stroke-dasharray: 1200;
+  transition: stroke-dashoffset 0.36s ease-out;
+}
+
+.apexPoint {
+  fill: rgba(226, 238, 255, 0.62);
+  transition: opacity 0.28s ease;
+}
+
 .horizonGlow {
   fill: none;
   stroke: url(#tjaHorizonGrad);

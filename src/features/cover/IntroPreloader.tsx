@@ -132,6 +132,9 @@ export function IntroPreloader({
         r: 325,
         arcD: 'M -40 660 A 325 325 0 0 1 430 660',
         arcLen: 560,
+        apexY: 128,
+        rayBottomY: 844,
+        rayTargetsX: [-24, 108, 282, 414],
       }
     : {
         viewBox: '0 0 1440 900',
@@ -140,9 +143,13 @@ export function IntroPreloader({
         r: 888,
         arcD: 'M 18 900 A 888 888 0 0 1 1422 900',
         arcLen: 1560,
+        apexY: 92,
+        rayBottomY: 900,
+        rayTargetsX: [110, 480, 960, 1330],
       };
 
   const scaledArcOffset = Math.round(geo.arcLen * (1 - progress / 100));
+  const rayOffset = Math.round(1200 * (1 - Math.min(1, progress / 90)));
   const topY = geo.cy - geo.r;
   const clipId = isMobile ? 'tjaEarthClipMobile' : 'tjaEarthClipDesktop';
 
@@ -173,7 +180,31 @@ export function IntroPreloader({
           </clipPath>
         </defs>
 
-        {/* 所有经纬线严格裁剪在真实封面地球圆盘内部，零越界尖顶 */}
+        {/* 从顶端极点对称向下延伸的四条透视放射线（参考样板 V3.2.3 构图，不受球盘裁剪） */}
+        <g aria-hidden="true">
+          {geo.rayTargetsX.map((tx, idx) => (
+            <line
+              key={tx}
+              x1={geo.cx}
+              y1={geo.apexY}
+              x2={tx}
+              y2={geo.rayBottomY}
+              className={styles.apexRay}
+              style={{
+                strokeDashoffset: Math.round(rayOffset * (1 + idx * 0.04)),
+              }}
+            />
+          ))}
+          <circle
+            cx={geo.cx}
+            cy={geo.apexY}
+            r={isMobile ? 1.8 : 2.2}
+            className={styles.apexPoint}
+            style={{ opacity: progress > 0 ? 1 : 0 }}
+          />
+        </g>
+
+        {/* 所有球内经纬线严格裁剪在真实封面地球圆盘内部 */}
         <g clipPath={`url(#${clipId})`}>
           <circle
             cx={geo.cx}
