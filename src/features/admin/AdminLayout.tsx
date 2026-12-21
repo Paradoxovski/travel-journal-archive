@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../stores/useAuthStore';
+import { AdminGuideTour } from './AdminGuideTour';
 import styles from './admin.module.css';
 
 const NAV_ITEMS = [
@@ -17,6 +19,7 @@ export function AdminLayout() {
   const navigate = useNavigate();
   const email = useAuthStore((s) => s.email);
   const signOut = useAuthStore((s) => s.signOut);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const handleLogout = async () => {
     await signOut();
@@ -48,6 +51,14 @@ export function AdminLayout() {
 
         <div className={styles.sidebarFooter}>
           {email ? <div className={styles.userEmail}>{email}</div> : null}
+          <button
+            type="button"
+            className={styles.btn}
+            onClick={() => setGuideOpen(true)}
+            data-testid="open-admin-guide-btn"
+          >
+            ✦ 后台使用引导
+          </button>
           <Link to="/" className={styles.btn}>
             ← 返回公开地图
           </Link>
@@ -69,6 +80,8 @@ export function AdminLayout() {
         </div>
         <Outlet />
       </main>
+
+      <AdminGuideTour open={guideOpen} onClose={() => setGuideOpen(false)} />
     </div>
   );
 }

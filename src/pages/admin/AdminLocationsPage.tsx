@@ -1,8 +1,13 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import styles from '../../features/admin/admin.module.css';
+import { LocationMiniPickerMap } from '../../features/map/LocationMiniPickerMap';
 import { MediaPickerModal } from '../../features/media/MediaPickerModal';
 import type { LocationRow } from '../../lib/db/database.types';
+import {
+  searchPlacesByName,
+  type GeocodingCandidate,
+} from '../../lib/geo/geocoder';
 import {
   createLocation,
   deleteLocation,
@@ -31,6 +36,57 @@ export function AdminLocationsPage() {
   const [coverMediaId, setCoverMediaId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<LocationRow | null>(null);
+
+  const [geoQuery, setGeoQuery] = useState('');
+  const [geoLoading, setGeoLoading] = useState(false);
+  const [geoError, setGeoError] = useState<string | null>(null);
+  const [geoResults, setGeoResults] = useState<GeocodingCandidate[]>([]);
+  const geoAbortRef = useRef<AbortController | null>(null);
+
+  const handleGeoSearch = async () => {
+    const q = geoQuery.trim();
+    if (!q) return;
+    geoAbortRef.current?.abort();
+    const controller = new AbortController();
+    geoAbortRef.current = controller;
+    setGeoLoading(true);
+    setGeoError(null);
+    try {
+      const results = await searchPlacesByName(q, controller.signal);
+      setGeoResults(results);
+      if (results.length === 0) {
+        setGeoError('未找到匹配的地理坐标，请尝试更换地名关键词或直接在下方地图点选。');
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        setGeoError(
+          err instanceof Error
+            ? err.message
+            : '地名检索失败，请使用下方地图点选或手动输入坐标。'
+        );
+      }
+    } finally {
+      setGeoLoading(false);
+    }
+  };
+
+  const handleApplyCandidate = (candidate: GeocodingCandidate) => {
+    setName(candidate.name);
+    if (!slug.trim()) {
+      const guessed = normalizeSlug(candidate.name);
+      if (guessed) setSlug(guessed);
+    }
+    if (candidate.country) setCountry(candidate.country);
+    if (candidate.region) setRegion(candidate.region);
+    setLng(String(candidate.lng));
+    setLat(String(candidate.lat));
+    setGeoResults([]);
+    setGeoError(null);
+    setOkMsg(`已定位至「${candidate.displayLabel}」(${candidate.lng}, ${candidate.lat})，可在下方地图微调或直接创建。`);
+  };
+
+  const parsedMapLng = lng.trim() !== '' && Number.isFinite(Number(lng)) ? Number(lng) : null;
+  const parsedMapLat = lat.trim() !== '' && Number.isFinite(Number(lat)) ? Number(lat) : null;
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -166,6 +222,81 @@ export function AdminLocationsPage() {
       <div className={styles.splitGrid}>
         <section className={styles.panel}>
           <h2 className={styles.panelTitle}>{editingId ? '编辑地点' : '新建地点'}</h2>
+
+          {/* 中文地名搜索自动定位 + 嵌入式地图选点 */}
+          <div className={styles.subBox} style={{ marginBottom: 14 }}>
+            <div className={styles.field} style={{ marginBottom: 8 }}>
+              <label className={styles.label} htmlFor="loc-geo-search">
+                智能搜索地名自动填坐标（支持中文地名，数据来源 OpenStreetMap）
+              </label>
+              <div className={styles.btnRow}>
+                <input
+                  id="loc-geo-search"
+                  className={styles.input}
+                  style={{ flex: 1 }}
+                  value={geoQuery}
+                  onChange={(e) => setGeoQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleGeoSearch();
+                    }
+                  }}
+                  placeholder="例如：京都清水寺、成都、北京故宫"
+                  data-testid="location-geo-search-input"
+                />
+                <button
+                  type="button"
+                  className={`${styles.btnPrimary} ${styles.btnSmall}`}
+                  disabled={geoLoading || !geoQuery.trim()}
+                  onClick={() => void handleGeoSearch()}
+                  data-testid="location-geo-search-btn"
+                >
+                  {geoLoading ? '检索中…' : '搜索定位'}
+                </button>
+              </div>
+            </div>
+
+            {geoError ? (
+              <div className={styles.noticeWarn} style={{ marginBottom: 8, padding: '8px 10px', fontSize: 12 }}>
+                {geoError}
+              </div>
+            ) : null}
+
+            {geoResults.length > 0 ? (
+              <div className={styles.itemList} style={{ marginBottom: 10 }}>
+                {geoResults.map((cand) => (
+                  <button
+                    key={cand.id}
+                    type="button"
+                    className={styles.itemCard}
+                    style={{ width: '100%', textAlign: 'left', cursor: 'pointer' }}
+                    onClick={() => handleApplyCandidate(cand)}
+                  >
+                    <div className={styles.itemMain}>
+                      <div className={styles.itemTitle} style={{ fontSize: 13 }}>
+                        {cand.name}
+                      </div>
+                      <div className={styles.itemMeta}>
+                        {cand.displayLabel} · ({cand.lng}, {cand.lat})
+                      </div>
+                    </div>
+                    <span className={`${styles.badge} ${styles.badgePub}`}>填入坐标</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            <LocationMiniPickerMap
+              lng={parsedMapLng}
+              lat={parsedMapLat}
+              onPick={(pickedLng, pickedLat) => {
+                setLng(String(pickedLng));
+                setLat(String(pickedLat));
+              }}
+            />
+          </div>
+
           <form className={styles.form} onSubmit={(e) => void handleSubmit(e)}>
             <div className={styles.field}>
               <label className={styles.label} htmlFor="loc-name">

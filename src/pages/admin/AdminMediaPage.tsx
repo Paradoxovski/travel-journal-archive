@@ -1,32 +1,63 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import styles from '../../features/admin/admin.module.css';
+import { useBatchMediaUpload } from '../../features/media/useBatchMediaUpload';
 import { useMediaDelete } from '../../features/media/useMediaDelete';
-import { useMediaUpload } from '../../features/media/useMediaUpload';
-import type { MediaRow } from '../../lib/db/database.types';
+import type { MediaFolderRow, MediaRow } from '../../lib/db/database.types';
 import { resolveMediaUrl } from '../../lib/storage/mediaStorage';
 import {
+  createMediaFolder,
+  deleteMediaFolder,
   fetchMediaReferenceSummary,
   listAdminMedia,
+  listMediaFolders,
+  moveMediaToFolder,
+  renameMediaFolder,
+  reorderMediaFolders,
   updateMediaAltText,
   type MediaReferenceSummary,
 } from '../../lib/supabase/adminApi';
 import { formatDbError } from '../../utils/errorFormat';
 
+type FolderFilter = 'all' | 'ungrouped' | string;
+
+const STATUS_LABELS = {
+  queued: '排队中',
+  processing: '去 EXIF / 压缩中',
+  uploading: '上传中',
+  done: '已完成',
+  error: '失败',
+} as const;
+
 export function AdminMediaPage() {
   const [items, setItems] = useState<MediaRow[]>([]);
+  const [folders, setFolders] = useState<MediaFolderRow[]>([]);
+  const [activeFolder, setActiveFolder] = useState<FolderFilter>('all');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [newFolderName, setNewFolderName] = useState('');
+  const [moveTargetFolderId, setMoveTargetFolderId] = useState<string>('');
+  const [dragOver, setDragOver] = useState(false);
+
   const [loading, setLoading] = useState(true);
+  const [folderBusy, setFolderBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [altInput, setAltInput] = useState('');
+  const [okMsg, setOkMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [pendingDelete, setPendingDelete] = useState<MediaRow | null>(null);
+  const [pendingDeleteFolder, setPendingDeleteFolder] =
+    useState<MediaFolderRow | null>(null);
   const [refSummary, setRefSummary] = useState<MediaReferenceSummary | null>(null);
 
-  const loadMedia = useCallback(async () => {
+  const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      setItems(await listAdminMedia());
+      const [mediaRows, folderRows] = await Promise.all([
+        listAdminMedia(),
+        listMediaFolders().catch(() => [] as MediaFolderRow[]),
+      ]);
+      setItems(mediaRows);
+      setFolders(folderRows);
       setErrorMsg(null);
     } catch (err) {
       setErrorMsg(formatDbError(err, '读取媒体库失败'));
@@ -36,20 +67,160 @@ export function AdminMediaPage() {
   }, []);
 
   useEffect(() => {
-    void loadMedia();
-  }, [loadMedia]);
+    void loadAll();
+  }, [loadAll]);
 
-  const upload = useMediaUpload(() => {
-    setAltInput('');
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-    void loadMedia();
+  const batchUpload = useBatchMediaUpload((inserted) => {
+    setItems((prev) => [inserted, ...prev.filter((m) => m.id !== inserted.id)]);
   });
 
   const del = useMediaDelete(() => {
-    void loadMedia();
+    void loadAll();
   });
+
+  const uploadTargetFolderId =
+    activeFolder === 'all' || activeFolder === 'ungrouped' ? null : activeFolder;
+
+  const folderCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    let ungrouped = 0;
+    for (const item of items) {
+      if (item.folder_id) {
+        map.set(item.folder_id, (map.get(item.folder_id) ?? 0) + 1);
+      } else {
+        ungrouped += 1;
+      }
+    }
+    return { map, ungrouped };
+  }, [items]);
+
+  const folderNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const f of folders) {
+      map.set(f.id, f.name);
+    }
+    return map;
+  }, [folders]);
+
+  const visibleItems = useMemo(() => {
+    if (activeFolder === 'all') {
+      return items;
+    }
+    if (activeFolder === 'ungrouped') {
+      return items.filter((m) => !m.folder_id);
+    }
+    return items.filter((m) => m.folder_id === activeFolder);
+  }, [items, activeFolder]);
+
+  const handleEnqueueFiles = (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    batchUpload.enqueueFiles(files, uploadTargetFolderId);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const handleCreateFolder = async () => {
+    const clean = newFolderName.trim();
+    if (!clean) return;
+    setFolderBusy(true);
+    setErrorMsg(null);
+    setOkMsg(null);
+    try {
+      const created = await createMediaFolder(clean, folders.length);
+      setNewFolderName('');
+      setFolders((prev) => [...prev, created]);
+      setActiveFolder(created.id);
+      setOkMsg(`已新建文件夹「${created.name}」。`);
+    } catch (err) {
+      setErrorMsg(formatDbError(err, '创建文件夹失败'));
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
+  const handleRenameFolder = async (folder: MediaFolderRow) => {
+    const next = window.prompt('输入新的文件夹名称：', folder.name);
+    if (next === null || !next.trim() || next.trim() === folder.name) return;
+    setFolderBusy(true);
+    setErrorMsg(null);
+    try {
+      const updated = await renameMediaFolder(folder.id, next);
+      setFolders((prev) => prev.map((f) => (f.id === folder.id ? updated : f)));
+      setOkMsg(`已重命名文件夹为「${updated.name}」。`);
+    } catch (err) {
+      setErrorMsg(formatDbError(err, '重命名文件夹失败'));
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
+  const handleMoveFolderOrder = async (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= folders.length) return;
+    const reordered = folders.slice();
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(target, 0, moved);
+    setFolders(reordered);
+    try {
+      await reorderMediaFolders(reordered.map((f) => f.id));
+    } catch (err) {
+      setErrorMsg(formatDbError(err, '更新文件夹顺序失败'));
+      void loadAll();
+    }
+  };
+
+  const handleConfirmDeleteFolder = async () => {
+    if (!pendingDeleteFolder) return;
+    const target = pendingDeleteFolder;
+    setPendingDeleteFolder(null);
+    setFolderBusy(true);
+    setErrorMsg(null);
+    setOkMsg(null);
+    try {
+      await deleteMediaFolder(target.id);
+      if (activeFolder === target.id) {
+        setActiveFolder('all');
+      }
+      await loadAll();
+      setOkMsg(`已删除文件夹「${target.name}」，原有照片已安全保留并移回「未分组」。`);
+    } catch (err) {
+      setErrorMsg(formatDbError(err, '删除文件夹失败'));
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
+  const toggleSelect = (mediaId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(mediaId)) next.delete(mediaId);
+      else next.add(mediaId);
+      return next;
+    });
+  };
+
+  const handleBatchMove = async () => {
+    if (selectedIds.size === 0) return;
+    const targetId = moveTargetFolderId === '' ? null : moveTargetFolderId;
+    setFolderBusy(true);
+    setErrorMsg(null);
+    setOkMsg(null);
+    try {
+      await moveMediaToFolder(Array.from(selectedIds), targetId);
+      const count = selectedIds.size;
+      setSelectedIds(new Set());
+      await loadAll();
+      const targetName = targetId
+        ? folderNameById.get(targetId) ?? '目标文件夹'
+        : '未分组';
+      setOkMsg(`已将 ${count} 张照片移至「${targetName}」。`);
+    } catch (err) {
+      setErrorMsg(formatDbError(err, '移动照片失败'));
+    } finally {
+      setFolderBusy(false);
+    }
+  };
 
   const openDeleteConfirm = async (media: MediaRow) => {
     setPendingDelete(media);
@@ -61,17 +232,12 @@ export function AdminMediaPage() {
     }
   };
 
-  const handleFileChange = async (file: File | undefined) => {
-    if (!file) return;
-    await upload.uploadFile(file, altInput);
-  };
-
   const handleUpdateAlt = async (media: MediaRow) => {
     const next = window.prompt('输入新的图片 alt 说明：', media.alt_text ?? '');
     if (next === null) return;
     try {
       await updateMediaAltText(media.id, next);
-      await loadMedia();
+      await loadAll();
     } catch (err) {
       setErrorMsg(formatDbError(err, '更新图片说明失败'));
     }
@@ -87,15 +253,15 @@ export function AdminMediaPage() {
     <div>
       <div className={styles.pageHeader}>
         <div>
-          <h1 className={styles.pageTitle}>媒体库</h1>
+          <h1 className={styles.pageTitle}>媒体库与文件夹管理</h1>
           <p className={styles.pageDesc}>
-            浏览器端自动修正 EXIF 朝向、剥离 GPS/EXIF 隐私信息并生成双规格（展示图 ~1600px / 缩略图 ~400px）不可变路径上传。
+            支持批量拖拽并发上传（自动去 EXIF 朝向修正与双规格 WebP）、单层文件夹分类整理与引用保护安全删图。
           </p>
         </div>
       </div>
 
       {errorMsg ? <div className={styles.noticeError}>{errorMsg}</div> : null}
-      {upload.error ? <div className={styles.noticeError}>{upload.error}</div> : null}
+      {okMsg ? <div className={styles.noticeOk}>{okMsg}</div> : null}
       {del.lastOutcome ? (
         <div
           className={
@@ -111,45 +277,233 @@ export function AdminMediaPage() {
         </div>
       ) : null}
 
-      {/* 上传面板 */}
+      {/* 1. 批量上传面板（支持多选与拖放，2 并发） */}
       <section className={styles.panel}>
-        <h2 className={styles.panelTitle}>上传新图片</h2>
-        <div className={styles.formRow2} style={{ alignItems: 'end' }}>
-          <div className={styles.field}>
-            <label className={styles.label} htmlFor="media-alt-input">
-              图片说明（alt，可选）
-            </label>
-            <input
-              id="media-alt-input"
-              className={styles.input}
-              value={altInput}
-              disabled={upload.uploading}
-              onChange={(e) => setAltInput(e.target.value)}
-              placeholder="例如：京都东山雨后石阶"
-            />
-          </div>
-          <div className={styles.field}>
-            <label className={styles.label} htmlFor="media-file-input">
-              选择 JPEG / PNG / WebP（≤ 20MB）
-            </label>
-            <input
-              id="media-file-input"
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              disabled={upload.uploading}
-              onChange={(e) => void handleFileChange(e.target.files?.[0])}
-            />
-          </div>
+        <div className={styles.pageHeader} style={{ marginBottom: 10 }}>
+          <h2 className={styles.panelTitle} style={{ margin: 0 }}>
+            批量上传图片
+            {uploadTargetFolderId ? (
+              <span className={`${styles.badge} ${styles.badgePub}`} style={{ marginLeft: 8 }}>
+                目标文件夹：{folderNameById.get(uploadTargetFolderId)}
+              </span>
+            ) : (
+              <span className={`${styles.badge} ${styles.badgeDraft}`} style={{ marginLeft: 8 }}>
+                默认放入未分组
+              </span>
+            )}
+          </h2>
+          {batchUpload.doneCount > 0 ? (
+            <button
+              type="button"
+              className={`${styles.btnGhost} ${styles.btnSmall}`}
+              onClick={batchUpload.clearCompleted}
+            >
+              清空已完成记录
+            </button>
+          ) : null}
         </div>
-        {upload.progressText ? (
-          <div className={styles.itemMeta} style={{ marginTop: 10 }}>
-            {upload.progressText}
+
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOver(false);
+            handleEnqueueFiles(e.dataTransfer.files);
+          }}
+          style={{
+            padding: '20px 16px',
+            border: `2px dashed ${dragOver ? 'var(--rust)' : '#d2c5b0'}`,
+            borderRadius: 12,
+            background: dragOver ? '#fff6f2' : '#faf6ee',
+            textAlign: 'center',
+            transition: 'border-color 0.16s ease, background-color 0.16s ease',
+          }}
+        >
+          <p style={{ margin: '0 0 10px', fontSize: 13.5, color: '#473e34' }}>
+            将多张 JPEG / PNG / WebP 照片拖放到此处，或点击下方按钮一次选择多张（2 并发队列）
+          </p>
+          <input
+            ref={fileInputRef}
+            id="media-batch-file-input"
+            type="file"
+            multiple
+            accept="image/jpeg,image/png,image/webp"
+            onChange={(e) => handleEnqueueFiles(e.target.files)}
+            data-testid="media-batch-input"
+          />
+        </div>
+
+        {batchUpload.totalCount > 0 ? (
+          <div style={{ marginTop: 12 }} data-testid="batch-upload-queue">
+            <div className={styles.itemMeta} style={{ marginBottom: 8 }}>
+              总进度：已完成 {batchUpload.doneCount} / {batchUpload.totalCount}
+              {batchUpload.activeCount > 0 ? ` · 进行中 ${batchUpload.activeCount}` : ''}
+              {batchUpload.errorCount > 0 ? ` · 失败 ${batchUpload.errorCount}` : ''}
+            </div>
+            <div className={styles.itemList}>
+              {batchUpload.items.map((task) => (
+                <div key={task.localId} className={styles.itemCard}>
+                  <div className={styles.itemMain}>
+                    <div className={styles.itemTitle} style={{ fontSize: 13 }}>
+                      <span>{task.fileName}</span>
+                      <span
+                        className={`${styles.badge} ${
+                          task.status === 'done'
+                            ? styles.badgePub
+                            : task.status === 'error'
+                              ? styles.badgeWarn
+                              : styles.badgeDraft
+                        }`}
+                      >
+                        {STATUS_LABELS[task.status]}
+                      </span>
+                    </div>
+                    {task.error ? (
+                      <div className={styles.itemMeta} style={{ color: '#9c2f1b' }}>
+                        {task.error}
+                      </div>
+                    ) : null}
+                  </div>
+                  {task.status === 'error' ? (
+                    <button
+                      type="button"
+                      className={`${styles.btnPrimary} ${styles.btnSmall}`}
+                      onClick={() => batchUpload.retryItem(task.localId)}
+                    >
+                      单独重试
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+            </div>
           </div>
         ) : null}
       </section>
 
-      {/* 前置 IndexedDB 三态待清理恢复队列 */}
+      {/* 2. 文件夹管理与筛选栏 */}
+      <section className={styles.panel}>
+        <div className={styles.pageHeader} style={{ marginBottom: 10 }}>
+          <h2 className={styles.panelTitle} style={{ margin: 0 }}>
+            照片文件夹（{folders.length}）
+          </h2>
+          <div className={styles.btnRow}>
+            <input
+              type="text"
+              className={styles.input}
+              style={{ width: 200 }}
+              value={newFolderName}
+              disabled={folderBusy}
+              placeholder="输入新文件夹名称…"
+              onChange={(e) => setNewFolderName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleCreateFolder();
+                }
+              }}
+              data-testid="new-folder-input"
+            />
+            <button
+              type="button"
+              className={`${styles.btnPrimary} ${styles.btnSmall}`}
+              disabled={folderBusy || !newFolderName.trim()}
+              onClick={() => void handleCreateFolder()}
+              data-testid="create-folder-btn"
+            >
+              + 新建文件夹
+            </button>
+          </div>
+        </div>
+
+        <div className={styles.btnRow} style={{ flexWrap: 'wrap', gap: 8 }}>
+          <button
+            type="button"
+            className={`${
+              activeFolder === 'all' ? styles.btnPrimary : styles.btn
+            } ${styles.btnSmall}`}
+            onClick={() => setActiveFolder('all')}
+          >
+            全部照片 ({items.length})
+          </button>
+          <button
+            type="button"
+            className={`${
+              activeFolder === 'ungrouped' ? styles.btnPrimary : styles.btn
+            } ${styles.btnSmall}`}
+            onClick={() => setActiveFolder('ungrouped')}
+          >
+            未分组 ({folderCounts.ungrouped})
+          </button>
+          {folders.map((folder, index) => {
+            const count = folderCounts.map.get(folder.id) ?? 0;
+            const active = activeFolder === folder.id;
+            return (
+              <div
+                key={folder.id}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  padding: '2px 4px',
+                  borderRadius: 10,
+                  border: `1px solid ${active ? 'var(--rust)' : '#ded4c2'}`,
+                  background: active ? '#fff4ef' : '#faf6ee',
+                }}
+              >
+                <button
+                  type="button"
+                  className={`${active ? styles.btnPrimary : styles.btnGhost} ${styles.btnSmall}`}
+                  onClick={() => setActiveFolder(folder.id)}
+                >
+                  {folder.name} ({count})
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.btnGhost} ${styles.btnSmall}`}
+                  title="前移"
+                  disabled={index === 0 || folderBusy}
+                  onClick={() => void handleMoveFolderOrder(index, -1)}
+                >
+                  ←
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.btnGhost} ${styles.btnSmall}`}
+                  title="后移"
+                  disabled={index === folders.length - 1 || folderBusy}
+                  onClick={() => void handleMoveFolderOrder(index, 1)}
+                >
+                  →
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.btnGhost} ${styles.btnSmall}`}
+                  title="重命名文件夹"
+                  disabled={folderBusy}
+                  onClick={() => void handleRenameFolder(folder)}
+                >
+                  改名
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.btnDanger} ${styles.btnSmall}`}
+                  title="删除文件夹（保留照片）"
+                  disabled={folderBusy}
+                  onClick={() => setPendingDeleteFolder(folder)}
+                >
+                  删
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 3. 前置 IndexedDB 三态待清理恢复队列 */}
       {del.pendingTasks.length > 0 ? (
         <section className={styles.panel}>
           <h2 className={styles.panelTitle}>
@@ -182,57 +536,150 @@ export function AdminMediaPage() {
         </section>
       ) : null}
 
-      {/* 媒体网格 */}
+      {/* 4. 媒体网格 + 批量移动工具条 */}
       <section className={styles.panel}>
-        <h2 className={styles.panelTitle}>已上传媒体（{items.length}）</h2>
+        <div className={styles.pageHeader} style={{ marginBottom: 12 }}>
+          <h2 className={styles.panelTitle} style={{ margin: 0 }}>
+            当前视图照片（{visibleItems.length}）
+          </h2>
+          <div className={styles.btnRow}>
+            {visibleItems.length > 0 ? (
+              <button
+                type="button"
+                className={`${styles.btnGhost} ${styles.btnSmall}`}
+                onClick={() => {
+                  if (selectedIds.size === visibleItems.length) {
+                    setSelectedIds(new Set());
+                  } else {
+                    setSelectedIds(new Set(visibleItems.map((m) => m.id)));
+                  }
+                }}
+              >
+                {selectedIds.size === visibleItems.length && visibleItems.length > 0
+                  ? '取消全选'
+                  : '全选当前'}
+              </button>
+            ) : null}
+            {selectedIds.size > 0 ? (
+              <>
+                <select
+                  className={styles.select}
+                  style={{ width: 160 }}
+                  aria-label="选择目标文件夹"
+                  value={moveTargetFolderId}
+                  onChange={(e) => setMoveTargetFolderId(e.target.value)}
+                >
+                  <option value="">移回未分组</option>
+                  {folders.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      移至：{f.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className={`${styles.btnPrimary} ${styles.btnSmall}`}
+                  disabled={folderBusy}
+                  onClick={() => void handleBatchMove()}
+                >
+                  移动已选 ({selectedIds.size})
+                </button>
+              </>
+            ) : null}
+          </div>
+        </div>
+
         {loading ? (
           <div className={styles.emptyText}>正在加载媒体库…</div>
-        ) : items.length === 0 ? (
-          <div className={styles.emptyText}>暂无图片，请在上方上传。</div>
+        ) : visibleItems.length === 0 ? (
+          <div className={styles.emptyText}>该视图下暂无照片，可在上方拖放上传或移动照片至此。</div>
         ) : (
           <div className={styles.mediaGrid}>
-            {items.map((media) => (
-              <div key={media.id} className={styles.mediaCard}>
-                <img
-                  className={styles.mediaThumb}
-                  src={resolveMediaUrl(media.thumb_path)}
-                  alt={media.alt_text ?? media.storage_path}
-                  onError={(e) => {
-                    const img = e.currentTarget;
-                    if (!img.src.endsWith('/fallback-cover.svg')) {
-                      img.src = '/fallback-cover.svg';
-                    }
+            {visibleItems.map((media) => {
+              const checked = selectedIds.has(media.id);
+              const folderLabel = media.folder_id
+                ? folderNameById.get(media.folder_id) ?? '已分组'
+                : '未分组';
+              return (
+                <div
+                  key={media.id}
+                  className={styles.mediaCard}
+                  style={{
+                    borderColor: checked ? 'var(--rust)' : undefined,
+                    boxShadow: checked ? '0 0 0 2px rgba(169, 82, 59, 0.2)' : undefined,
                   }}
-                />
-                <div className={styles.mediaBody}>
-                  <div className={styles.itemTitle} style={{ fontSize: 13 }}>
-                    {media.alt_text || '未命名图片'}
-                  </div>
-                  <div className={styles.mediaPath}>{media.storage_path}</div>
-                  <div className={styles.mediaPath}>
-                    {media.width ?? '?'}×{media.height ?? '?'} · {media.mime_type} ·{' '}
-                    {media.exif_stripped ? '已剥离 EXIF' : '未处理'}
-                  </div>
-                  <div className={styles.btnRow} style={{ marginTop: 'auto', paddingTop: 4 }}>
-                    <button
-                      type="button"
-                      className={`${styles.btn} ${styles.btnSmall}`}
-                      onClick={() => void handleUpdateAlt(media)}
+                >
+                  <div style={{ position: 'relative' }}>
+                    <img
+                      className={styles.mediaThumb}
+                      src={resolveMediaUrl(media.thumb_path)}
+                      alt={media.alt_text ?? media.storage_path}
+                      onClick={() => toggleSelect(media.id)}
+                      style={{ cursor: 'pointer' }}
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        if (!img.src.endsWith('/fallback-cover.svg')) {
+                          img.src = '/fallback-cover.svg';
+                        }
+                      }}
+                    />
+                    <label
+                      style={{
+                        position: 'absolute',
+                        top: 8,
+                        left: 8,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        padding: '2px 7px',
+                        borderRadius: 999,
+                        background: checked
+                          ? 'var(--rust)'
+                          : 'rgba(18, 22, 30, 0.72)',
+                        color: '#ffffff',
+                        fontSize: 10.5,
+                        cursor: 'pointer',
+                      }}
                     >
-                      改说明
-                    </button>
-                    <button
-                      type="button"
-                      className={`${styles.btnDanger} ${styles.btnSmall}`}
-                      disabled={del.busyId === media.id}
-                      onClick={() => void openDeleteConfirm(media)}
-                    >
-                      安全删除
-                    </button>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleSelect(media.id)}
+                        style={{ margin: 0 }}
+                      />
+                      <span>{folderLabel}</span>
+                    </label>
+                  </div>
+                  <div className={styles.mediaBody}>
+                    <div className={styles.itemTitle} style={{ fontSize: 13 }}>
+                      {media.alt_text || '未命名图片'}
+                    </div>
+                    <div className={styles.mediaPath}>{media.storage_path}</div>
+                    <div className={styles.mediaPath}>
+                      {media.width ?? '?'}×{media.height ?? '?'} · {media.mime_type} ·{' '}
+                      {media.exif_stripped ? '已剥离 EXIF' : '未处理'}
+                    </div>
+                    <div className={styles.btnRow} style={{ marginTop: 'auto', paddingTop: 4 }}>
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnSmall}`}
+                        onClick={() => void handleUpdateAlt(media)}
+                      >
+                        改说明
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles.btnDanger} ${styles.btnSmall}`}
+                        disabled={del.busyId === media.id}
+                        onClick={() => void openDeleteConfirm(media)}
+                      >
+                        安全删除
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
@@ -251,6 +698,17 @@ export function AdminMediaPage() {
           setPendingDelete(null);
           void del.deleteMedia(target);
         }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteFolder)}
+        title="删除文件夹"
+        description={`确认删除文件夹「${pendingDeleteFolder?.name ?? ''}」吗？\n\n注意：仅删除该分组文件夹，原文件夹内的所有照片记录、Storage 文件及手记引用均完好保留，自动回到「未分组」状态。`}
+        confirmLabel="确认删除文件夹"
+        danger
+        busy={folderBusy}
+        onCancel={() => setPendingDeleteFolder(null)}
+        onConfirm={() => void handleConfirmDeleteFolder()}
       />
     </div>
   );

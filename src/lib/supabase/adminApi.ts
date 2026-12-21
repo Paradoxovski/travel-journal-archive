@@ -8,6 +8,7 @@ import type {
   JournalStatus,
   Json,
   LocationRow,
+  MediaFolderRow,
   MediaRow,
   PermissionStatus,
   TripRow,
@@ -584,6 +585,7 @@ export interface InsertMediaInput {
   size_bytes: number;
   exif_stripped: boolean;
   alt_text?: string | null;
+  folder_id?: string | null;
 }
 
 export async function insertMediaRecord(input: InsertMediaInput): Promise<MediaRow> {
@@ -599,11 +601,105 @@ export async function insertMediaRecord(input: InsertMediaInput): Promise<MediaR
       size_bytes: input.size_bytes,
       exif_stripped: input.exif_stripped,
       alt_text: input.alt_text?.trim() || null,
+      folder_id: input.folder_id ?? null,
     })
     .select('*')
     .single();
   if (error) throw error;
   return data;
+}
+
+// ============================================================================
+// Media Folders CRUD（方案 B：删除文件夹由 ON DELETE SET NULL 安全置空，绝不删照片）
+// ============================================================================
+export async function listMediaFolders(): Promise<MediaFolderRow[]> {
+  const client = getSupabaseClient();
+  const { data, error } = await client
+    .from('media_folders')
+    .select('*')
+    .order('sort_order', { ascending: true })
+    .order('created_at', { ascending: true });
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function createMediaFolder(
+  name: string,
+  sortOrder = 0
+): Promise<MediaFolderRow> {
+  const cleanName = name.trim();
+  if (!cleanName) {
+    throw new Error('请输入文件夹名称。');
+  }
+  const client = getSupabaseClient();
+  const { data, error } = await client
+    .from('media_folders')
+    .insert({ name: cleanName, sort_order: Math.max(0, Math.floor(sortOrder)) })
+    .select('*')
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function renameMediaFolder(
+  folderId: string,
+  name: string
+): Promise<MediaFolderRow> {
+  const cleanName = name.trim();
+  if (!cleanName) {
+    throw new Error('文件夹名称不能为空。');
+  }
+  const client = getSupabaseClient();
+  const { data, error } = await client
+    .from('media_folders')
+    .update({ name: cleanName, updated_at: new Date().toISOString() })
+    .eq('id', folderId)
+    .select('*')
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function reorderMediaFolders(
+  orderedFolderIds: readonly string[]
+): Promise<void> {
+  const client = getSupabaseClient();
+  const now = new Date().toISOString();
+  await Promise.all(
+    orderedFolderIds.map(async (id, index) => {
+      const { error } = await client
+        .from('media_folders')
+        .update({ sort_order: index, updated_at: now })
+        .eq('id', id);
+      if (error) throw error;
+    })
+  );
+}
+
+/** 删除媒体文件夹：数据库 ON DELETE SET NULL 会自动将原照片移回未分组，绝不删除照片或 Storage 文件 */
+export async function deleteMediaFolder(folderId: string): Promise<void> {
+  const client = getSupabaseClient();
+  const { error } = await client.from('media_folders').delete().eq('id', folderId);
+  if (error) throw error;
+}
+
+/** 批量将照片移动到指定文件夹（folderId = null 表示移回未分组） */
+export async function moveMediaToFolder(
+  mediaIds: readonly string[],
+  folderId: string | null
+): Promise<void> {
+  if (mediaIds.length === 0) {
+    return;
+  }
+  const client = getSupabaseClient();
+  const { error } = await client
+    .from('media')
+    .update({
+      folder_id: folderId,
+      updated_at: new Date().toISOString(),
+    })
+    .in('id', Array.from(mediaIds));
+  if (error) throw error;
 }
 
 export async function updateMediaAltText(id: string, altText: string | null): Promise<MediaRow> {

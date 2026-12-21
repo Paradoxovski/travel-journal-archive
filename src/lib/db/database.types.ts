@@ -16,6 +16,14 @@ export type JournalNodeType = 'normal' | 'special';
 export type PermissionStatus = 'pending' | 'self' | 'authorized';
 export type JournalBlockType = 'heading' | 'text' | 'image' | 'dual_image';
 
+export type MediaFolderRow = {
+  id: string;
+  name: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+};
+
 /* 注意：使用 type 别名而非 interface，以满足 @supabase/supabase-js GenericTable 的 Record<string, unknown> 约束 */
 export type MediaRow = {
   id: string;
@@ -27,6 +35,7 @@ export type MediaRow = {
   size_bytes: number | null;
   exif_stripped: boolean;
   alt_text: string | null;
+  folder_id: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -149,6 +158,12 @@ export type DeleteMediaCheckedResult = {
 export type Database = {
   public: {
     Tables: {
+      media_folders: {
+        Row: MediaFolderRow;
+        Insert: Partial<MediaFolderRow> & Pick<MediaFolderRow, 'name'>;
+        Update: Partial<MediaFolderRow>;
+        Relationships: [];
+      };
       media: {
         Row: MediaRow;
         Insert: Partial<MediaRow> & Pick<MediaRow, 'storage_path' | 'thumb_path' | 'mime_type'>;

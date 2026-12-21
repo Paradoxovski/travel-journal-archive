@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import type { MediaRow } from '../../lib/db/database.types';
+import type { MediaFolderRow, MediaRow } from '../../lib/db/database.types';
 import { resolveMediaUrl } from '../../lib/storage/mediaStorage';
-import { listAdminMedia } from '../../lib/supabase/adminApi';
+import { listAdminMedia, listMediaFolders } from '../../lib/supabase/adminApi';
 import styles from '../admin/admin.module.css';
 import { useMediaUpload } from './useMediaUpload';
 
@@ -27,6 +27,8 @@ export function MediaPickerModal({
   onClose,
 }: MediaPickerModalProps) {
   const [items, setItems] = useState<MediaRow[]>([]);
+  const [folders, setFolders] = useState<MediaFolderRow[]>([]);
+  const [folderFilter, setFolderFilter] = useState<string>('all');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [altText, setAltText] = useState('');
@@ -50,10 +52,14 @@ export function MediaPickerModal({
     let cancelled = false;
     setLoading(true);
     setError(null);
-    listAdminMedia()
-      .then((rows) => {
+    Promise.all([
+      listAdminMedia(),
+      listMediaFolders().catch(() => [] as MediaFolderRow[]),
+    ])
+      .then(([rows, folderRows]) => {
         if (!cancelled) {
           setItems(rows);
+          setFolders(folderRows);
           setLoading(false);
         }
       })
@@ -152,6 +158,35 @@ export function MediaPickerModal({
           ) : null}
         </div>
 
+        {folders.length > 0 ? (
+          <div className={styles.btnRow} style={{ flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+            <button
+              type="button"
+              className={`${folderFilter === 'all' ? styles.btnPrimary : styles.btn} ${styles.btnSmall}`}
+              onClick={() => setFolderFilter('all')}
+            >
+              全部 ({items.length})
+            </button>
+            <button
+              type="button"
+              className={`${folderFilter === 'ungrouped' ? styles.btnPrimary : styles.btn} ${styles.btnSmall}`}
+              onClick={() => setFolderFilter('ungrouped')}
+            >
+              未分组 ({items.filter((i) => !i.folder_id).length})
+            </button>
+            {folders.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className={`${folderFilter === f.id ? styles.btnPrimary : styles.btn} ${styles.btnSmall}`}
+                onClick={() => setFolderFilter(f.id)}
+              >
+                {f.name} ({items.filter((i) => i.folder_id === f.id).length})
+              </button>
+            ))}
+          </div>
+        ) : null}
+
         <div className={styles.modalScroll}>
           {loading ? (
             <div className={styles.emptyText}>正在读取媒体库…</div>
@@ -161,7 +196,13 @@ export function MediaPickerModal({
             <div className={styles.emptyText}>媒体库暂无图片，可直接在上方上传。</div>
           ) : (
             <div className={styles.mediaGrid}>
-              {items.map((item) => {
+              {items
+                .filter((item) => {
+                  if (folderFilter === 'all') return true;
+                  if (folderFilter === 'ungrouped') return !item.folder_id;
+                  return item.folder_id === folderFilter;
+                })
+                .map((item) => {
                 const isSelected = item.id === selectedId;
                 return (
                   <button
