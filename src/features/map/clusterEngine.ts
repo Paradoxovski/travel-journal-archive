@@ -191,28 +191,62 @@ export function computeMapMarkerItems(
     pixel: lngLatToWorldPixel(location.lng, location.lat, zoom),
   }));
 
-  const visited = new Array<boolean>(projected.length).fill(false);
-  const items: MapMarkerRenderItem[] = [];
+  // 以「当前像素半径内是否相连」的连通分量作为聚落（single-linkage）。
+  // 旧实现按重要性顺序逐个取种子、再把半径内的后选地点吸进种子聚落：
+  // 当京都—札幌已经聚成「日本」后，若缩小到成都—京都进入半径而成都—札幌仍在半径外，
+  // 成都就会把京都单独夺走，留下「中国 · 日本」+ 孤立的札幌，且放大时无从还原。
+  // 连通分量只依赖无向的像素距离，成员不会因优先级被拆散；
+  // 因为像素距离随 zoom 单调缩放，放大后的聚落始终是此刻聚落的严格拆分（层级一致）。
+  const parent = projected.map((_, index) => index);
+  const findRoot = (index: number): number => {
+    let root = index;
+    while (parent[root] !== root) {
+      root = parent[root];
+    }
+    let cursor = index;
+    while (parent[cursor] !== cursor) {
+      const next = parent[cursor];
+      parent[cursor] = root;
+      cursor = next;
+    }
+    return root;
+  };
 
   for (let i = 0; i < projected.length; i += 1) {
-    if (visited[i]) {
-      continue;
-    }
-    visited[i] = true;
-
-    const members: LocationMapCard[] = [projected[i].location];
-    const seedPixel = projected[i].pixel;
-
     for (let j = i + 1; j < projected.length; j += 1) {
-      if (visited[j]) {
+      if (
+        wrappedPixelDistance(projected[i].pixel, projected[j].pixel, worldSize) >
+        radiusPx
+      ) {
         continue;
       }
-      if (wrappedPixelDistance(seedPixel, projected[j].pixel, worldSize) <= radiusPx) {
-        visited[j] = true;
-        members.push(projected[j].location);
+      const rootI = findRoot(i);
+      const rootJ = findRoot(j);
+      if (rootI === rootJ) {
+        continue;
+      }
+      // 始终让较靠前（更重要）的根作为聚落根，保证分组与成员顺序稳定、可复现。
+      if (rootI < rootJ) {
+        parent[rootJ] = rootI;
+      } else {
+        parent[rootI] = rootJ;
       }
     }
+  }
 
+  const grouped = new Map<number, LocationMapCard[]>();
+  for (let i = 0; i < projected.length; i += 1) {
+    const root = findRoot(i);
+    const bucket = grouped.get(root);
+    if (bucket) {
+      bucket.push(projected[i].location);
+    } else {
+      grouped.set(root, [projected[i].location]);
+    }
+  }
+
+  const items: MapMarkerRenderItem[] = [];
+  for (const members of grouped.values()) {
     if (members.length === 1) {
       const loc = members[0];
       items.push({
