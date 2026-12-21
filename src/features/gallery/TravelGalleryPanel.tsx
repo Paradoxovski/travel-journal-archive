@@ -667,6 +667,7 @@ export function TravelGalleryPanel({
         onClick={() => handlePhotoActivate(photo, index)}
         data-testid="gallery-photo-card"
         data-photo-index={index}
+        data-photo-id={photo.id}
         data-has-location={isLocatable ? 'true' : 'false'}
       >
         <img
