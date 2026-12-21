@@ -213,40 +213,40 @@ export function CosmicStarfield({
       ctx.save();
       ctx.globalAlpha = zoomFade;
 
-      // 斜向柔和银河光带
-      ctx.translate(width * 0.5 + px * 0.3, height * 0.5 + py * 0.3);
-      ctx.rotate(-0.46);
-      const mwGrad = ctx.createLinearGradient(0, -height * 0.24, 0, height * 0.24);
+      // 斜向柔和银河光带：重心适度偏向上半深空区域，与下方升起的巨大地球地平线自然呼应
+      ctx.translate(width * 0.56 + px * 0.3, height * 0.32 + py * 0.3);
+      ctx.rotate(-0.32);
+      const mwGrad = ctx.createLinearGradient(0, -height * 0.22, 0, height * 0.22);
       mwGrad.addColorStop(0, 'rgba(26, 44, 88, 0)');
-      mwGrad.addColorStop(0.32, 'rgba(38, 62, 118, 0.085)');
-      mwGrad.addColorStop(0.5, 'rgba(116, 148, 214, 0.11)');
-      mwGrad.addColorStop(0.68, 'rgba(72, 54, 118, 0.075)');
+      mwGrad.addColorStop(0.3, 'rgba(42, 70, 134, 0.11)');
+      mwGrad.addColorStop(0.5, 'rgba(132, 166, 232, 0.14)');
+      mwGrad.addColorStop(0.7, 'rgba(84, 62, 136, 0.095)');
       mwGrad.addColorStop(1, 'rgba(26, 44, 88, 0)');
       ctx.fillStyle = mwGrad;
-      ctx.fillRect(-width * 0.9, -height * 0.24, width * 1.8, height * 0.48);
+      ctx.fillRect(-width * 0.95, -height * 0.22, width * 1.9, height * 0.44);
       ctx.restore();
 
-      // 三团柔和星云（蓝/紫/微暖琥珀），克制低饱和，绝不压过地球
+      // 三团柔和星云：主要分布于中上深空，衬托下方地球的蓝色大气光晕且绝不遮挡地球主体
       const clouds = [
         {
-          cx: width * 0.22 + px * 0.5,
-          cy: height * 0.28 + py * 0.4,
-          r: Math.max(width, height) * 0.38,
-          c0: 'rgba(42, 76, 148, 0.14)',
+          cx: width * 0.24 + px * 0.5,
+          cy: height * 0.2 + py * 0.4,
+          r: Math.max(width, height) * 0.36,
+          c0: 'rgba(48, 86, 168, 0.17)',
           c1: 'rgba(18, 30, 66, 0)',
         },
         {
-          cx: width * 0.78 + px * 0.4,
-          cy: height * 0.22 + py * 0.5,
+          cx: width * 0.76 + px * 0.4,
+          cy: height * 0.18 + py * 0.5,
           r: Math.max(width, height) * 0.34,
-          c0: 'rgba(84, 52, 132, 0.11)',
+          c0: 'rgba(92, 58, 148, 0.135)',
           c1: 'rgba(24, 16, 44, 0)',
         },
         {
-          cx: width * 0.74 + px * 0.35,
-          cy: height * 0.76 + py * 0.35,
-          r: Math.max(width, height) * 0.3,
-          c0: 'rgba(148, 88, 64, 0.075)',
+          cx: width * 0.56 + px * 0.35,
+          cy: height * 0.36 + py * 0.35,
+          r: Math.max(width, height) * 0.28,
+          c0: 'rgba(156, 96, 68, 0.085)',
           c1: 'rgba(30, 18, 14, 0)',
         },
       ];

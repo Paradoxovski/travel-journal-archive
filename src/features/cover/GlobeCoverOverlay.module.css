@@ -18,27 +18,30 @@
   pointer-events: none;
 }
 
+/* 极克制透明渐隐遮罩：保护左上排版可读性，同时彻底释放上方广阔动态星空与星云 */
 .topScrim {
   position: absolute;
   inset: 0 0 auto 0;
-  height: 54%;
-  background: linear-gradient(
-    180deg,
-    rgba(4, 6, 12, 0.86) 0%,
-    rgba(4, 6, 12, 0.54) 48%,
-    rgba(4, 6, 12, 0) 100%
-  );
+  height: 44%;
+  background:
+    radial-gradient(ellipse 46% 68% at 14% 26%, rgba(3, 5, 11, 0.62) 0%, rgba(3, 5, 11, 0) 100%),
+    linear-gradient(
+      180deg,
+      rgba(2, 4, 10, 0.56) 0%,
+      rgba(2, 4, 10, 0.18) 54%,
+      rgba(2, 4, 10, 0) 100%
+    );
   pointer-events: none;
 }
 
 .bottomScrim {
   position: absolute;
   inset: auto 0 0 0;
-  height: 28%;
+  height: 18%;
   background: linear-gradient(
     0deg,
-    rgba(4, 6, 12, 0.72) 0%,
-    rgba(4, 6, 12, 0) 100%
+    rgba(2, 4, 10, 0.52) 0%,
+    rgba(2, 4, 10, 0) 100%
   );
   pointer-events: none;
 }
@@ -97,12 +100,12 @@
   color: #ffffff;
 }
 
-/* 左上叙事文案区 */
+/* 左上叙事文案区：紧凑克制，栖息于上方深空，绝不与下方巨大地球地平线争抢视觉重心 */
 .editorial {
   position: relative;
   z-index: 10;
-  max-width: 540px;
-  padding: 36px 36px 0;
+  max-width: 470px;
+  padding: clamp(22px, 4.4vh, 46px) 36px 0;
   margin-bottom: auto;
 }
 
@@ -110,36 +113,36 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.2em;
+  font-size: 10px;
+  letter-spacing: 0.22em;
   text-transform: uppercase;
-  color: rgba(206, 220, 242, 0.68);
+  color: rgba(206, 224, 248, 0.72);
 }
 
 .title {
   margin: 0;
   font-family: var(--font-serif);
-  font-size: clamp(28px, 4.4vw, 44px);
+  font-size: clamp(24px, 3.4vw, 36px);
   font-weight: 700;
-  line-height: 1.18;
-  letter-spacing: 0.02em;
+  line-height: 1.2;
+  letter-spacing: 0.03em;
   color: #f8fafc;
-  text-shadow: 0 4px 28px rgba(0, 0, 0, 0.55);
+  text-shadow: 0 4px 28px rgba(0, 0, 0, 0.62);
 }
 
 .desc {
-  margin: 14px 0 0;
-  max-width: 440px;
-  font-size: 14px;
-  line-height: 1.68;
-  color: rgba(226, 232, 240, 0.78);
-  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.5);
+  margin: 12px 0 0;
+  max-width: 400px;
+  font-size: 13.5px;
+  line-height: 1.66;
+  color: rgba(226, 234, 246, 0.8);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.55);
 }
 
 .ctaRow {
-  margin-top: 22px;
+  margin-top: 18px;
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
@@ -376,6 +379,14 @@
 
   .ctaRow {
     margin-top: 18px;
+  }
+
+  .footerHint {
+    padding: 0 18px max(54px, calc(42px + env(safe-area-inset-bottom)));
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-align: center;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
   }
 
   .aboutModal {

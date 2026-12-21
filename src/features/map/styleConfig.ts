@@ -3,13 +3,55 @@ import type { MapCameraView } from '../../types/map';
 import { CLOUDS_TILE_URL_TEMPLATE } from './cloudsProtocol';
 import { INSTANT_SAT_TILE_URL_TEMPLATE } from './instantSatProtocol';
 
-/** 封面态初始 3D 全球视角（优雅展示东亚与欧亚大陆轮廓，支持自由拖拽） */
+/** 封面态初始 3D 全球基础视角（实际构图由 getCoverCameraPose 结合视口高度动态计算原生 padding.top） */
 export const COVER_GLOBE_VIEW: MapCameraView = {
-  center: [104, 28],
-  zoom: 2.05,
-  pitch: 14,
+  center: [96, 26],
+  zoom: 3.82,
+  pitch: 52,
   bearing: 0,
 };
+
+export interface CoverCameraPose extends MapCameraView {
+  padding: {
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+  };
+}
+
+/**
+ * 计算「巨大地球从宇宙深处屏幕下方升起」的封面原生相机姿态
+ * - 全程使用 MapLibre 原生 padding.top + 大 zoom + pitch，绝不使用 CSS 偏移，保证拖拽/点击/经纬度准星零偏移
+ * - 首次进入、刷新与从探索态返回封面统一调用本函数，确保构图 100% 一致
+ */
+export function computeCoverCameraPose(
+  viewportHeight: number,
+  isMobile: boolean,
+  centerLngLat: [number, number] = COVER_GLOBE_VIEW.center
+): CoverCameraPose {
+  const safeH = Math.max(480, Math.round(viewportHeight || 900));
+  return {
+    center: centerLngLat,
+    zoom: isMobile ? 2.82 : 3.82,
+    pitch: isMobile ? 48 : 52,
+    bearing: 0,
+    padding: {
+      top: Math.round(safeH * (isMobile ? 0.58 : 0.62)),
+      bottom: 0,
+      left: 0,
+      right: 0,
+    },
+  };
+}
+
+/** 探索态零内边距常量（确保探索界面恢复标准地球构图） */
+export const ZERO_CAMERA_PADDING = {
+  top: 0,
+  bottom: 0,
+  left: 0,
+  right: 0,
+} as const;
 
 /** 档案馆默认立体观察视角（继承 V3.1.7 调试参数 pitch: 36, bearing: -10） */
 export const DEFAULT_GLOBE_VIEW: MapCameraView = {
@@ -50,20 +92,20 @@ export const MAP_LAYER_IDS = {
   route: 'route-line',
 } as const;
 
-/** 封面与档案馆统一的大气辉光配置（消除切换时的亮度跳变与光晕断层） */
+/** 封面与档案馆统一的大气辉光配置（强化蓝色弧形地平线与上方深空星野的自然融合） */
 export const GLOBE_SKY_SPEC: SkySpecification = {
   'sky-color': '#000000',
-  'horizon-color': '#184b88',
+  'horizon-color': '#1d5da8',
   'fog-color': '#030814',
-  'sky-horizon-blend': 0.22,
+  'sky-horizon-blend': 0.24,
   'atmosphere-blend': [
     'interpolate',
     ['linear'],
     ['zoom'],
     0,
-    0.58,
+    0.66,
     4.8,
-    0.38,
+    0.48,
     7.2,
     0,
   ],

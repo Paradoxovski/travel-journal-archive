@@ -1,8 +1,8 @@
 import {
   Map as MapLibreMap,
   setMaxParallelImageRequests,
-  type CameraOptions,
   type ErrorEvent as MapLibreErrorEvent,
+  type JumpToOptions,
   type MapMouseEvent,
 } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -34,6 +34,7 @@ import {
 import { MarkerManager } from './markerManager';
 import { syncRouteLayer } from './routeLayer';
 import {
+  computeCoverCameraPose,
   COVER_GLOBE_VIEW,
   createGlobeStyle,
   DEFAULT_GLOBE_VIEW,
@@ -41,6 +42,7 @@ import {
   GLOBE_SKY_SPEC,
   MAP_LAYER_IDS,
   MAP_ZOOM_LIMITS,
+  ZERO_CAMERA_PADDING,
 } from './styleConfig';
 import {
   ensureTerrainLayersMounted,
@@ -217,6 +219,11 @@ export class MapController {
       : MAX_PIXEL_RATIO_DESKTOP;
     const pixelRatio = Math.min(window.devicePixelRatio || 1, pixelRatioCap);
 
+    const coverInitialPose = computeCoverCameraPose(
+      container.clientHeight || window.innerHeight,
+      isCompactViewport
+    );
+
     const startPose = validInitialSnapshot
       ? {
           center: validInitialSnapshot.center,
@@ -225,7 +232,7 @@ export class MapController {
           bearing: validInitialSnapshot.bearing,
         }
       : this.isCoverMode
-        ? COVER_GLOBE_VIEW
+        ? coverInitialPose
         : DEFAULT_GLOBE_VIEW;
 
     let map: MapLibreMap;
@@ -259,6 +266,8 @@ export class MapController {
     this.canvasEl = map.getCanvas();
 
     if (this.isCoverMode) {
+      // 原生设置顶部大 padding 让巨大地球从屏幕下方升起，保证坐标系与拖拽/准星 100% 精准
+      map.setPadding(coverInitialPose.padding);
       map.scrollZoom.disable();
       map.doubleClickZoom.disable();
     }
@@ -350,6 +359,14 @@ export class MapController {
       this.applySnapshotToMap(snap);
     } else {
       this.applyProjectionToMap();
+      if (this.isCoverMode) {
+        const pose = computeCoverCameraPose(
+          this.containerEl.clientHeight || window.innerHeight,
+          window.innerWidth <= 768,
+          [this.map.getCenter().lng, this.map.getCenter().lat]
+        );
+        this.map.jumpTo(pose);
+      }
       this.applyHybridVisibilityToMap();
       this.applyCloudsVisibilityToMap();
       this.syncRoutesToMap();
@@ -720,6 +737,14 @@ export class MapController {
       this.resizeRafId = null;
       if (!this.destroyed && this.map) {
         this.map.resize();
+        if (this.isCoverMode && !this.isCameraAnimating) {
+          const pose = computeCoverCameraPose(
+            this.containerEl.clientHeight || window.innerHeight,
+            window.innerWidth <= 768,
+            [this.map.getCenter().lng, this.map.getCenter().lat]
+          );
+          this.map.setPadding(pose.padding);
+        }
         this.scheduleCollisionLayout();
       }
     });
@@ -787,7 +812,7 @@ export class MapController {
     this.syncAutoRotateLoop();
   };
 
-  private runCameraTransition(cameraOptions: CameraOptions, duration: number): void {
+  private runCameraTransition(cameraOptions: JumpToOptions, duration: number): void {
     if (this.destroyed || !this.map) {
       return;
     }
@@ -853,12 +878,12 @@ export class MapController {
       const zoom = this.map.getZoom();
 
       if (zoom < AUTO_ROTATE_MAX_ZOOM) {
-        // 随缩放距离分级调整角速度：封面与远景从容优雅，略微拉近时自动放慢
+        // 封面态大 zoom（3.55）与远景探索态均平滑慢旋
         const degPerSec = this.isCoverMode
-          ? 3.2
+          ? 2.2
           : zoom < 2.6
-            ? 3.6
-            : 1.8;
+            ? 3.4
+            : 1.7;
         const center = this.map.getCenter();
         const nextLng = ((center.lng + dt * degPerSec + 180) % 360) - 180;
         this.map.jumpTo({ center: [nextLng, center.lat] });
@@ -890,7 +915,7 @@ export class MapController {
     this.scheduleCollisionLayout();
   }
 
-  /** 从封面平滑飞入档案馆探索态（可选带点击坐标） */
+  /** 从封面平滑飞入档案馆探索态：同时将封面 padding 归零恢复标准探索构图 */
   enterArchiveFromCover(targetLngLat?: [number, number] | null): void {
     if (this.destroyed || !this.map) {
       return;
@@ -898,19 +923,20 @@ export class MapController {
     this.setCoverMode(false);
     const cur = this.map.getCenter();
     const center: [number, number] = targetLngLat ?? [cur.lng, cur.lat];
-    const targetZoom = targetLngLat ? 3.8 : GLOBAL_RESET_VIEW.zoom;
+    const targetZoom = targetLngLat ? 4.2 : GLOBAL_RESET_VIEW.zoom;
     this.runCameraTransition(
       {
         center,
         zoom: targetZoom,
         pitch: this.projection === 'globe' ? DEFAULT_GLOBE_VIEW.pitch : 0,
         bearing: this.projection === 'globe' ? DEFAULT_GLOBE_VIEW.bearing : 0,
+        padding: ZERO_CAMERA_PADDING,
       },
-      850
+      1080
     );
   }
 
-  /** 平滑返回地球封面态并恢复缓慢自转 */
+  /** 平滑返回地球封面态：严格复用同一套 computeCoverCameraPose，确保返回封面与首屏完全一致 */
   returnToCoverView(): void {
     if (this.destroyed || !this.map) {
       return;
@@ -924,15 +950,12 @@ export class MapController {
     this.setCoverMode(true);
     const cur = this.map.getCenter();
     this.isAutoRotateEnabled = !this.reducedMotion;
-    this.runCameraTransition(
-      {
-        center: [cur.lng, COVER_GLOBE_VIEW.center[1]],
-        zoom: COVER_GLOBE_VIEW.zoom,
-        pitch: COVER_GLOBE_VIEW.pitch,
-        bearing: COVER_GLOBE_VIEW.bearing,
-      },
-      780
+    const pose = computeCoverCameraPose(
+      this.containerEl.clientHeight || window.innerHeight,
+      window.innerWidth <= 768,
+      [cur.lng, COVER_GLOBE_VIEW.center[1]]
     );
+    this.runCameraTransition(pose, 980);
     this.emitInteractionState();
   }
 
@@ -1070,6 +1093,7 @@ export class MapController {
       zoom: snapshot.zoom,
       pitch: snapshot.pitch,
       bearing: snapshot.bearing,
+      padding: ZERO_CAMERA_PADDING,
     });
     this.applyHybridVisibilityToMap();
     this.applyCloudsVisibilityToMap();
@@ -1154,6 +1178,7 @@ export class MapController {
         zoom: targetZoom,
         pitch: this.projection === 'globe' ? (maxSpan > 20 ? 26 : 34) : 0,
         bearing: this.projection === 'globe' ? DEFAULT_GLOBE_VIEW.bearing : 0,
+        padding: ZERO_CAMERA_PADDING,
       },
       720
     );
@@ -1293,6 +1318,7 @@ export class MapController {
         zoom: GLOBAL_RESET_VIEW.zoom,
         pitch: targetPitch,
         bearing: targetBearing,
+        padding: ZERO_CAMERA_PADDING,
       },
       760
     );
