@@ -217,6 +217,56 @@
   background: rgba(248, 250, 252, 0.7);
 }
 
+/* 桌面端实时经纬度瞄准镜（跟随鼠标，纯展示 pointer-events: none） */
+.cursorReticle {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.cursorRing {
+  width: 22px;
+  height: 22px;
+  margin-left: -11px;
+  margin-top: -11px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.56);
+  box-shadow: 0 0 12px rgba(125, 195, 255, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cursorRing::after {
+  content: '';
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.cursorCoordTag {
+  margin-top: -11px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(6, 10, 18, 0.78);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: rgba(236, 243, 255, 0.92);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+
 /* 封面内嵌关于浮层 */
 .aboutModal {
   position: absolute;

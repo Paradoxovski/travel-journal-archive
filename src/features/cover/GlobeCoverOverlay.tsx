@@ -4,25 +4,71 @@ import styles from './GlobeCoverOverlay.module.css';
 
 export interface GlobeCoverOverlayProps {
   visible: boolean;
+  isMobile?: boolean;
   trips: readonly TripWithStops[];
   locationCount: number;
   journalCount: number;
+  projectScreenToLngLat?: (x: number, y: number) => [number, number] | null;
   onEnterArchive: (targetTripId?: string | null) => void;
+}
+
+function formatCursorCoords(lng: number, lat: number): string {
+  const latStr = `${Math.abs(lat).toFixed(2)}° ${lat >= 0 ? 'N' : 'S'}`;
+  const lngStr = `${Math.abs(lng).toFixed(2)}° ${lng >= 0 ? 'E' : 'W'}`;
+  return `${latStr} · ${lngStr} · 点击飞入`;
 }
 
 /**
  * 共享单实例 3D 地球的 Editorial 封面叠加层
- * - 主容器 pointer-events: none，用户可在封面阶段直接拖拽旋转底部真实 3D 地球
- * - 进入档案馆后仅执行平滑退场过渡，绝不销毁或重建 MapLibre 实例
+ * - 主容器 pointer-events: none，用户可在封面阶段直接拖拽旋转或点击底部真实 3D 地球
+ * - 桌面端跟随鼠标实时显示经纬度瞄准镜，点击地球任意坐标平滑飞入档案馆
  */
 export function GlobeCoverOverlay({
   visible,
+  isMobile = false,
   trips,
   locationCount,
   journalCount,
+  projectScreenToLngLat,
   onEnterArchive,
 }: GlobeCoverOverlayProps) {
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [cursorInfo, setCursorInfo] = useState<{
+    x: number;
+    y: number;
+    label: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!visible || isMobile || !projectScreenToLngLat) {
+      setCursorInfo(null);
+      return;
+    }
+    const handleMove = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && target.closest('button, a, [role="dialog"]')) {
+        setCursorInfo(null);
+        return;
+      }
+      const coords = projectScreenToLngLat(event.clientX, event.clientY);
+      if (!coords) {
+        setCursorInfo(null);
+        return;
+      }
+      setCursorInfo({
+        x: event.clientX,
+        y: event.clientY,
+        label: formatCursorCoords(coords[0], coords[1]),
+      });
+    };
+    const handleLeave = () => setCursorInfo(null);
+    window.addEventListener('mousemove', handleMove, { passive: true });
+    window.addEventListener('mouseleave', handleLeave, { passive: true });
+    return () => {
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseleave', handleLeave);
+    };
+  }, [visible, isMobile, projectScreenToLngLat]);
 
   useEffect(() => {
     if (!visible) {
@@ -124,8 +170,21 @@ export function GlobeCoverOverlay({
 
       <div className={styles.footerHint}>
         <span className={styles.hintPulse} aria-hidden="true" />
-        <span>拖拽旋转地球 · 点击「进入档案馆」探索全部档案</span>
+        <span>拖拽旋转地球 · 点击地球任意坐标或「进入档案馆」探索</span>
       </div>
+
+      {visible && cursorInfo ? (
+        <div
+          className={styles.cursorReticle}
+          style={{
+            transform: `translate3d(${cursorInfo.x}px, ${cursorInfo.y}px, 0)`,
+          }}
+          aria-hidden="true"
+        >
+          <span className={styles.cursorRing} />
+          <span className={styles.cursorCoordTag}>{cursorInfo.label}</span>
+        </div>
+      ) : null}
 
       {aboutOpen && visible ? (
         <div

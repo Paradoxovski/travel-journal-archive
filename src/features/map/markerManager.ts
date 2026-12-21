@@ -6,6 +6,7 @@ import {
   type MapMarkerRenderItem,
 } from './clusterEngine';
 import type { DepthTrackedMarkerItem } from './hemisphereDepth';
+import type { MarkerLayoutAdjustment } from './markerCollision';
 import './markers.css';
 
 /** 悬停防抖时长（毫秒）：过滤鼠标快速划过产生的无谓预热请求 */
@@ -19,15 +20,19 @@ export interface MarkerManagerCallbacks {
   onPrewarmCancel: () => void;
 }
 
-interface ManagedMarkerRecord extends DepthTrackedMarkerItem {
+export interface ManagedMarkerSnapshot extends DepthTrackedMarkerItem {
   id: string;
+}
+
+interface ManagedMarkerRecord extends ManagedMarkerSnapshot {
   marker: Marker;
   cleanup: () => void;
 }
 
 function buildPhotoCardElements(
   item: MapMarkerRenderItem,
-  isSelected: boolean
+  isSelected: boolean,
+  expandFan: boolean
 ): { root: HTMLDivElement; inner: HTMLDivElement } {
   const isCluster = item.kind === 'cluster';
   const isSpecial = isCluster ? item.hasSpecial : item.location.hasSpecialJournal;
@@ -36,6 +41,7 @@ function buildPhotoCardElements(
     ? item.coverThumbUrl
     : item.location.resolvedThumbUrl;
   const journalCount = isCluster ? 0 : item.location.publishedJournalCount;
+  const hasStack = isCluster || journalCount > 1;
 
   // 严格 TD-03 四层 DOM 契约：Marker Root 保持裸 div（零自定义样式/类）
   const root = document.createElement('div');
@@ -46,6 +52,9 @@ function buildPhotoCardElements(
   }
   if (isSelected) {
     inner.classList.add('tja-is-selected');
+  }
+  if (expandFan && hasStack) {
+    inner.classList.add('tja-is-fan-expanded');
   }
   inner.setAttribute('role', 'button');
   inner.setAttribute('tabindex', '0');
@@ -59,7 +68,7 @@ function buildPhotoCardElements(
   inner.dataset.markerId = item.id;
 
   const frame = document.createElement('div');
-  frame.className = isCluster
+  frame.className = hasStack
     ? 'tja-polaroid-frame tja-polaroid-stack'
     : 'tja-polaroid-frame';
 
@@ -194,8 +203,28 @@ export class MarkerManager {
     this.callbacks = callbacks;
   }
 
-  getTrackedItems(): readonly DepthTrackedMarkerItem[] {
+  getTrackedItems(): readonly ManagedMarkerSnapshot[] {
     return this.records;
+  }
+
+  /** 应用通用屏幕空间扇形偏移与面板遮挡避让样式（仅作用于内部包装层，严禁碰裸 root） */
+  applyCollisionLayout(adjustments: Map<string, MarkerLayoutAdjustment>): void {
+    for (const record of this.records) {
+      const adj = adjustments.get(record.id);
+      if (!adj) {
+        record.inner.classList.remove('tja-is-occluded');
+        continue;
+      }
+      record.inner.classList.toggle('tja-is-occluded', adj.occluded);
+      if (this.showPhotosMode) {
+        const frame = record.inner.querySelector<HTMLElement>('.tja-polaroid-frame');
+        if (frame) {
+          frame.style.setProperty('--fan-x', `${adj.fanX}px`);
+          frame.style.setProperty('--fan-y', `${adj.fanY}px`);
+          frame.style.setProperty('--fan-rot', `${adj.fanRot}deg`);
+        }
+      }
+    }
   }
 
   private clearHoverTimer(): void {
@@ -261,7 +290,8 @@ export class MarkerManager {
     }
   ): boolean {
     const items = computeMapMarkerItems(locations, options.zoom);
-    const signature = buildRenderSignature(items, options.showPhotos);
+    const expandFan = options.zoom >= 4.0;
+    const signature = `${buildRenderSignature(items, options.showPhotos)}|fan:${expandFan ? 1 : 0}`;
 
     this.showPhotosMode = options.showPhotos;
     this.selectedLocationId = options.selectedLocationId;
@@ -278,7 +308,7 @@ export class MarkerManager {
       const isSelected =
         item.kind === 'location' && item.location.id === this.selectedLocationId;
       const { root, inner } = options.showPhotos
-        ? buildPhotoCardElements(item, isSelected)
+        ? buildPhotoCardElements(item, isSelected, expandFan)
         : buildMinimalPinElements(item, isSelected);
 
       const handleMouseEnter = () => {

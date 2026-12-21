@@ -7,6 +7,8 @@ export interface MapActiveLayersSnapshot {
   showPhotos: boolean;
   showHybrid: boolean;
   showRoute: boolean;
+  showClouds?: boolean;
+  showTerrain?: boolean;
 }
 
 /** TD-08 完整浏览状态快照（selectedTripId 与 selectedLocationId 严格使用数据库 UUID） */
@@ -21,6 +23,8 @@ export interface MapBrowsingSnapshot {
   isAutoRotateEnabled: boolean;
   activeMapLayers: MapActiveLayersSnapshot;
   drawerOpen: boolean;
+  drawerExpanded?: boolean;
+  searchQuery?: string;
 }
 
 const UUID_PATTERN =

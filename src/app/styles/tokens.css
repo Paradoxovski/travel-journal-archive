@@ -1,46 +1,70 @@
-/* 旅行手账档案馆 Phase 4 全局 Design Tokens（暗夜黑曜石 HUD × 画廊相纸 × 暖纸阅读） */
+/* 旅行手账档案馆 · 全盛姿态三元空间 Design Tokens
+ * 左：深空烟灰 Liquid Glass 导航 | 中：宇宙深空与 3D 卫星地球 | 右：浅象牙画廊纸面档案
+ */
 
 :root {
   /* 深空舞台色系 */
-  --space-bg: #05070c;
-  --space-bg-mid: #080c15;
-  --space-bg-core: #0d1627;
-  --space-bg-edge: #020408;
+  --space-bg: #03050a;
+  --space-bg-mid: #060a14;
+  --space-bg-core: #0c172b;
+  --space-bg-edge: #010205;
 
-  /* 纸感档案与阅读色系 */
-  --paper-card: #faf6ee;
-  --paper-border: #e3d8c6;
-  --ink-main: #231f1a;
-  --ink-muted: #6c6155;
+  /* 右侧浅象牙画廊纸面色系（与左侧深色烟灰玻璃形成鲜明材质反差） */
+  --gallery-paper: #f7f4ee;
+  --gallery-surface: #fffdf9;
+  --gallery-surface-subtle: #f0ebe0;
+  --gallery-border: #e5ddd0;
+  --gallery-border-strong: #d4c8b5;
+  --gallery-shadow: 0 28px 72px rgba(0, 0, 0, 0.54), 0 6px 20px rgba(0, 0, 0, 0.28);
 
-  /* 纯白画廊相纸 */
-  --archival-white: #fafaf8;
-  --archival-ink: #171b22;
+  /* 兼容旧暖纸变量映射 */
+  --paper-card: var(--gallery-paper);
+  --paper-border: var(--gallery-border);
+  --ink-main: #1f1c18;
+  --ink-muted: #655c51;
+  --ink-subtle: #8a7f72;
 
-  /* 克制强调色 */
-  --vermilion: #e36b55;
+  /* 纯白画廊相纸挂卡 */
+  --archival-white: #ffffff;
+  --archival-ink: #16181d;
+
+  /* 统一克制强调色 */
+  --vermilion: #d94e3b;
+  --vermilion-soft: rgba(217, 78, 59, 0.14);
   --coral: #e06247;
-  --gold: #f0b429;
-  --rust: #a9523b;
+  --gold: #d4a64a;
+  --rust: #a34632;
 
-  /* 暗夜黑曜石液态玻璃控制层 */
-  --glass-bg: rgba(11, 15, 24, 0.78);
-  --glass-bg-strong: rgba(10, 14, 22, 0.9);
-  --glass-border: rgba(255, 255, 255, 0.14);
+  /* 左侧全高度深空烟灰 Liquid Glass 材质 */
+  --glass-bg: rgba(11, 15, 24, 0.74);
+  --glass-bg-strong: rgba(9, 13, 21, 0.86);
+  --glass-inset: rgba(255, 255, 255, 0.04);
+  --glass-inset-hover: rgba(255, 255, 255, 0.085);
+  --glass-border: rgba(255, 255, 255, 0.13);
+  --glass-border-strong: rgba(255, 255, 255, 0.24);
   --glass-text: #f3f5f9;
-  --glass-text-muted: rgba(226, 232, 240, 0.68);
+  --glass-text-muted: rgba(214, 223, 238, 0.68);
+  --glass-text-dim: rgba(186, 198, 218, 0.48);
 
-  /* 字体与圆角 */
+  /* 统一字体、圆角与缓动 */
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --font-serif: 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --ease-editorial: cubic-bezier(0.22, 1, 0.36, 1);
   --radius-pill: 999px;
-  --radius-card: 16px;
-  --shadow-glass: 0 22px 58px rgba(0, 0, 0, 0.62), 0 4px 14px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.16);
-  --shadow-paper: 0 24px 60px rgba(0, 0, 0, 0.52);
+  --radius-card: 18px;
+  --shadow-glass: 0 24px 64px rgba(0, 0, 0, 0.64), 0 4px 16px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --shadow-paper: var(--gallery-shadow);
 
   /* 层级常量 */
-  --z-map: 0;
+  --z-starfield: 0;
+  --z-map: 10;
   --z-hud: 600;
+  --z-cover: 660;
   --z-notice: 700;
+  --z-drawer-right: 720;
+  --z-menu-left: 780;
+  --z-transition: 920;
+  --z-preloader: 960;
+  --z-flashback: 1000;
 }

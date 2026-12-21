@@ -35,6 +35,27 @@ export interface MapLayerVisibility {
   showHybrid: boolean;
   /** 是否显示旅程轨迹虚线（route-line） */
   showRoute: boolean;
+  /** 是否显示程序化球面云层（clouds-layer） */
+  showClouds: boolean;
+  /** 是否显示 3D DEM 地形与山体阴影（非阻塞增强，不可用时自动降级） */
+  showTerrain: boolean;
+}
+
+/** 相机运动轻量快照（供星空视差与遥测读数复用） */
+export interface MapCameraTelemetry {
+  lng: number;
+  lat: number;
+  zoom: number;
+  pitch: number;
+  bearing: number;
+}
+
+/** 屏幕矩形（供通用挂卡避让引擎检测左右面板与 HUD 遮挡） */
+export interface ScreenObstacleRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
 }
 
 /** 地图基础交互状态快照（由 MapController 同步至展示层） */
@@ -44,6 +65,9 @@ export interface MapInteractionState {
   reducedMotion: boolean;
   selectedLocationId: string | null;
   layers: MapLayerVisibility;
+  terrainAvailable: boolean;
+  cloudsAvailable: boolean;
+  zoom: number;
 }
 
 /** MapCanvas 通过 ref 向页面暴露的命令式控制接口 */
@@ -56,9 +80,16 @@ export interface MapCanvasHandle {
   setPhotosVisible(visible: boolean): void;
   setHybridLayerVisible(visible: boolean): void;
   setRouteVisible(visible: boolean): void;
+  setCloudsVisible(visible: boolean): void;
+  setTerrainVisible(visible: boolean): void;
+  setCoverMode(isCover: boolean): void;
+  enterArchiveFromCover(targetLngLat?: [number, number] | null): void;
+  returnToCoverView(): void;
   selectLocation(locationId: string | null): void;
   focusLocationById(locationId: string): boolean;
   flyToTrip(trip: TripWithStops | null): void;
+  setObstacleRects(rects: readonly ScreenObstacleRect[]): void;
+  projectScreenToLngLat(x: number, y: number): [number, number] | null;
   captureCameraView(): MapCameraView | null;
   restoreSnapshot(snapshot: MapBrowsingSnapshot): boolean;
   prewarmAt(lng: number, lat: number): void;

@@ -1,14 +1,16 @@
 /* 严格遵守 TD-03 四层 Marker DOM 契约：
  * Marker Root 为裸 div，绝不为其添加修改 position 或 transform 的样式规则；
- * 所有动画、抬起、虚化、透明度与阴影均作用于 Inner Wrapper 及子元素。
+ * 所有位移、扇形展开、遮挡柔化、抬起、景深虚化均作用于 Inner Wrapper 及子元素。
  */
 
 .maplibregl-marker {
   will-change: transform;
 }
 
-.maplibregl-marker:hover {
-  z-index: 50 !important;
+.maplibregl-marker:hover,
+.maplibregl-marker:has(.tja-photo-marker:hover),
+.maplibregl-marker:has(.tja-minimal-pin:hover) {
+  z-index: 80 !important;
 }
 
 .tja-photo-marker {
@@ -20,53 +22,76 @@
   user-select: none;
   outline: none;
   transform-origin: 50% calc(100% - 4px);
-  transition: opacity 0.18s ease, filter 0.18s ease;
+  transition: opacity 0.22s ease, filter 0.22s ease;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
-/* 纯白画廊薄边相纸挂卡 */
+/* 纯白画廊薄边相纸挂卡（吸收 V3.1.7 极简卡片 + 通用屏幕空间扇形避让变量） */
 .tja-polaroid-frame {
   position: relative;
-  width: 72px;
+  width: 82px;
   padding: 3.5px 3.5px 6px;
   border-radius: 7px;
-  background: var(--archival-white, #fafaf8);
+  background: var(--archival-white, #ffffff);
   box-shadow:
-    0 12px 28px rgba(0, 0, 0, 0.58),
-    0 2px 6px rgba(0, 0, 0, 0.34),
-    0 0 0 1px rgba(255, 255, 255, 0.42);
+    0 12px 28px rgba(0, 0, 0, 0.52),
+    0 2px 6px rgba(0, 0, 0, 0.3),
+    0 0 0 1px rgba(255, 255, 255, 0.72);
   transform-origin: bottom center;
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
+  transform: translate(var(--fan-x, 0px), var(--fan-y, 0px)) rotate(var(--fan-rot, 0deg));
+  transition:
+    transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s ease,
+    opacity 0.22s ease,
+    filter 0.22s ease;
 }
 
 .tja-photo-marker:hover .tja-polaroid-frame,
 .tja-photo-marker:focus-visible .tja-polaroid-frame {
-  transform: translateY(-4px) scale(1.09);
+  transform: translate(var(--fan-x, 0px), calc(var(--fan-y, 0px) - 5px)) rotate(0deg) scale(1.09);
   box-shadow:
-    0 16px 36px rgba(0, 0, 0, 0.68),
-    0 0 0 1.5px rgba(255, 255, 255, 0.72);
+    0 18px 36px rgba(0, 0, 0, 0.66),
+    0 0 0 1.5px rgba(255, 255, 255, 0.88);
 }
 
 .tja-photo-marker.tja-is-selected .tja-polaroid-frame {
-  transform: translateY(-5px) scale(1.13);
+  transform: translate(var(--fan-x, 0px), calc(var(--fan-y, 0px) - 6px)) rotate(0deg) scale(1.12);
   box-shadow:
-    0 16px 36px rgba(227, 107, 85, 0.44),
-    0 0 0 2px #e36b55;
+    0 18px 38px rgba(217, 78, 59, 0.44),
+    0 0 0 2px var(--vermilion, #d94e3b);
 }
 
 .tja-photo-marker.tja-is-special .tja-polaroid-frame {
   box-shadow:
-    0 12px 28px rgba(227, 107, 85, 0.28),
-    0 0 0 1.5px rgba(227, 107, 85, 0.85);
+    0 12px 28px rgba(217, 78, 59, 0.28),
+    0 0 0 1.5px rgba(217, 78, 59, 0.85);
 }
 
+/* 与左右面板或 HUD 发生遮挡时自动柔化退隐，悬停即恢复清晰 */
+.tja-photo-marker.tja-is-occluded .tja-polaroid-frame {
+  opacity: 0.22;
+  filter: saturate(0.7);
+}
+
+.tja-photo-marker.tja-is-occluded .tja-polaroid-anchor,
+.tja-photo-marker.tja-is-occluded .tja-polaroid-stem {
+  opacity: 0.4;
+}
+
+.tja-photo-marker.tja-is-occluded:hover .tja-polaroid-frame,
+.tja-photo-marker.tja-is-occluded:hover .tja-polaroid-anchor,
+.tja-photo-marker.tja-is-occluded:hover .tja-polaroid-stem,
 .tja-photo-marker.tja-is-farside:hover,
 .tja-photo-marker.tja-is-farside:focus-visible,
+.tja-minimal-pin.tja-is-occluded:hover,
 .tja-minimal-pin.tja-is-farside:hover,
 .tja-minimal-pin.tja-is-farside:focus-visible {
-  opacity: 0.92 !important;
-  filter: blur(0px) saturate(1) !important;
+  opacity: 1 !important;
+  filter: none !important;
 }
 
+/* 聚合或多篇手记的相纸叠层 + 吸收 V3.1.8 近景自动扇形微展 */
 .tja-polaroid-stack::before,
 .tja-polaroid-stack::after {
   content: '';
@@ -74,22 +99,31 @@
   inset: 0;
   z-index: -1;
   border-radius: 7px;
-  background: #ecece8;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
+  background: #f0eee9;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.38);
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .tja-polaroid-stack::before {
-  transform: rotate(-6deg) translate(-3px, 1px);
+  transform: rotate(-5deg) translate(-3px, 1px);
 }
 
 .tja-polaroid-stack::after {
-  transform: rotate(5deg) translate(3px, 2px);
+  transform: rotate(4.5deg) translate(3px, 2px);
+}
+
+.tja-photo-marker.tja-is-fan-expanded .tja-polaroid-stack::before {
+  transform: rotate(-11deg) translate(-8px, 2px);
+}
+
+.tja-photo-marker.tja-is-fan-expanded .tja-polaroid-stack::after {
+  transform: rotate(10deg) translate(8px, 3px);
 }
 
 .tja-polaroid-img {
   display: block;
   width: 100%;
-  height: 46px;
+  height: 50px;
   border-radius: 4px;
   object-fit: cover;
   background: #131a26;
@@ -97,10 +131,10 @@
 }
 
 .tja-polaroid-caption {
-  margin-top: 3.5px;
+  margin-top: 4px;
   overflow: hidden;
-  color: var(--archival-ink, #171b22);
-  font-size: 9.5px;
+  color: var(--archival-ink, #16181d);
+  font-size: 10px;
   font-weight: 600;
   line-height: 1.15;
   text-align: center;
@@ -117,10 +151,10 @@
   justify-content: center;
   min-width: 18px;
   height: 18px;
-  padding: 0 4px;
-  border: 1.5px solid #fafaf8;
+  padding: 0 5px;
+  border: 1.5px solid #ffffff;
   border-radius: 999px;
-  background: #e36b55;
+  background: var(--vermilion, #d94e3b);
   color: #fffaf8;
   font-size: 9.5px;
   font-weight: 700;
@@ -139,7 +173,7 @@
   min-width: 22px;
   height: 20px;
   padding: 0 6px;
-  border: 1.5px solid #fafaf8;
+  border: 1.5px solid #ffffff;
   border-radius: 999px;
   background: #111622;
   color: #f8fafc;
@@ -156,9 +190,10 @@
   height: 10px;
   background: linear-gradient(
     to bottom,
-    rgba(250, 250, 248, 0.92),
-    rgba(227, 107, 85, 0.72)
+    rgba(255, 255, 255, 0.92),
+    rgba(217, 78, 59, 0.78)
   );
+  transition: opacity 0.22s ease;
 }
 
 .tja-polaroid-anchor {
@@ -166,13 +201,14 @@
   height: 8px;
   border: 1.5px solid #ffffff;
   border-radius: 999px;
-  background: #e36b55;
-  box-shadow: 0 0 12px rgba(227, 107, 85, 0.92);
+  background: var(--vermilion, #d94e3b);
+  box-shadow: 0 0 12px rgba(217, 78, 59, 0.92);
+  transition: opacity 0.22s ease;
 }
 
 .tja-photo-marker.tja-is-special .tja-polaroid-anchor {
-  background: #e36b55;
-  box-shadow: 0 0 14px rgba(227, 107, 85, 0.98);
+  background: var(--vermilion, #d94e3b);
+  box-shadow: 0 0 14px rgba(217, 78, 59, 0.98);
 }
 
 /* 极简点模式：圆点严格对齐经纬度，文字标签位于右侧 */
@@ -184,7 +220,11 @@
   cursor: pointer;
   user-select: none;
   outline: none;
-  transition: opacity 0.16s ease, filter 0.16s ease;
+  transition: opacity 0.2s ease, filter 0.2s ease;
+}
+
+.tja-minimal-pin.tja-is-occluded {
+  opacity: 0.22;
 }
 
 .tja-pin-dot {
@@ -195,19 +235,19 @@
   height: 14px;
   border: 2px solid #ffffff;
   border-radius: 999px;
-  background: #e36b55;
+  background: var(--vermilion, #d94e3b);
   color: #fffaf8;
   font-size: 8px;
   line-height: 1;
-  box-shadow: 0 0 12px rgba(227, 107, 85, 0.85);
+  box-shadow: 0 0 12px rgba(217, 78, 59, 0.85);
   transition: transform 0.2s ease;
 }
 
 .tja-pin-dot.tja-is-special {
   width: 18px;
   height: 18px;
-  background: #e36b55;
-  box-shadow: 0 0 16px rgba(227, 107, 85, 0.98);
+  background: var(--vermilion, #d94e3b);
+  box-shadow: 0 0 16px rgba(217, 78, 59, 0.98);
 }
 
 .tja-pin-dot.tja-is-selected,

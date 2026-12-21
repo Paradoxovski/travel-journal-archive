@@ -1,13 +1,16 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import type { LocationMapCard, TripWithStops } from '../../types/domain';
 import type {
+  MapCameraTelemetry,
   MapCanvasHandle,
   MapInteractionState,
   MapLifecycleStatus,
   MapTileErrorInfo,
 } from '../../types/map';
 import type { MapBrowsingSnapshot } from '../../types/snapshot';
+import { CosmicStarfield } from './CosmicStarfield';
 import { MapController } from './mapController';
+import { COVER_GLOBE_VIEW } from './styleConfig';
 import { checkWebGLSupport } from './webglCheck';
 import styles from './MapCanvas.module.css';
 
@@ -16,18 +19,23 @@ interface MapCanvasProps {
   trips?: readonly TripWithStops[];
   selectedTripId?: string | null;
   initialSnapshot?: MapBrowsingSnapshot | null;
+  initialCoverMode?: boolean;
+  isMobile?: boolean;
   onStatusChange?: (status: MapLifecycleStatus, message?: string) => void;
   onTileError?: (info: MapTileErrorInfo) => void;
   onInteractionStateChange?: (state: MapInteractionState) => void;
   onLocationSelect?: (location: LocationMapCard | null) => void;
+  onCoverGlobeClick?: (lnglat: [number, number]) => void;
+  onRequestReturnToCover?: () => void;
 }
 
 const EMPTY_LOCATIONS: readonly LocationMapCard[] = [];
 const EMPTY_TRIPS: readonly TripWithStops[] = [];
 
 /**
- * 极薄 React 地图容器包装组件
- * 仅负责挂载稳定 DOM 容器、单次初始化 MapController 与命令式数据/快照同步
+ * 极薄 React 地图舞台包装组件
+ * - 底层挂载单 Canvas 2D 多层动态星空 CosmicStarfield（零额外 WebGL 上下文）
+ * - 上层单次初始化 MapLibre 3D 地球 MapController 与命令式数据/快照/避让同步
  */
 export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
   function MapCanvas(
@@ -36,10 +44,14 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
       trips = EMPTY_TRIPS,
       selectedTripId = null,
       initialSnapshot = null,
+      initialCoverMode = false,
+      isMobile = false,
       onStatusChange,
       onTileError,
       onInteractionStateChange,
       onLocationSelect,
+      onCoverGlobeClick,
+      onRequestReturnToCover,
     },
     ref
   ) {
@@ -49,14 +61,27 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
     const tileErrorCallbackRef = useRef(onTileError);
     const interactionCallbackRef = useRef(onInteractionStateChange);
     const locationSelectCallbackRef = useRef(onLocationSelect);
+    const coverClickCallbackRef = useRef(onCoverGlobeClick);
+    const returnCoverCallbackRef = useRef(onRequestReturnToCover);
     const initialSnapshotRef = useRef<MapBrowsingSnapshot | null>(initialSnapshot);
+    const initialCoverModeRef = useRef<boolean>(initialCoverMode);
     const latestDataRef = useRef({ locations, trips, selectedTripId });
 
-    // 同步最新回调引用与数据引用，避免父组件重渲染触发 MapController 重建
+    // 高频相机遥测 ref，直通 CosmicStarfield 实现 0 React 重渲染的多层星空视差
+    const cameraTelemetryRef = useRef<MapCameraTelemetry>({
+      lng: initialSnapshot?.center[0] ?? COVER_GLOBE_VIEW.center[0],
+      lat: initialSnapshot?.center[1] ?? COVER_GLOBE_VIEW.center[1],
+      zoom: initialSnapshot?.zoom ?? COVER_GLOBE_VIEW.zoom,
+      pitch: initialSnapshot?.pitch ?? COVER_GLOBE_VIEW.pitch,
+      bearing: initialSnapshot?.bearing ?? COVER_GLOBE_VIEW.bearing,
+    });
+
     statusCallbackRef.current = onStatusChange;
     tileErrorCallbackRef.current = onTileError;
     interactionCallbackRef.current = onInteractionStateChange;
     locationSelectCallbackRef.current = onLocationSelect;
+    coverClickCallbackRef.current = onCoverGlobeClick;
+    returnCoverCallbackRef.current = onRequestReturnToCover;
     latestDataRef.current = { locations, trips, selectedTripId };
 
     useImperativeHandle(
@@ -86,6 +111,21 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
         setRouteVisible(visible) {
           controllerRef.current?.setRouteVisible(visible);
         },
+        setCloudsVisible(visible) {
+          controllerRef.current?.setCloudsVisible(visible);
+        },
+        setTerrainVisible(visible) {
+          controllerRef.current?.setTerrainVisible(visible);
+        },
+        setCoverMode(isCover) {
+          controllerRef.current?.setCoverMode(isCover);
+        },
+        enterArchiveFromCover(targetLngLat) {
+          controllerRef.current?.enterArchiveFromCover(targetLngLat);
+        },
+        returnToCoverView() {
+          controllerRef.current?.returnToCoverView();
+        },
         selectLocation(locationId) {
           controllerRef.current?.selectLocation(locationId);
         },
@@ -94,6 +134,12 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
         },
         flyToTrip(trip) {
           controllerRef.current?.flyToTrip(trip);
+        },
+        setObstacleRects(rects) {
+          controllerRef.current?.setObstacleRects(rects);
+        },
+        projectScreenToLngLat(x, y) {
+          return controllerRef.current?.projectScreenToLngLat(x, y) ?? null;
         },
         captureCameraView() {
           return controllerRef.current?.captureCameraView() ?? null;
@@ -126,6 +172,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
       try {
         controller = new MapController(container, {
           initialSnapshot: initialSnapshotRef.current,
+          initialCoverMode: initialCoverModeRef.current,
           onStatusChange: (status, message) => {
             statusCallbackRef.current?.(status, message);
           },
@@ -137,6 +184,15 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
           },
           onLocationSelect: (location) => {
             locationSelectCallbackRef.current?.(location);
+          },
+          onCameraTelemetry: (telemetry) => {
+            cameraTelemetryRef.current = telemetry;
+          },
+          onCoverGlobeClick: (lnglat) => {
+            coverClickCallbackRef.current?.(lnglat);
+          },
+          onRequestReturnToCover: () => {
+            returnCoverCallbackRef.current?.();
           },
         });
         controllerRef.current = controller;
@@ -156,13 +212,13 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
       };
     }, []);
 
-    // 数据变更时原地更新 Marker 与旅程轨迹数据源，绝不重建 Map 实例
     useEffect(() => {
       controllerRef.current?.syncData(locations, trips, selectedTripId);
     }, [locations, trips, selectedTripId]);
 
     return (
       <div className={styles.stage}>
+        <CosmicStarfield cameraRef={cameraTelemetryRef} isMobile={isMobile} />
         <div
           ref={containerRef}
           className={styles.mapContainer}

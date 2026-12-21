@@ -1,0 +1,20 @@
+/* 电影感多层宇宙背景与动态星空画布（位于 MapLibre 透明地球底层，不创建第二 WebGL 上下文） */
+
+.starfieldLayer {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-starfield);
+  pointer-events: none;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 72% 58% at 50% 52%, rgba(20, 44, 84, 0.36) 0%, rgba(8, 15, 29, 0.24) 44%, rgba(2, 4, 9, 0) 76%),
+    radial-gradient(ellipse 52% 40% at 18% 22%, rgba(44, 34, 86, 0.22) 0%, transparent 66%),
+    radial-gradient(ellipse 46% 36% at 84% 74%, rgba(68, 44, 32, 0.14) 0%, transparent 64%),
+    radial-gradient(circle at 50% 50%, #0a1222 0%, #050811 58%, #020307 100%);
+}
+
+.canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

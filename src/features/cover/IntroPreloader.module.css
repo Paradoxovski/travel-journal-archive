@@ -1,0 +1,148 @@
+/* 阶段一：轻量轨道遥测开场预加载（线框地球 + 地平线晨光扫掠 + 真实进度 + 超时兜底） */
+
+.preloader {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-preloader);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 48%, #070d1a 0%, #020409 68%, #000000 100%);
+  opacity: 1;
+  transition: opacity 0.72s var(--ease-editorial);
+}
+
+.done {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.svgStage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.wirePath {
+  fill: none;
+  stroke: rgba(214, 230, 255, 0.22);
+  stroke-width: 0.9;
+  stroke-dasharray: 1400;
+  transition: stroke-dashoffset 0.35s ease-out;
+}
+
+.horizonGlow {
+  fill: none;
+  stroke: url(#tjaHorizonGrad);
+  stroke-width: 14;
+  opacity: 0.28;
+  filter: blur(10px);
+  stroke-dasharray: 1200;
+  transition: stroke-dashoffset 0.28s ease-out;
+}
+
+.horizonArc {
+  fill: none;
+  stroke: url(#tjaHorizonGrad);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 12px rgba(96, 165, 250, 0.75));
+  stroke-dasharray: 1200;
+  transition: stroke-dashoffset 0.28s ease-out;
+}
+
+.dawnSweep {
+  position: absolute;
+  inset: -10% -30%;
+  background: linear-gradient(
+    104deg,
+    transparent 36%,
+    rgba(125, 195, 255, 0.14) 47%,
+    rgba(251, 191, 108, 0.36) 51%,
+    rgba(255, 255, 255, 0.18) 53.5%,
+    transparent 64%
+  );
+  transform: translateX(-75%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sweeping .dawnSweep {
+  animation: tjaDawnSweep 0.95s var(--ease-editorial) forwards;
+}
+
+@keyframes tjaDawnSweep {
+  0% {
+    transform: translateX(-72%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateX(72%);
+    opacity: 0;
+  }
+}
+
+.hud {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  padding: 0 24px max(38px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.ticker {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  color: rgba(226, 236, 250, 0.78);
+  text-transform: uppercase;
+  text-align: center;
+}
+
+.progressRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: rgba(255, 255, 255, 0.56);
+  font-variant-numeric: tabular-nums;
+}
+
+.progressBar {
+  position: relative;
+  width: 148px;
+  height: 1.5px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.progressFill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, rgba(147, 197, 253, 0.95), rgba(251, 191, 108, 0.95));
+  transition: width 0.24s ease-out;
+}
+
+.detail {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: rgba(196, 212, 236, 0.52);
+  text-align: center;
+}

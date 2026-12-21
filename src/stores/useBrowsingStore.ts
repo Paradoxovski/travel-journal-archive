@@ -13,6 +13,10 @@ interface BrowsingStoreState {
   selectedLocationId: string | null;
   /** 地点档案抽屉是否展开 */
   drawerOpen: boolean;
+  /** 右侧地点档案抽屉是否处于展宽放大态 */
+  drawerExpanded: boolean;
+  /** 左侧菜单持久化搜索词（返回地图时恢复） */
+  searchQuery: string;
   /** 是否处于 3D Globe 投影 */
   isGlobe: boolean;
   /** 地球慢速自转开关 */
@@ -29,6 +33,8 @@ interface BrowsingStoreState {
   setHasEnteredArchive: (entered: boolean) => void;
   setSelectedTripId: (tripId: string | null) => void;
   selectLocation: (locationId: string | null, openDrawer?: boolean) => void;
+  setDrawerExpanded: (expanded: boolean) => void;
+  setSearchQuery: (query: string) => void;
   closeDrawer: () => void;
   setIsGlobe: (isGlobe: boolean) => void;
   setAutoRotateEnabled: (enabled: boolean) => void;
@@ -46,6 +52,8 @@ const DEFAULT_LAYERS: MapActiveLayersSnapshot = {
   showPhotos: true,
   showHybrid: true,
   showRoute: true,
+  showClouds: true,
+  showTerrain: true,
 };
 
 /**
@@ -56,6 +64,8 @@ export const useBrowsingStore = create<BrowsingStoreState>((set, get) => ({
   selectedTripId: null,
   selectedLocationId: null,
   drawerOpen: false,
+  drawerExpanded: false,
+  searchQuery: '',
   isGlobe: true,
   isAutoRotateEnabled: true,
   activeMapLayers: { ...DEFAULT_LAYERS },
@@ -72,14 +82,23 @@ export const useBrowsingStore = create<BrowsingStoreState>((set, get) => ({
   },
 
   selectLocation(locationId, openDrawer = Boolean(locationId)) {
-    set({
+    set((state) => ({
       selectedLocationId: locationId,
       drawerOpen: Boolean(locationId) && openDrawer,
-    });
+      drawerExpanded: Boolean(locationId) && openDrawer ? state.drawerExpanded : false,
+    }));
+  },
+
+  setDrawerExpanded(expanded) {
+    set({ drawerExpanded: expanded });
+  },
+
+  setSearchQuery(query) {
+    set({ searchQuery: query });
   },
 
   closeDrawer() {
-    set({ drawerOpen: false, selectedLocationId: null });
+    set({ drawerOpen: false, drawerExpanded: false, selectedLocationId: null });
   },
 
   setIsGlobe(isGlobe) {

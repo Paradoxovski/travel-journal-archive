@@ -267,6 +267,9 @@ export class InstantSatProtocolManager {
     const cached = this.cache.get(key);
     if (cached) {
       this.cacheHits += 1;
+      // 刷新 LRU 位置，保护当前视口高频瓦片不被过早淘汰
+      this.cache.delete(key);
+      this.cache.set(key, cached);
       return Promise.resolve(cached.slice(0));
     }
 
