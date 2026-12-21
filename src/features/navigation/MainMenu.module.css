@@ -39,8 +39,8 @@
   opacity: 0.96;
   pointer-events: none;
   transition:
-    transform 0.4s var(--ease-editorial),
-    opacity 0.28s ease;
+    transform var(--dur-panel) var(--ease-gentle),
+    opacity var(--dur-fast) var(--ease-fade);
 }
 
 /* 右侧边缘竖向光谱高光线，强化玻璃空间厚度 */

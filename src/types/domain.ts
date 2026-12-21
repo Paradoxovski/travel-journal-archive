@@ -110,3 +110,15 @@ export interface PublicJournalSearchItem extends PublicJournalSummary {
   locations: PublicJournalSearchLocation[];
   hasFlashbackItems: boolean;
 }
+
+/** 动态旅行画廊公开照片项（严格关联真实公开媒体与主地点，绝不伪造坐标） */
+export interface PublicGalleryPhoto {
+  id: string;
+  storageUrl: string;
+  thumbUrl: string;
+  /** 真实关联的公开主地点 UUID；无法确认时为 null（仅静赏展示，不触发伪造飞行） */
+  locationId: string | null;
+  journalSlug: string | null;
+  tripId: string | null;
+  isSpecial: boolean;
+}

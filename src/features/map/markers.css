@@ -71,6 +71,42 @@
     0 0 0 2px var(--vermilion, #d94e3b);
 }
 
+/* 画廊照片点击揭晓地点时的克制涟漪光环（遵守 prefers-reduced-motion） */
+@keyframes tjaRevealRipple {
+  0% {
+    box-shadow:
+      0 0 0 4px rgba(217, 78, 59, 0.52),
+      0 0 0 12px rgba(255, 255, 255, 0.24),
+      0 2px 8px rgba(0, 0, 0, 0.5);
+    transform: scale(1.08);
+  }
+  55% {
+    box-shadow:
+      0 0 0 6px rgba(217, 78, 59, 0.16),
+      0 0 0 28px rgba(255, 255, 255, 0),
+      0 2px 8px rgba(0, 0, 0, 0.5);
+    transform: scale(1.24);
+  }
+  100% {
+    box-shadow:
+      0 0 0 4px rgba(217, 78, 59, 0.24),
+      0 2px 8px rgba(0, 0, 0, 0.5);
+    transform: scale(1.12);
+  }
+}
+
+.tja-photo-marker.tja-is-revealed .tja-polaroid-anchor,
+.tja-minimal-pin.tja-is-revealed .tja-pin-dot {
+  animation: tjaRevealRipple 1.25s var(--ease-silk) 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tja-photo-marker.tja-is-revealed .tja-polaroid-anchor,
+  .tja-minimal-pin.tja-is-revealed .tja-pin-dot {
+    animation: none;
+  }
+}
+
 .tja-photo-marker.tja-is-occluded .tja-polaroid-frame {
   opacity: 0.22;
   filter: saturate(0.72);

@@ -46,11 +46,19 @@
   --glass-text-muted: rgba(214, 223, 238, 0.68);
   --glass-text-dim: rgba(186, 198, 218, 0.48);
 
-  /* 统一字体、圆角与缓动 */
+  /* 统一字体、圆角与全站丝滑动效 Tokens */
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --font-serif: 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --ease-editorial: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-silk: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-gentle: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-fade: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-editorial: var(--ease-silk);
+  --dur-instant: 140ms;
+  --dur-fast: 240ms;
+  --dur-base: 380ms;
+  --dur-panel: 460ms;
+  --dur-camera: 720ms;
   --radius-pill: 999px;
   --radius-card: 18px;
   --shadow-glass: 0 24px 64px rgba(0, 0, 0, 0.64), 0 4px 16px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.16);
@@ -62,6 +70,7 @@
   --z-hud: 600;
   --z-cover: 660;
   --z-notice: 700;
+  --z-gallery-right: 710;
   --z-drawer-right: 720;
   --z-menu-left: 780;
   --z-transition: 920;

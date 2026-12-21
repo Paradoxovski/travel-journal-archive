@@ -95,33 +95,32 @@ export const MAP_LAYER_IDS = {
 } as const;
 
 /**
- * 地球光照配置：右上角宽广柔和自然日光
- * 注：在 MapLibre viewport 锚点球坐标 [r, azimuthal, polar] 中，azimuthal=45° 为正右上方向，polar=54° 扩大自然受光面
+ * 地球光照配置：自然清亮柔和日光
  */
 export const GLOBE_LIGHT_SPEC: LightSpecification = {
   anchor: 'viewport',
-  position: [1.5, 45, 54],
-  color: '#fffdf8',
-  intensity: 0.62,
+  position: [1.5, 45, 52],
+  color: '#ffffff',
+  intensity: 0.55,
 };
 
 /**
- * 严格对齐 v3_2_2.html UNIFIED_SKY_CONFIG：
- * 封面与探索态统一柔和深蓝边缘大气辉光，绝不发灰发蓝糊成一片，转场零亮度跳变
+ * 校准 MapLibre 5.24.2 球面大气浓度：
+ * 保持纯黑太空背景与清澈明亮的瑞利天蓝边缘，大幅降低覆盖球面的暗雾，让地球通透鲜亮
  */
 export const GLOBE_SKY_SPEC: SkySpecification = {
   'sky-color': '#000000',
-  'horizon-color': '#184b88',
-  'fog-color': '#030814',
+  'horizon-color': '#2b6cb8',
+  'fog-color': '#071426',
   'sky-horizon-blend': 0.22,
   'atmosphere-blend': [
     'interpolate',
     ['linear'],
     ['zoom'],
     0,
-    0.5,
+    0.32,
     4.8,
-    0.34,
+    0.18,
     7.2,
     0,
   ],
@@ -192,10 +191,10 @@ export function createGlobeStyle(options?: {
       type: 'raster',
       source: MAP_SOURCE_IDS.satellite,
       paint: {
-        'raster-brightness-min': 0.01,
-        'raster-brightness-max': 0.94,
-        'raster-contrast': 0.1,
-        'raster-saturation': 0.04,
+        'raster-brightness-min': 0.03,
+        'raster-brightness-max': 1.0,
+        'raster-contrast': 0.08,
+        'raster-saturation': 0.1,
         'raster-fade-duration': 60,
       },
     },
@@ -212,9 +211,9 @@ export function createGlobeStyle(options?: {
           ['linear'],
           ['zoom'],
           0,
-          0.86,
-          4.2,
           0.74,
+          4.2,
+          0.6,
           6.2,
           0,
         ],

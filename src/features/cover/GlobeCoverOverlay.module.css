@@ -37,11 +37,11 @@
 .bottomScrim {
   position: absolute;
   inset: auto 0 0 0;
-  height: 18%;
+  height: 8%;
   background: linear-gradient(
     0deg,
-    rgba(2, 4, 10, 0.52) 0%,
-    rgba(2, 4, 10, 0) 100%
+    rgba(0, 0, 0, 0.24) 0%,
+    rgba(0, 0, 0, 0) 100%
   );
   pointer-events: none;
 }

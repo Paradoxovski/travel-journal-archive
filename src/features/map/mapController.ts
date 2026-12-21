@@ -135,6 +135,7 @@ export class MapController {
   private spinRafId: number | null = null;
   private lastSpinTimestamp = 0;
   private isCameraAnimating = false;
+  private cameraFlightSeq = 0;
   private hasCameraMoveEndListener = false;
   private canvasEl: HTMLCanvasElement | null = null;
   private reducedMotionQuery: MediaQueryList | null = null;
@@ -1017,6 +1018,8 @@ export class MapController {
       return;
     }
 
+    this.cameraFlightSeq += 1;
+    const seq = this.cameraFlightSeq;
     this.clearCameraAnimationListener();
     this.stopAutoRotateLoop();
     this.map.stop();
@@ -1040,7 +1043,7 @@ export class MapController {
     if (this.map.isEasing()) {
       this.hasCameraMoveEndListener = true;
       this.map.on('moveend', this.handleCameraMoveEnd);
-    } else {
+    } else if (seq === this.cameraFlightSeq) {
       this.isCameraAnimating = false;
       this.syncAutoRotateLoop();
     }
@@ -1365,7 +1368,10 @@ export class MapController {
     return true;
   }
 
-  focusLocationById(locationId: string): boolean {
+  focusLocationById(
+    locationId: string,
+    options?: { revealPulse?: boolean }
+  ): boolean {
     if (this.destroyed || !this.map) {
       return false;
     }
@@ -1374,6 +1380,9 @@ export class MapController {
       return false;
     }
     this.handleMarkerLocationClick(target);
+    if (options?.revealPulse) {
+      this.markerManager.pulseReveal(locationId);
+    }
     return true;
   }
 

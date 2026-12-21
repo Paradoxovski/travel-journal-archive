@@ -18,6 +18,8 @@ interface LocationDrawerProps {
   onToggleExpand?: () => void;
   shellRef?: RefObject<HTMLElement | null>;
   fixed?: boolean;
+  /** 存在动态旅行画廊时显示克制的「← 返回旅图画廊」入口 */
+  showBackToGallery?: boolean;
   onClose: () => void;
   onOpenJournal: (
     journal: PublicJournalSummary,
@@ -44,6 +46,7 @@ export function LocationDrawer({
   onToggleExpand,
   shellRef,
   fixed = false,
+  showBackToGallery = false,
   onClose,
   onOpenJournal,
 }: LocationDrawerProps) {
@@ -134,6 +137,16 @@ export function LocationDrawer({
               }}
             />
             <div className={styles.heroFade} aria-hidden="true" />
+            {showBackToGallery ? (
+              <button
+                type="button"
+                className={styles.backToGalleryBtn}
+                onClick={onClose}
+                data-testid="back-to-gallery-btn"
+              >
+                ← 返回旅图画廊
+              </button>
+            ) : null}
             <div className={styles.heroTextWrap}>
               <div className={styles.heroCoord}>
                 {formatWgs84(location.lng, location.lat)}

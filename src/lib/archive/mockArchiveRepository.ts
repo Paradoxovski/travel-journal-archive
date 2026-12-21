@@ -2,6 +2,7 @@ import type { FlashbackConfig, JournalBlock } from '../../types/blocks';
 import type {
   AuthorDisplayMode,
   LocationMapCard,
+  PublicGalleryPhoto,
   PublicJournalDetail,
   PublicJournalLocationLink,
   PublicJournalSearchItem,
@@ -919,6 +920,77 @@ export class MockArchiveRepository implements PublicArchiveRepository {
       locations,
       blocks,
     };
+  }
+
+  async listPublicGalleryPhotos(): Promise<PublicGalleryPhoto[]> {
+    const mediaMap = new Map(MOCK_MEDIA.map((m) => [m.id, m]));
+    const photos: PublicGalleryPhoto[] = [];
+    const seen = new Set<string>();
+
+    const publishedJournals = MOCK_JOURNALS.filter((j) => j.status === 'published');
+    const push = (entry: PublicGalleryPhoto) => {
+      if (!entry.storageUrl || entry.storageUrl.endsWith(FALLBACK_COVER_URL) || seen.has(entry.id)) {
+        return;
+      }
+      seen.add(entry.id);
+      photos.push(entry);
+    };
+
+    for (const j of publishedJournals) {
+      const rel = MOCK_JOURNAL_LOCATIONS.filter((r) => r.journalId === j.id).sort((a, b) =>
+        a.isPrimary === b.isPrimary ? a.sortOrder - b.sortOrder : a.isPrimary ? -1 : 1
+      )[0];
+      const locationId = rel?.locationId ?? null;
+      const isSpecial = j.nodeType === 'special';
+
+      if (j.coverMediaId) {
+        const media = mediaMap.get(j.coverMediaId);
+        if (media) {
+          push({
+            id: media.id,
+            storageUrl: media.storageUrl,
+            thumbUrl: media.thumbUrl,
+            locationId,
+            journalSlug: j.slug,
+            tripId: j.tripId,
+            isSpecial,
+          });
+        }
+      }
+      for (const b of j.blocks) {
+        if (b.blockType === 'image') {
+          const media = mediaMap.get(b.mediaId);
+          if (media) {
+            push({
+              id: media.id,
+              storageUrl: media.storageUrl,
+              thumbUrl: media.thumbUrl,
+              locationId,
+              journalSlug: j.slug,
+              tripId: j.tripId,
+              isSpecial,
+            });
+          }
+        } else if (b.blockType === 'dual_image') {
+          for (const item of b.items) {
+            const media = mediaMap.get(item.mediaId);
+            if (media) {
+              push({
+                id: media.id,
+                storageUrl: media.storageUrl,
+                thumbUrl: media.thumbUrl,
+                locationId,
+                journalSlug: j.slug,
+                tripId: j.tripId,
+                isSpecial,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    return photos;
   }
 }
 

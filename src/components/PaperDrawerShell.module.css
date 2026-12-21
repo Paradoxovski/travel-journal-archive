@@ -15,10 +15,11 @@
   color: var(--ink-main);
   box-shadow: var(--gallery-shadow);
   transition:
-    transform 0.36s var(--ease-editorial),
-    width 0.38s var(--ease-editorial),
-    height 0.36s var(--ease-editorial),
-    opacity 0.24s ease;
+    transform var(--dur-panel) var(--ease-gentle),
+    width var(--dur-panel) var(--ease-gentle),
+    height var(--dur-panel) var(--ease-gentle),
+    opacity var(--dur-fast) var(--ease-fade),
+    visibility 0s linear var(--dur-panel);
 }
 
 .fixed {
@@ -42,13 +43,21 @@
 .desktopClosed {
   opacity: 0;
   pointer-events: none;
+  visibility: hidden;
   transform: translate3d(34px, 0, 0);
 }
 
 .desktopOpen {
   opacity: 1;
   pointer-events: auto;
+  visibility: visible;
   transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--dur-panel) var(--ease-gentle),
+    width var(--dur-panel) var(--ease-gentle),
+    height var(--dur-panel) var(--ease-gentle),
+    opacity var(--dur-fast) var(--ease-fade),
+    visibility 0s linear 0s;
 }
 
 /* 独立放大/还原把手：严格位于右侧信息窗最左侧边缘、垂直正中央，仅控制窗口展宽绝不打开手记 */
@@ -122,13 +131,21 @@
 .mobileClosed {
   opacity: 0;
   pointer-events: none;
+  visibility: hidden;
   transform: translate3d(0, 102%, 0);
 }
 
 .mobileOpen {
   opacity: 1;
   pointer-events: auto;
+  visibility: visible;
   transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--dur-panel) var(--ease-gentle),
+    width var(--dur-panel) var(--ease-gentle),
+    height var(--dur-panel) var(--ease-gentle),
+    opacity var(--dur-fast) var(--ease-fade),
+    visibility 0s linear 0s;
 }
 
 .mobileHeaderBar {

@@ -1,5 +1,6 @@
 import type {
   LocationMapCard,
+  PublicGalleryPhoto,
   PublicJournalDetail,
   PublicJournalSearchItem,
   PublicJournalSummary,
@@ -26,4 +27,6 @@ export interface PublicArchiveRepository {
   listAllPublishedJournals(): Promise<PublicJournalSearchItem[]>;
   /** 根据 slug 读取单篇已发布手记详情（含关联地点与 4 类正文块） */
   getPublishedJournalBySlug(slug: string): Promise<PublicJournalDetail | null>;
+  /** 读取动态旅行画廊使用的全部已发布真实照片（严格按公开关系关联主地点，双重去重） */
+  listPublicGalleryPhotos(): Promise<PublicGalleryPhoto[]>;
 }

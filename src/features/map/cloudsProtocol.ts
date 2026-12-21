@@ -131,10 +131,11 @@ async function renderCloudTilePng(
     const cosLat = Math.cos(lat);
     const sinLat = Math.sin(lat);
 
-    // 真实纬度气候带云量调制（赤道辐合带 / 温和副热带 / 中纬度西风风暴带，确保中低纬也有自然飘逸的云系）
-    const itcz = 0.072 * Math.exp(-Math.pow(lat / 0.23, 2));
-    const subtropDry = -0.026 * Math.exp(-Math.pow((absLat - 0.45) / 0.19, 2));
-    const stormTrack = 0.078 * Math.exp(-Math.pow((absLat - 0.88) / 0.28, 2));
+    // 严格还原 v3_2_2.html 真实纬度气候带云量调制：
+    // - 赤道辐合带 (ITCZ) 适度增云 / 副热带下沉干燥带 (-0.068) 露出大陆与深海纹理 / 中纬度风暴带增云
+    const itcz = 0.068 * Math.exp(-Math.pow(lat / 0.21, 2));
+    const subtropDry = -0.068 * Math.exp(-Math.pow((absLat - 0.45) / 0.19, 2));
+    const stormTrack = 0.065 * Math.exp(-Math.pow((absLat - 0.92) / 0.26, 2));
     const latMod = itcz + subtropDry + stormTrack;
 
     const polarAtten = 1 - 0.3 * smoothstep(70 * DEG2RAD, 89 * DEG2RAD, absLat);
@@ -168,39 +169,36 @@ async function renderCloudTilePng(
         profile.octavesFine
       );
 
-      const synopticGate = smoothstep(0.32, 0.66, largeScale + latMod);
+      const synopticGate = smoothstep(0.36, 0.7, largeScale + latMod);
       const rawDensity = largeScale * 0.52 + midScale * 0.34 + fineWisp * 0.14 + latMod;
-      const edgeErosion = (0.5 - fineWisp) * 0.15 * (1 - synopticGate);
+      const edgeErosion = (0.5 - fineWisp) * 0.16 * (1 - synopticGate);
       const bodyDensity = rawDensity - edgeErosion;
 
       const bodyAlpha =
-        smoothstep(0.42, 0.73, bodyDensity) * (0.4 + 0.6 * synopticGate);
+        smoothstep(0.49, 0.79, bodyDensity) * (0.28 + 0.72 * synopticGate);
       const cirrusAlpha =
-        smoothstep(0.52, 0.81, fineWisp * 0.68 + largeScale * 0.32 + latMod * 0.5) * 0.38;
+        smoothstep(0.58, 0.85, fineWisp * 0.68 + largeScale * 0.32 + latMod * 0.5) * 0.28;
 
       const combinedAlpha =
-        Math.min(1, Math.max(bodyAlpha, cirrusAlpha) + bodyAlpha * cirrusAlpha * 0.16) *
+        Math.min(1, Math.max(bodyAlpha, cirrusAlpha) + bodyAlpha * cirrusAlpha * 0.15) *
         polarAtten;
 
       if (combinedAlpha > 0.012) {
         const idx = (py * size + px) * 4;
-        // 沿球面切向东偏北（屏幕右上方 45°）采样云顶明暗，确保云系受光严格来自右上方
-        const eastX = -Math.sin(lng);
-        const eastZ = Math.cos(lng);
-        const sunStep = 0.065;
+        // 严格还原 v3_2_2.html 柔和内部层次与轻微向阳面明暗（暗部冷蓝灰 206,218,232 → 亮部柔白 246,249,253）
         const sunTap = valueNoise3(
-          (sx + eastX * sunStep) * 4.65 + 7.1,
-          (sy + sunStep * 0.85) * 5.05 - 2.3,
-          (sz + eastZ * sunStep) * 4.65 + 4.8
+          (sx + 0.06) * 4.65 + 7.1,
+          (sy + 0.05) * 5.05 - 2.3,
+          (sz + 0.06) * 4.65 + 4.8
         );
-        const relief = Math.max(-0.2, Math.min(0.26, (midScale - sunTap) * 0.92));
-        const thickness = smoothstep(0.52, 0.84, bodyDensity);
-        const lit = Math.max(0, Math.min(1, 0.44 + thickness * 0.46 + relief));
+        const relief = Math.max(-0.18, Math.min(0.22, (midScale - sunTap) * 0.85));
+        const thickness = smoothstep(0.53, 0.84, bodyDensity);
+        const lit = Math.max(0, Math.min(1, 0.42 + thickness * 0.48 + relief));
 
-        d[idx] = Math.round(212 + 42 * lit);
-        d[idx + 1] = Math.round(222 + 32 * lit);
-        d[idx + 2] = Math.round(234 + 21 * lit);
-        d[idx + 3] = Math.round(Math.pow(combinedAlpha, 1.06) * 232);
+        d[idx] = Math.round(206 + 40 * lit);
+        d[idx + 1] = Math.round(218 + 31 * lit);
+        d[idx + 2] = Math.round(232 + 21 * lit);
+        d[idx + 3] = Math.round(Math.pow(combinedAlpha, 1.12) * 218);
       }
     }
   }

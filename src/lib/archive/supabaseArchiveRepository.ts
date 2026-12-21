@@ -6,6 +6,7 @@ import type {
 } from '../../types/blocks';
 import type {
   LocationMapCard,
+  PublicGalleryPhoto,
   PublicJournalDetail,
   PublicJournalLocationLink,
   PublicJournalSearchItem,
@@ -746,6 +747,257 @@ export class SupabaseArchiveRepository implements PublicArchiveRepository {
       locations,
       blocks,
     };
+  }
+
+  /**
+   * 聚合动态旅行画廊真实公开照片：
+   * - 仅查询公开视图与受 RLS 保护的已发布记录（绝不暴露草稿）
+   * - 优先提取正文摄影块 → 特殊记忆闪回图 → 手记封面 → 地点自定义封面
+   * - 按 mediaId 与 URL 双重去重并剔除默认占位图，仅关联经验证的公开主地点 UUID
+   */
+  async listPublicGalleryPhotos(): Promise<PublicGalleryPhoto[]> {
+    const client = this.getClient();
+
+    const [journalsResp, linksResp, cardsResp] = await Promise.all([
+      client
+        .from('public_journals')
+        .select(
+          'id, slug, public_trip_id, node_type, cover_media_id, flashback_config, travel_date, published_at'
+        ),
+      client
+        .from('journal_locations')
+        .select('journal_id, location_id, is_primary, sort_order'),
+      client
+        .from('location_map_cards')
+        .select('id, has_special_journal, resolved_storage_path, resolved_thumb_path'),
+    ]);
+
+    if (journalsResp.error) {
+      throw formatSupabaseError('读取画廊公开手记', journalsResp.error);
+    }
+    if (linksResp.error) {
+      throw formatSupabaseError('读取画廊手记地点关系', linksResp.error);
+    }
+    if (cardsResp.error) {
+      throw formatSupabaseError('读取画廊公开地点封面', cardsResp.error);
+    }
+
+    const journals = (journalsResp.data ?? []) as Pick<
+      PublicJournalViewRow,
+      | 'id'
+      | 'slug'
+      | 'public_trip_id'
+      | 'node_type'
+      | 'cover_media_id'
+      | 'flashback_config'
+      | 'travel_date'
+      | 'published_at'
+    >[];
+
+    const publicCards = (cardsResp.data ?? []) as Pick<
+      LocationMapCardViewRow,
+      'id' | 'has_special_journal' | 'resolved_storage_path' | 'resolved_thumb_path'
+    >[];
+    const validLocationIds = new Set(publicCards.map((c) => c.id));
+
+    // 为每篇公开手记按 is_primary DESC, sort_order ASC 计算唯一真实主地点
+    const linksByJournal = new Map<
+      string,
+      Array<{ locationId: string; isPrimary: boolean; sortOrder: number }>
+    >();
+    for (const rawLink of linksResp.data ?? []) {
+      if (!validLocationIds.has(rawLink.location_id)) {
+        continue;
+      }
+      const list = linksByJournal.get(rawLink.journal_id) ?? [];
+      list.push({
+        locationId: rawLink.location_id,
+        isPrimary: Boolean(rawLink.is_primary),
+        sortOrder: Number(rawLink.sort_order ?? 0),
+      });
+      linksByJournal.set(rawLink.journal_id, list);
+    }
+
+    const primaryLocationByJournal = new Map<string, string | null>();
+    for (const j of journals) {
+      const candidates = (linksByJournal.get(j.id) ?? []).slice().sort((a, b) => {
+        if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+        if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+        return a.locationId.localeCompare(b.locationId);
+      });
+      primaryLocationByJournal.set(j.id, candidates[0]?.locationId ?? null);
+    }
+
+    // 读取公开手记下的图片正文块（若表策略限制则静默降级至封面与闪回图，不阻断画廊）
+    let imageBlocks: Array<{
+      journal_id: string;
+      sort_order: number;
+      block_type: string;
+      payload: Json;
+    }> = [];
+    if (journals.length > 0) {
+      const blockResp = await client
+        .from('journal_blocks')
+        .select('journal_id, sort_order, block_type, payload')
+        .in(
+          'journal_id',
+          journals.map((j) => j.id)
+        )
+        .in('block_type', ['image', 'dual_image'])
+        .order('sort_order', { ascending: true });
+      if (!blockResp.error && blockResp.data) {
+        imageBlocks = blockResp.data;
+      }
+    }
+
+    const mediaIds = new Set<string>();
+    for (const b of imageBlocks) {
+      this.collectMediaIdsFromBlockPayload(b.block_type, b.payload, mediaIds);
+    }
+    for (const j of journals) {
+      if (isValidUuid(j.cover_media_id)) {
+        mediaIds.add(j.cover_media_id);
+      }
+      this.collectMediaIdsFromFlashback(j.flashback_config, mediaIds);
+    }
+    const mediaMap = await this.loadMediaMap(client, mediaIds);
+
+    const blocksByJournal = new Map<string, typeof imageBlocks>();
+    for (const b of imageBlocks) {
+      const list = blocksByJournal.get(b.journal_id) ?? [];
+      list.push(b);
+      blocksByJournal.set(b.journal_id, list);
+    }
+
+    const sortedJournals = journals.slice().sort((a, b) => {
+      if (a.travel_date !== b.travel_date) {
+        return a.travel_date < b.travel_date ? 1 : -1;
+      }
+      return (b.published_at ?? '').localeCompare(a.published_at ?? '');
+    });
+
+    const photos: PublicGalleryPhoto[] = [];
+    const seenMediaIds = new Set<string>();
+    const seenUrls = new Set<string>();
+
+    const pushPhoto = (candidate: {
+      id: string;
+      storageUrl: string;
+      thumbUrl: string;
+      locationId: string | null;
+      journalSlug: string | null;
+      tripId: string | null;
+      isSpecial: boolean;
+    }) => {
+      if (
+        !candidate.storageUrl ||
+        candidate.storageUrl.endsWith(FALLBACK_COVER_URL) ||
+        seenMediaIds.has(candidate.id) ||
+        seenUrls.has(candidate.storageUrl)
+      ) {
+        return;
+      }
+      seenMediaIds.add(candidate.id);
+      seenUrls.add(candidate.storageUrl);
+      photos.push(candidate);
+    };
+
+    // 1) 正文摄影块（视觉叙事最丰富）
+    for (const j of sortedJournals) {
+      const locationId = primaryLocationByJournal.get(j.id) ?? null;
+      const isSpecial = j.node_type === 'special';
+      const blocks = blocksByJournal.get(j.id) ?? [];
+      for (const b of blocks) {
+        if (!isRecord(b.payload)) continue;
+        if (b.block_type === 'image' && isValidUuid(b.payload.media_id)) {
+          const media = mediaMap.get(b.payload.media_id);
+          if (media) {
+            pushPhoto({
+              id: b.payload.media_id,
+              storageUrl: media.storageUrl,
+              thumbUrl: media.thumbUrl,
+              locationId,
+              journalSlug: j.slug,
+              tripId: j.public_trip_id,
+              isSpecial,
+            });
+          }
+        } else if (b.block_type === 'dual_image' && Array.isArray(b.payload.items)) {
+          for (const item of b.payload.items) {
+            if (isRecord(item) && isValidUuid(item.media_id)) {
+              const media = mediaMap.get(item.media_id);
+              if (media) {
+                pushPhoto({
+                  id: item.media_id,
+                  storageUrl: media.storageUrl,
+                  thumbUrl: media.thumbUrl,
+                  locationId,
+                  journalSlug: j.slug,
+                  tripId: j.public_trip_id,
+                  isSpecial,
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2) 特殊记忆闪回照片
+    for (const j of sortedJournals) {
+      const locationId = primaryLocationByJournal.get(j.id) ?? null;
+      const rawFb = j.flashback_config;
+      if (!isRecord(rawFb) || !Array.isArray(rawFb.items)) continue;
+      for (const item of rawFb.items) {
+        if (isRecord(item) && isValidUuid(item.media_id)) {
+          const media = mediaMap.get(item.media_id);
+          if (media) {
+            pushPhoto({
+              id: item.media_id,
+              storageUrl: media.storageUrl,
+              thumbUrl: media.thumbUrl,
+              locationId,
+              journalSlug: j.slug,
+              tripId: j.public_trip_id,
+              isSpecial: true,
+            });
+          }
+        }
+      }
+    }
+
+    // 3) 手记封面
+    for (const j of sortedJournals) {
+      if (!isValidUuid(j.cover_media_id)) continue;
+      const media = mediaMap.get(j.cover_media_id);
+      if (!media) continue;
+      pushPhoto({
+        id: j.cover_media_id,
+        storageUrl: media.storageUrl,
+        thumbUrl: media.thumbUrl,
+        locationId: primaryLocationByJournal.get(j.id) ?? null,
+        journalSlug: j.slug,
+        tripId: j.public_trip_id,
+        isSpecial: j.node_type === 'special',
+      });
+    }
+
+    // 4) 公开地点自定义封面补充
+    for (const card of publicCards) {
+      const storageUrl = this.resolvePath(card.resolved_storage_path, client);
+      const thumbUrl = this.resolvePath(card.resolved_thumb_path, client);
+      pushPhoto({
+        id: `loc-cover:${card.id}`,
+        storageUrl,
+        thumbUrl,
+        locationId: card.id,
+        journalSlug: null,
+        tripId: null,
+        isSpecial: Boolean(card.has_special_journal),
+      });
+    }
+
+    return photos;
   }
 }
 

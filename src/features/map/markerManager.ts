@@ -204,6 +204,7 @@ export class MarkerManager {
   private hoverTimerId: ReturnType<typeof setTimeout> | null = null;
   private pendingPrewarmMarkerId: string | null = null;
   private activePrewarmMarkerId: string | null = null;
+  private revealPulseTimerId: ReturnType<typeof setTimeout> | null = null;
 
   constructor(callbacks: MarkerManagerCallbacks) {
     this.callbacks = callbacks;
@@ -266,6 +267,28 @@ export class MarkerManager {
       this.activePrewarmMarkerId = null;
       this.callbacks.onPrewarmCancel();
     }
+  }
+
+  /** 为刚通过画廊揭晓的地点挂卡施加一次克制优雅的涟漪高光强调 */
+  pulseReveal(locationId: string): void {
+    if (this.revealPulseTimerId !== null) {
+      clearTimeout(this.revealPulseTimerId);
+      this.revealPulseTimerId = null;
+    }
+    for (const record of this.records) {
+      record.inner.classList.remove('tja-is-revealed');
+      if (record.locationId === locationId) {
+        // 触发重排以支持连续揭晓同一地点时重新播放光环涟漪
+        void record.inner.offsetWidth;
+        record.inner.classList.add('tja-is-revealed');
+      }
+    }
+    this.revealPulseTimerId = setTimeout(() => {
+      this.revealPulseTimerId = null;
+      for (const record of this.records) {
+        record.inner.classList.remove('tja-is-revealed');
+      }
+    }, 1500);
   }
 
   /** 原地同步当前选中状态类名，避免无意义的 DOM 重建 */
@@ -390,6 +413,10 @@ export class MarkerManager {
   /** 清空全部已挂载 Marker 并清理悬停防抖与活跃预热 */
   clear(): void {
     this.clearHoverTimer();
+    if (this.revealPulseTimerId !== null) {
+      clearTimeout(this.revealPulseTimerId);
+      this.revealPulseTimerId = null;
+    }
     if (this.activePrewarmMarkerId !== null) {
       this.activePrewarmMarkerId = null;
       this.callbacks.onPrewarmCancel();

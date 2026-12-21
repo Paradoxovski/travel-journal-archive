@@ -94,7 +94,10 @@ export interface MapCanvasHandle {
   enterArchiveFromCover(targetLngLat?: [number, number] | null): void;
   returnToCoverView(): void;
   selectLocation(locationId: string | null): void;
-  focusLocationById(locationId: string): boolean;
+  focusLocationById(
+    locationId: string,
+    options?: { revealPulse?: boolean }
+  ): boolean;
   flyToTrip(trip: TripWithStops | null): void;
   setObstacleRects(rects: readonly ScreenObstacleRect[]): void;
   projectScreenToLngLat(x: number, y: number): [number, number] | null;

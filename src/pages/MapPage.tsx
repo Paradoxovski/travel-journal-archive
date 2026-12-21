@@ -4,6 +4,10 @@ import { GlassMenuButton } from '../components/GlassMenuButton';
 import { ArchivalDirectory } from '../features/archive/ArchivalDirectory';
 import { GlobeCoverOverlay } from '../features/cover/GlobeCoverOverlay';
 import { IntroPreloader } from '../features/cover/IntroPreloader';
+import {
+  TravelGalleryPanel,
+  type GalleryScrollMemory,
+} from '../features/gallery/TravelGalleryPanel';
 import { LocationDrawer } from '../features/locations/LocationDrawer';
 import { MapCanvas } from '../features/map/MapCanvas';
 import { MainMenu } from '../features/navigation/MainMenu';
@@ -16,6 +20,7 @@ import {
 } from '../stores/useTransitionStore';
 import type {
   LocationMapCard,
+  PublicGalleryPhoto,
   PublicJournalSearchItem,
   PublicJournalSummary,
   TripWithStops,
@@ -44,8 +49,15 @@ export function MapPage() {
   const isCompactDesktop = useMediaQuery('(max-width: 1279px)');
   const mapRef = useRef<MapCanvasHandle | null>(null);
   const leftDrawerRef = useRef<HTMLElement | null>(null);
+  const galleryPanelRef = useRef<HTMLElement | null>(null);
   const rightDrawerRef = useRef<HTMLElement | null>(null);
   const bottomDockRef = useRef<HTMLDivElement | null>(null);
+  const galleryScrollMemoryRef = useRef<GalleryScrollMemory>({
+    desktopTop: 0,
+    mobileLeft: 0,
+    activeIndex: 0,
+  });
+  const revealDrawerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const menuPanelId = useId();
 
   // 仅首次挂载消费一次性快照与直链回退目标
@@ -79,6 +91,8 @@ export function MapPage() {
   const [tileNotice, setTileNotice] = useState<string | null>(null);
   const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [galleryCollapsed, setGalleryCollapsed] = useState(false);
+  const [galleryPhotos, setGalleryPhotos] = useState<PublicGalleryPhoto[]>([]);
   const [allLocations, setAllLocations] = useState<LocationMapCard[]>([]);
   const [allJournals, setAllJournals] = useState<PublicJournalSearchItem[]>([]);
   const [trips, setTrips] = useState<TripWithStops[]>([]);
@@ -145,22 +159,47 @@ export function MapPage() {
       archiveRepository.listLocationMapCards(null),
       archiveRepository.listPublishedTripsWithStops(),
       archiveRepository.listAllPublishedJournals(),
+      archiveRepository.listPublicGalleryPhotos().catch((err: unknown) => {
+        console.warn('动态画廊照片接口降级，回退至公开地点封面:', err);
+        return null;
+      }),
     ])
-      .then(([loadedLocations, loadedTrips, loadedJournals]) => {
+      .then(([loadedLocations, loadedTrips, loadedJournals, loadedGallery]) => {
         if (!active) {
           return;
         }
         setAllLocations(loadedLocations);
         setTrips(loadedTrips);
         setAllJournals(loadedJournals);
+
+        // 若画廊专属接口异常则返回 null，安全回退为公开地点真实封面（严禁伪造坐标或占位图）
+        const resolvedGallery: PublicGalleryPhoto[] =
+          loadedGallery !== null
+            ? loadedGallery
+            : loadedLocations
+                .filter(
+                  (loc) =>
+                    Boolean(loc.resolvedStorageUrl) &&
+                    !loc.resolvedStorageUrl.endsWith('/fallback-cover.svg')
+                )
+                .map((loc) => ({
+                  id: `loc-fallback:${loc.id}`,
+                  storageUrl: loc.resolvedStorageUrl,
+                  thumbUrl: loc.resolvedThumbUrl,
+                  locationId: loc.id,
+                  journalSlug: null,
+                  tripId: loc.tripIds[0] ?? null,
+                  isSpecial: loc.hasSpecialJournal,
+                }));
+        setGalleryPhotos(resolvedGallery);
         setArchiveNotice(null);
         setDataLoaded(true);
-        // 后台温和预解码前 6 张地点缩略图，让进入探索态后照片挂卡立即可见（不阻塞进场）
-        for (const loc of loadedLocations.slice(0, 6)) {
-          if (loc.resolvedThumbUrl) {
+        // 后台温和预解码前 6 张画廊/地点图片，确保进入后零闪烁
+        for (const item of resolvedGallery.slice(0, 6)) {
+          if (item.storageUrl) {
             const img = new Image();
             img.decoding = 'async';
-            img.src = loc.resolvedThumbUrl;
+            img.src = item.storageUrl;
           }
         }
       })
@@ -232,8 +271,21 @@ export function MapPage() {
   const isDrawerVisible = Boolean(
     hasEnteredArchive && drawerOpen && selectedLocation
   );
+  const isGalleryOpen = Boolean(
+    hasEnteredArchive && !isDrawerVisible && galleryPhotos.length > 0
+  );
+  const isGalleryTempHidden = Boolean(isCompactDesktop && menuOpen);
 
-  // 实时把活动面板（左全高菜单、右正常/放大信息窗、左下 HUD）矩形同步至通用挂卡避让引擎
+  useEffect(() => {
+    return () => {
+      if (revealDrawerTimerRef.current !== null) {
+        clearTimeout(revealDrawerTimerRef.current);
+        revealDrawerTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // 实时把活动面板（左全高菜单、右画廊/地点窗、左下 HUD）矩形同步至通用挂卡避让引擎
   const syncObstacleRects = useCallback(() => {
     const rects: ScreenObstacleRect[] = [];
     const pad = 8;
@@ -250,10 +302,22 @@ export function MapPage() {
       }
     };
     pushIfActive(leftDrawerRef.current, menuOpen && !isCoverVisible);
+    pushIfActive(
+      galleryPanelRef.current,
+      isGalleryOpen && !galleryCollapsed && !isGalleryTempHidden && !isMobile
+    );
     pushIfActive(rightDrawerRef.current, isDrawerVisible);
     pushIfActive(bottomDockRef.current, !isCoverVisible);
     mapRef.current?.setObstacleRects(rects);
-  }, [menuOpen, isCoverVisible, isDrawerVisible]);
+  }, [
+    menuOpen,
+    isCoverVisible,
+    isGalleryOpen,
+    galleryCollapsed,
+    isGalleryTempHidden,
+    isMobile,
+    isDrawerVisible,
+  ]);
 
   useEffect(() => {
     syncObstacleRects();
@@ -357,9 +421,42 @@ export function MapPage() {
   );
 
   const handleCloseDrawer = useCallback(() => {
+    if (revealDrawerTimerRef.current !== null) {
+      clearTimeout(revealDrawerTimerRef.current);
+      revealDrawerTimerRef.current = null;
+    }
     closeDrawer();
     mapRef.current?.selectLocation(null);
   }, [closeDrawer]);
+
+  /** 动态画廊点击照片：立即驱动地球飞抵真实坐标并施加揭晓光环，随后平滑切换至地点档案 */
+  const handleRevealPhotoFromGallery = useCallback(
+    (photo: PublicGalleryPhoto) => {
+      if (!photo.locationId) {
+        return;
+      }
+      const targetLocationId = photo.locationId;
+      if (revealDrawerTimerRef.current !== null) {
+        clearTimeout(revealDrawerTimerRef.current);
+        revealDrawerTimerRef.current = null;
+      }
+      setHasEnteredArchive(true);
+      if (isCompactDesktop) {
+        setMenuOpen(false);
+      }
+      if (status !== 'webgl-unavailable' && status !== 'error') {
+        mapRef.current?.focusLocationById(targetLocationId, {
+          revealPulse: true,
+        });
+      }
+      // 保留 220ms 空间飞行先导感，随后右侧面板从暗夜画廊丝滑交叉淡入浅象牙地点档案
+      revealDrawerTimerRef.current = setTimeout(() => {
+        revealDrawerTimerRef.current = null;
+        storeSelectLocation(targetLocationId, true);
+      }, reducedMotion ? 0 : 220);
+    },
+    [setHasEnteredArchive, isCompactDesktop, status, storeSelectLocation, reducedMotion]
+  );
 
   const handleToggleDrawerExpand = useCallback(() => {
     const next = !drawerExpanded;
@@ -718,6 +815,19 @@ export function MapPage() {
         onReturnToCover={handleReturnToCover}
       />
 
+      {/* 右侧动态旅行画廊（默认态严守未知感，点击任意实拍写真飞往真实坐标并揭晓地点） */}
+      <TravelGalleryPanel
+        open={isGalleryOpen}
+        isMobile={isMobile}
+        collapsed={galleryCollapsed}
+        tempHidden={isGalleryTempHidden}
+        photos={galleryPhotos}
+        panelRef={galleryPanelRef}
+        scrollMemoryRef={galleryScrollMemoryRef}
+        onToggleCollapse={() => setGalleryCollapsed((prev) => !prev)}
+        onRevealPhoto={handleRevealPhotoFromGallery}
+      />
+
       {/* 右侧浅象牙画廊地点档案窗（支持正常态 / 左侧中点独立展宽态 / 点击手记全屏扩张转场） */}
       <LocationDrawer
         open={isDrawerVisible}
@@ -726,6 +836,7 @@ export function MapPage() {
         expanded={drawerExpanded}
         onToggleExpand={handleToggleDrawerExpand}
         shellRef={rightDrawerRef}
+        showBackToGallery={galleryPhotos.length > 0}
         onClose={handleCloseDrawer}
         onOpenJournal={handleOpenJournal}
       />

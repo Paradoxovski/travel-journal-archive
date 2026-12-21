@@ -1,0 +1,568 @@
+/* 动态旅行画廊（Editorial Motion Lookbook）
+ * 桌面端：右侧全高暗夜液态玻璃悬浮杂志橱窗（364px）
+ * 移动端：底部抬升横向胶片画廊条（避开右下角 Netlify 徽标，上方释放 68%+ 地球空间）
+ */
+
+.desktopPanel {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  bottom: 18px;
+  z-index: var(--z-gallery-right);
+  width: 364px;
+  max-width: calc(100vw - 36px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 20px;
+  background:
+    radial-gradient(ellipse 90% 34% at 100% 0%, rgba(56, 114, 194, 0.14) 0%, transparent 72%),
+    linear-gradient(178deg, rgba(11, 15, 24, 0.72) 0%, rgba(7, 10, 17, 0.84) 100%);
+  color: var(--glass-text);
+  box-shadow:
+    -18px 20px 58px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(24px) saturate(148%);
+  -webkit-backdrop-filter: blur(24px) saturate(148%);
+  transition:
+    transform var(--dur-panel) var(--ease-gentle),
+    opacity var(--dur-base) var(--ease-fade);
+  will-change: transform, opacity;
+}
+
+.mobileBar {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 64px;
+  z-index: var(--z-gallery-right);
+  display: flex;
+  flex-direction: column;
+  padding: 10px 10px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+  background: rgba(9, 13, 22, 0.8);
+  color: var(--glass-text);
+  box-shadow:
+    0 18px 46px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  transition:
+    transform var(--dur-panel) var(--ease-gentle),
+    opacity var(--dur-base) var(--ease-fade);
+  will-change: transform, opacity;
+}
+
+.panelOpen {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0);
+}
+
+.panelClosed {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(26px, 0, 0);
+}
+
+.mobileBar.panelClosed {
+  transform: translate3d(0, 24px, 0);
+}
+
+/* 左侧中点收起小把手 */
+.edgeCollapseHandle {
+  position: absolute;
+  top: 50%;
+  left: -14px;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 52px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(12, 17, 28, 0.86);
+  color: rgba(235, 241, 250, 0.82);
+  font-size: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: -4px 6px 18px rgba(0, 0, 0, 0.42);
+  transition:
+    transform var(--dur-fast) var(--ease-silk),
+    color var(--dur-instant) ease,
+    border-color var(--dur-instant) ease;
+}
+
+.edgeCollapseHandle:hover {
+  transform: translateY(-50%) scale(1.06);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+/* 收起态玻璃书签入口 */
+.desktopCollapsedTab {
+  position: absolute;
+  top: 50%;
+  right: 18px;
+  z-index: var(--z-gallery-right);
+  transform: translateY(-50%);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(10, 14, 22, 0.78);
+  color: rgba(240, 244, 250, 0.88);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  writing-mode: vertical-rl;
+  cursor: pointer;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  transition:
+    opacity var(--dur-fast) var(--ease-fade),
+    transform var(--dur-fast) var(--ease-silk),
+    border-color var(--dur-fast) ease;
+}
+
+.desktopCollapsedTab:hover {
+  border-color: rgba(255, 255, 255, 0.36);
+  transform: translateY(-50%) translateX(-2px);
+}
+
+.mobileCollapsedPill {
+  position: fixed;
+  right: 12px;
+  bottom: 66px;
+  z-index: var(--z-gallery-right);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(10, 14, 22, 0.84);
+  color: rgba(245, 248, 252, 0.92);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+  transition: opacity var(--dur-fast) var(--ease-fade), transform var(--dur-fast) var(--ease-silk);
+}
+
+.tabVisible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.tabHidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tabDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: 0 0 8px rgba(212, 166, 74, 0.72);
+}
+
+.header {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 15px 16px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.mobileBar .header {
+  padding: 0 2px 8px;
+  border-bottom: none;
+}
+
+.headerTitleGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mobileBar .headerTitleGroup {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.2em;
+  color: rgba(190, 206, 232, 0.62);
+}
+
+.title {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #f8fafc;
+}
+
+.mobileBar .title {
+  font-size: 13px;
+}
+
+.headerActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.counter {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: rgba(210, 222, 240, 0.64);
+  font-variant-numeric: tabular-nums;
+  margin-right: 2px;
+}
+
+.iconBtn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(235, 242, 252, 0.85);
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color var(--dur-instant) ease, border-color var(--dur-instant) ease;
+}
+
+.iconBtn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+/* 桌面端纵向无缝流动容器（边缘柔化渐隐） */
+.desktopScroller {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 14px 14px 16px;
+  scrollbar-width: none;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000000 3%,
+    #000000 96%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000000 3%,
+    #000000 96%,
+    transparent 100%
+  );
+}
+
+.desktopScroller::-webkit-scrollbar {
+  display: none;
+}
+
+.editorialSegment {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.singleRow {
+  width: 100%;
+}
+
+.pairRow {
+  display: grid;
+  grid-template-columns: 1fr 0.92fr;
+  gap: 10px;
+  align-items: start;
+}
+
+.pairColTall {
+  width: 100%;
+}
+
+.pairColOffset {
+  width: 100%;
+  padding-top: 22px;
+}
+
+/* 移动端横向胶片滚动流 */
+.mobileScroller {
+  display: flex;
+  flex-direction: row;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  gap: 10px;
+}
+
+.mobileScroller::-webkit-scrollbar {
+  display: none;
+}
+
+.mobileSegment {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.mobileBar .mobileWideCard {
+  width: 152px;
+  min-width: 152px;
+  height: 112px;
+  flex-shrink: 0;
+}
+
+.mobileBar .mobileTallCard {
+  width: 102px;
+  min-width: 102px;
+  height: 112px;
+  flex-shrink: 0;
+}
+
+/* 非对称画幅比例 */
+.aspectHero {
+  aspect-ratio: 4 / 3;
+}
+
+.aspectPortrait {
+  aspect-ratio: 3 / 4;
+}
+
+.aspectSoftTall {
+  aspect-ratio: 4 / 5;
+}
+
+.aspectCinema {
+  aspect-ratio: 16 / 10;
+}
+
+.aspectSquare {
+  aspect-ratio: 1 / 1;
+}
+
+/* 纯净无地点文字照片卡 */
+.photoCard {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  overflow: hidden;
+  background: rgba(18, 24, 36, 0.85);
+  cursor: pointer;
+  outline: none;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
+  transition:
+    transform var(--dur-base) var(--ease-silk),
+    border-color var(--dur-fast) ease,
+    box-shadow var(--dur-base) var(--ease-silk);
+}
+
+.photoCard:hover,
+.photoCard:focus-visible {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.38);
+  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.52);
+}
+
+.photoCardRevealing {
+  transform: scale(0.985);
+  border-color: var(--vermilion);
+  box-shadow:
+    0 0 0 2px rgba(217, 78, 59, 0.5),
+    0 18px 40px rgba(0, 0, 0, 0.62);
+}
+
+.photoImg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  transition: transform 0.62s var(--ease-silk);
+}
+
+.photoCard:hover .photoImg,
+.photoCard:focus-visible .photoImg {
+  transform: scale(1.045);
+}
+
+.photoVeil {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0) 56%,
+    rgba(5, 8, 15, 0.56) 100%
+  );
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-fade);
+  pointer-events: none;
+}
+
+.photoCard:hover .photoVeil,
+.photoCard:focus-visible .photoVeil,
+.photoCardRevealing .photoVeil {
+  opacity: 1;
+}
+
+.specialSpark {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f0ca7d;
+  box-shadow: 0 0 10px rgba(240, 202, 125, 0.85);
+  pointer-events: none;
+}
+
+.revealChip {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  background: rgba(8, 12, 20, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  opacity: 0;
+  transform: translateY(6px);
+  transition:
+    opacity var(--dur-fast) var(--ease-fade),
+    transform var(--dur-fast) var(--ease-silk);
+  pointer-events: none;
+}
+
+.photoCard:hover .revealChip,
+.photoCard:focus-visible .revealChip,
+.photoCardRevealing .revealChip {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: rgba(196, 210, 232, 0.54);
+}
+
+.footerDot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgba(196, 210, 232, 0.42);
+}
+
+/* 无坐标馆藏写真静赏浮层 */
+.inspectBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-transition) + 10);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(2, 4, 10, 0.84);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.inspectCard {
+  max-width: min(90vw, 860px);
+  max-height: 86dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(10, 14, 22, 0.94);
+  padding: 12px;
+}
+
+.inspectImg {
+  display: block;
+  max-width: 100%;
+  max-height: 70dvh;
+  object-fit: contain;
+  border-radius: 12px;
+}
+
+.inspectFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: rgba(226, 234, 246, 0.78);
+  font-size: 12px;
+}
+
+.inspectCloseBtn {
+  padding: 6px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desktopPanel,
+  .mobileBar,
+  .photoCard,
+  .photoImg,
+  .revealChip {
+    transition: opacity 0.16s ease;
+  }
+  .photoCard:hover .photoImg {
+    transform: none;
+  }
+}

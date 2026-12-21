@@ -140,8 +140,8 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
         selectLocation(locationId) {
           controllerRef.current?.selectLocation(locationId);
         },
-        focusLocationById(locationId) {
-          return controllerRef.current?.focusLocationById(locationId) ?? false;
+        focusLocationById(locationId, options) {
+          return controllerRef.current?.focusLocationById(locationId, options) ?? false;
         },
         flyToTrip(trip) {
           controllerRef.current?.flyToTrip(trip);
