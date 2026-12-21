@@ -625,19 +625,63 @@ export async function listMediaFolders(): Promise<MediaFolderRow[]> {
 
 export async function createMediaFolder(
   name: string,
-  sortOrder = 0
+  sortOrder = 0,
+  parentId: string | null = null
 ): Promise<MediaFolderRow> {
   const cleanName = name.trim();
   if (!cleanName) {
     throw new Error('请输入文件夹名称。');
   }
   const client = getSupabaseClient();
+  const payload: { name: string; sort_order: number; parent_id?: string | null } = {
+    name: cleanName,
+    sort_order: Math.max(0, Math.floor(sortOrder)),
+  };
+  if (parentId !== null) {
+    payload.parent_id = parentId;
+  }
   const { data, error } = await client
     .from('media_folders')
-    .insert({ name: cleanName, sort_order: Math.max(0, Math.floor(sortOrder)) })
+    .insert(payload)
     .select('*')
     .single();
-  if (error) throw error;
+  if (error) {
+    if (
+      parentId !== null &&
+      (error.message?.includes('parent_id') || error.code === 'PGRST204')
+    ) {
+      throw new Error(
+        '云端数据库尚未应用嵌套文件夹迁移（Migration 0009: parent_id 列）。请联系项目所有者执行 supabase/migrations/20260101000900_media_folders_nesting.sql 后再创建子文件夹。'
+      );
+    }
+    throw error;
+  }
+  return data;
+}
+
+/** 移动媒体文件夹至新的父文件夹（parentId = null 表示移动到顶层根目录） */
+export async function moveMediaFolderParent(
+  folderId: string,
+  parentId: string | null
+): Promise<MediaFolderRow> {
+  if (parentId === folderId) {
+    throw new Error('不能将文件夹移动到自身内部。');
+  }
+  const client = getSupabaseClient();
+  const { data, error } = await client
+    .from('media_folders')
+    .update({ parent_id: parentId, updated_at: new Date().toISOString() })
+    .eq('id', folderId)
+    .select('*')
+    .single();
+  if (error) {
+    if (error.message?.includes('parent_id') || error.code === 'PGRST204') {
+      throw new Error(
+        '云端数据库尚未应用嵌套文件夹迁移（Migration 0009: parent_id 列），暂无法调整文件夹层级。'
+      );
+    }
+    throw error;
+  }
   return data;
 }
 

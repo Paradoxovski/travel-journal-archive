@@ -20,6 +20,7 @@ export type MediaFolderRow = {
   id: string;
   name: string;
   sort_order: number;
+  parent_id?: string | null;
   created_at: string;
   updated_at: string;
 };

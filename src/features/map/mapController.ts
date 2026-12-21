@@ -156,6 +156,7 @@ export class MapController {
   private spinRafId: number | null = null;
   private lastSpinTimestamp = 0;
   private isCameraAnimating = false;
+  private isProgrammaticSpinJump = false;
   private cameraFlightSeq = 0;
   private hasCameraMoveEndListener = false;
   private canvasEl: HTMLCanvasElement | null = null;
@@ -169,6 +170,8 @@ export class MapController {
   private mapInitMs: number | null = null;
   private styleLoadedMs: number | null = null;
   private coverReadyMs: number | null = null;
+  private cachedSatTilesAtCoverReady: number | null = null;
+  private cachedSatBytesAtCoverReady: number | null = null;
   private firstExploreMs: number | null = null;
   private contextLostCount = 0;
   private terrainInitStarted = false;
@@ -321,7 +324,8 @@ export class MapController {
         pixelRatio,
         fadeDuration: 60,
         refreshExpiredTiles: false,
-        maxTileCacheSize: 2048,
+        // 移动端控制 GPU 纹理缓存上限为 384，避免手机 Safari / WebView 显存压力丢弃瓦片出现黑块
+        maxTileCacheSize: isCompactViewport ? 384 : 1024,
         attributionControl: { compact: true },
         style: createGlobeStyle({ enableCloudsSource: this.cloudsAvailable }),
       });
@@ -361,6 +365,11 @@ export class MapController {
 
     this.canvasEl.addEventListener('webglcontextlost', this.handleContextLost, false);
     this.canvasEl.addEventListener('webglcontextrestored', this.handleContextRestored, false);
+    // 封面态捕获阶段拦截器：仅当光标/触摸点真正位于地球模型表面上才允许拖动与点击飞入
+    this.containerEl.addEventListener('pointerdown', this.handleCoverSurfaceGuard, { capture: true });
+    this.containerEl.addEventListener('mousedown', this.handleCoverSurfaceGuard, { capture: true });
+    this.containerEl.addEventListener('touchstart', this.handleCoverSurfaceGuard, { capture: true, passive: false });
+    this.containerEl.addEventListener('click', this.handleCoverSurfaceGuard, { capture: true });
     this.containerEl.addEventListener('wheel', this.handleContainerWheel, { passive: true });
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
@@ -416,6 +425,8 @@ export class MapController {
         mapInitMs: this.mapInitMs,
         styleLoadedMs: this.styleLoadedMs,
         coverReadyMs: this.coverReadyMs,
+        cachedSatTilesAtCoverReady: this.cachedSatTilesAtCoverReady,
+        cachedSatBytesAtCoverReady: this.cachedSatBytesAtCoverReady,
         firstExploreMs: this.firstExploreMs,
       },
       contextLostCount: this.contextLostCount,
@@ -635,6 +646,7 @@ export class MapController {
     });
 
     const owner = this.isCoverMode ? 'cover' : 'exploration';
+    const isMobileWait = typeof window !== 'undefined' && window.innerWidth <= 768;
     void this.preloadScheduler
       .waitForBucket(
         owner,
@@ -649,7 +661,7 @@ export class MapController {
             ready: false,
           });
         },
-        2400
+        isMobileWait ? 4500 : 3200
       )
       .then(() => {
         if (this.destroyed) return;
@@ -667,6 +679,9 @@ export class MapController {
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) -
           this.bootAtMs
       );
+      const readySatStats = getInstantSatCacheStats();
+      this.cachedSatTilesAtCoverReady = readySatStats.entryCount;
+      this.cachedSatBytesAtCoverReady = readySatStats.totalBytes;
       this.preloadScheduler.transitionTo(
         this.isCoverMode ? 'INTRO_ANIMATING' : 'EXPLORATION_ACTIVE'
       );
@@ -806,7 +821,7 @@ export class MapController {
   }
 
   private readonly handleMapMoveStart = (): void => {
-    if (this.destroyed) {
+    if (this.destroyed || this.isProgrammaticSpinJump) {
       return;
     }
     this.containerEl.classList.add('tja-is-dragging');
@@ -830,7 +845,7 @@ export class MapController {
   };
 
   private readonly handleMapMoveEnd = (): void => {
-    if (this.destroyed) {
+    if (this.destroyed || this.isProgrammaticSpinJump) {
       return;
     }
     this.containerEl.classList.remove('tja-is-dragging');
@@ -889,6 +904,11 @@ export class MapController {
       return;
     }
     if (this.isCoverMode) {
+      // 双重守卫：未落在地球模型表面上（星空空白区）严禁触发跳转
+      if (!this.isLocalPointOnGlobeSurface(event.point.x, event.point.y)) {
+        this.pointerDownPos = null;
+        return;
+      }
       // 仅在点击而非拖拽旋转地球时，平滑飞入该坐标进入档案馆
       const start = this.pointerDownPos;
       this.pointerDownPos = null;
@@ -1367,7 +1387,13 @@ export class MapController {
             : 1.7;
         const center = this.map.getCenter();
         const nextLng = ((center.lng + dt * degPerSec + 180) % 360) - 180;
-        this.map.jumpTo({ center: [nextLng, center.lat] });
+        // 标记为程序自转步进，避免反复触发 movestart/moveend 导致挂卡抖动与误暂停后台预加载
+        try {
+          this.isProgrammaticSpinJump = true;
+          this.map.jumpTo({ center: [nextLng, center.lat] });
+        } finally {
+          this.isProgrammaticSpinJump = false;
+        }
       }
 
       this.spinRafId = window.requestAnimationFrame(step);
@@ -1467,19 +1493,89 @@ export class MapController {
     this.emitInteractionState();
   }
 
-  /** 将屏幕坐标投影为经纬度（供桌面端封面实时坐标瞄准镜使用） */
+  /**
+   * 往返投影一致性判定：判断相对于地图容器的坐标 (localX, localY) 是否真正命中 3D 地球模型表面
+   * 落在球面上时 unproject -> project 会回到原点附近（误差 < 2.4px）；落在星空区域会被钳制到地平线切点
+   */
+  private isLocalPointOnGlobeSurface(localX: number, localY: number): boolean {
+    if (!this.map || this.projection !== 'globe') {
+      return false;
+    }
+    try {
+      const ll = this.map.unproject([localX, localY]);
+      if (!Number.isFinite(ll.lng) || !Number.isFinite(ll.lat)) {
+        return false;
+      }
+      if (Math.abs(ll.lat) > 85.05) {
+        return false;
+      }
+      const back = this.map.project(ll);
+      if (!Number.isFinite(back.x) || !Number.isFinite(back.y)) {
+        return false;
+      }
+      return Math.hypot(back.x - localX, back.y - localY) < 2.4;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 封面态捕获阶段拦截：鼠标或触摸点落在地球外的星空区域时彻底阻断拖动与点击跳转 */
+  private readonly handleCoverSurfaceGuard = (event: Event): void => {
+    if (this.destroyed || !this.isCoverMode || !this.map) {
+      return;
+    }
+    let clientX: number | null = null;
+    let clientY: number | null = null;
+    if ('touches' in event) {
+      const touchEvt = event as TouchEvent;
+      const t = touchEvt.touches[0] ?? touchEvt.changedTouches[0];
+      if (t) {
+        clientX = t.clientX;
+        clientY = t.clientY;
+      }
+    } else if ('clientX' in event) {
+      const mouseEvt = event as MouseEvent;
+      clientX = mouseEvt.clientX;
+      clientY = mouseEvt.clientY;
+    }
+    if (clientX === null || clientY === null) {
+      return;
+    }
+    const rect = this.containerEl.getBoundingClientRect();
+    const localX = clientX - rect.left;
+    const localY = clientY - rect.top;
+    if (!this.isLocalPointOnGlobeSurface(localX, localY)) {
+      event.stopPropagation();
+      if (event.cancelable) {
+        event.preventDefault();
+      }
+    }
+  };
+
+  /** 将屏幕坐标投影为经纬度（仅光标真正位于地球模型表面上时返回坐标，星空区域返回 null） */
   projectScreenToLngLat(x: number, y: number): [number, number] | null {
     if (this.destroyed || !this.map) {
       return null;
     }
     try {
       const rect = this.containerEl.getBoundingClientRect();
-      const lngLat = this.map.unproject([x - rect.left, y - rect.top]);
+      const localX = x - rect.left;
+      const localY = y - rect.top;
+      if (this.projection === 'globe' && !this.isLocalPointOnGlobeSurface(localX, localY)) {
+        if (this.canvasEl && this.isCoverMode) {
+          this.canvasEl.style.cursor = 'default';
+        }
+        return null;
+      }
+      const lngLat = this.map.unproject([localX, localY]);
       if (!Number.isFinite(lngLat.lng) || !Number.isFinite(lngLat.lat)) {
         return null;
       }
-      if (Math.abs(lngLat.lat) > 88) {
+      if (Math.abs(lngLat.lat) > 85.05) {
         return null;
+      }
+      if (this.canvasEl && this.isCoverMode) {
+        this.canvasEl.style.cursor = 'grab';
       }
       return [lngLat.lng, lngLat.lat];
     } catch {
@@ -1909,6 +2005,10 @@ export class MapController {
     }
 
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.containerEl.removeEventListener('pointerdown', this.handleCoverSurfaceGuard, { capture: true });
+    this.containerEl.removeEventListener('mousedown', this.handleCoverSurfaceGuard, { capture: true });
+    this.containerEl.removeEventListener('touchstart', this.handleCoverSurfaceGuard, { capture: true });
+    this.containerEl.removeEventListener('click', this.handleCoverSurfaceGuard, { capture: true });
     this.containerEl.removeEventListener('wheel', this.handleContainerWheel);
 
     if (this.reducedMotionQuery) {

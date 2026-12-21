@@ -1,0 +1,419 @@
+/* 媒体库清爽嵌套文件夹栏 + 原地小操作面板 + 右侧可拉出上传进度橱窗 */
+
+.breadcrumbRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  color: #6b5f50;
+}
+
+.breadcrumbBtn {
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: 6px;
+  color: #5b5043;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.breadcrumbBtn:hover {
+  background: #f0e7d8;
+  color: #1f1b16;
+}
+
+.breadcrumbActive {
+  color: #1f1b16;
+  font-weight: 600;
+}
+
+.folderChipsRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.folderChipWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.folderChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid #dfd5c4;
+  background: #faf6ee;
+  color: #3e352b;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.folderChip:hover {
+  border-color: #c2b299;
+  background: #f3ecdf;
+}
+
+.folderChipActive {
+  border-color: var(--rust);
+  background: var(--rust);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(169, 82, 59, 0.22);
+}
+
+.folderChipActive:hover {
+  background: #98442f;
+  border-color: #98442f;
+}
+
+.folderSubCount {
+  font-size: 10.5px;
+  opacity: 0.72;
+}
+
+.folderCaret {
+  font-size: 10px;
+  opacity: 0.72;
+  margin-left: 1px;
+}
+
+/* 点击文件夹名后原地弹出的操作小面板 */
+.folderPopover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 60;
+  width: 248px;
+  padding: 10px;
+  border-radius: 14px;
+  border: 1px solid #d6c8b2;
+  background: #fffdf9;
+  box-shadow:
+    0 18px 42px rgba(24, 18, 12, 0.18),
+    0 2px 8px rgba(24, 18, 12, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.popoverHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #ede4d6;
+  font-size: 12px;
+  font-weight: 600;
+  color: #2f2820;
+}
+
+.popoverClose {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #7c6f60;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.popoverClose:hover {
+  background: #f0e7d8;
+  color: #1f1b16;
+}
+
+.popoverActions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.popoverItemBtn {
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #3d342b;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.popoverItemBtn:hover:not(:disabled) {
+  background: #f3ece0;
+}
+
+.popoverItemBtn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.popoverDanger {
+  color: #a63420;
+}
+
+.popoverDanger:hover:not(:disabled) {
+  background: #fdeee9;
+}
+
+.popoverOrderRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.popoverMoveBox {
+  padding-top: 6px;
+  border-top: 1px solid #ede4d6;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.popoverLabel {
+  font-size: 11px;
+  color: #7a6d5e;
+  font-weight: 600;
+}
+
+/* 右侧可拉出上传进度橱窗（不遮挡照片网格主视野） */
+.uploadDockRoot {
+  position: fixed;
+  top: 50%;
+  right: 0;
+  z-index: 80;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.uploadDockHandle {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 10px;
+  border-radius: 14px 0 0 14px;
+  border: 1px solid #d5c7b2;
+  border-right: none;
+  background: rgba(255, 253, 249, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #2f2820;
+  box-shadow: -8px 12px 28px rgba(20, 14, 8, 0.16);
+  cursor: pointer;
+  min-width: 66px;
+  transition: transform 0.2s ease, background-color 0.16s ease;
+}
+
+.uploadDockHandle:hover {
+  background: #ffffff;
+  transform: translateX(-2px);
+}
+
+.handleBadge {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--rust);
+}
+
+.handleBadgeErr {
+  color: #b42318;
+}
+
+.handleBadgeDone {
+  color: #1f6b47;
+}
+
+.handleLabel {
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: #5b5043;
+  white-space: nowrap;
+}
+
+.handleMiniBar {
+  width: 44px;
+  height: 4px;
+  border-radius: 999px;
+  background: #e6dccb;
+  overflow: hidden;
+}
+
+.handleMiniBarFill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--rust);
+  transition: width 0.24s ease;
+}
+
+.handleMiniBarDone {
+  background: #237a52;
+}
+
+.handleMiniBarErr {
+  background: #b42318;
+}
+
+.uploadDockPanel {
+  pointer-events: auto;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  max-height: min(72vh, 560px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px 0 0 16px;
+  border: 1px solid #d5c7b2;
+  border-right: none;
+  background: #fffdf9;
+  box-shadow: -14px 18px 46px rgba(20, 14, 8, 0.2);
+  overflow: hidden;
+}
+
+.dockPanelHeader {
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid #ece3d5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dockTitleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dockTitle {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #241e18;
+}
+
+.dockSummary {
+  font-size: 11.5px;
+  color: #6b5f50;
+  font-variant-numeric: tabular-nums;
+}
+
+.dockProgressTrack {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: #ebe2d3;
+  overflow: hidden;
+}
+
+.dockProgressFill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--rust);
+  transition: width 0.25s ease;
+}
+
+.dockScrollList {
+  flex: 1;
+  min-height: 80px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dockEmpty {
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: #7c6f60;
+}
+
+.dockTaskCard {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid #e6dccb;
+  background: #faf6ee;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dockTaskMain {
+  min-width: 0;
+  flex: 1;
+}
+
+.dockTaskName {
+  font-size: 12px;
+  font-weight: 600;
+  color: #2c251d;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dockTaskMeta {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #6f6253;
+}
+
+.dockFooter {
+  padding: 8px 12px;
+  border-top: 1px solid #ece3d5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+@media (max-width: 768px) {
+  .folderPopover {
+    width: min(248px, calc(100vw - 48px));
+  }
+
+  .uploadDockRoot {
+    top: auto;
+    bottom: 16px;
+    transform: none;
+  }
+
+  .uploadDockHandle {
+    border-radius: 999px 0 0 999px;
+    padding: 8px 12px;
+    flex-direction: row;
+    min-width: 0;
+  }
+
+  .uploadDockPanel {
+    max-height: 60dvh;
+  }
+}

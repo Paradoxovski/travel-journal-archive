@@ -1,8 +1,8 @@
 /**
- * 合规公开地理编码检索服务（用于管理员地点管理中文地名搜索自动定位）
- * - 主源：Photon (photon.komoot.io，基于 OpenStreetMap 开放数据，免密钥、直连可用)
- * - 备源：Nominatim (nominatim.openstreetmap.org)
- * - 内置内存缓存、AbortSignal 取消、8 秒超时与清晰错误回退，绝不作为地点创建单点依赖
+ * 国内网络可直连的公开地理编码检索服务（标准 WGS-84 坐标，零火星坐标偏移）
+ * - 主源：ArcGIS World Geocoding Service（geocode.arcgis.com，实测国内直连快且免密钥、返回 wkid 4326）
+ * - 备源：Photon (photon.komoot.io) 与 Nominatim (nominatim.openstreetmap.org) 自动降级兜底
+ * - 内置内存缓存、AbortSignal 取消、8 秒超时与清晰错误提示
  */
 
 export interface GeocodingCandidate {
@@ -10,10 +10,26 @@ export interface GeocodingCandidate {
   name: string;
   displayLabel: string;
   country: string;
+  /** 行政区划 / 地区 / 区域（如 四川省、京都府、关西） */
   region: string | null;
   lng: number;
   lat: number;
-  provider: 'photon' | 'nominatim';
+  provider: 'arcgis' | 'photon' | 'nominatim';
+}
+
+interface ArcGisCandidate {
+  address?: string;
+  location?: { x?: number; y?: number };
+  score?: number;
+  attributes?: {
+    Match_addr?: string;
+    ShortLabel?: string;
+    City?: string;
+    Subregion?: string;
+    Region?: string;
+    Country?: string;
+    CntryName?: string;
+  };
 }
 
 interface PhotonFeature {
@@ -25,7 +41,6 @@ interface PhotonFeature {
     state?: string;
     county?: string;
     country?: string;
-    street?: string;
   };
 }
 
@@ -44,6 +59,40 @@ interface NominatimItem {
   };
 }
 
+const ISO3_TO_ZH_COUNTRY: Record<string, string> = {
+  CHN: '中国',
+  JPN: '日本',
+  KOR: '韩国',
+  TWN: '中国台湾',
+  HKG: '中国香港',
+  MAC: '中国澳门',
+  THA: '泰国',
+  VNM: '越南',
+  SGP: '新加坡',
+  MYS: '马来西亚',
+  IDN: '印度尼西亚',
+  PHL: '菲律宾',
+  ISL: '冰岛',
+  ESP: '西班牙',
+  FRA: '法国',
+  ITA: '意大利',
+  DEU: '德国',
+  GBR: '英国',
+  CHE: '瑞士',
+  AUT: '奥地利',
+  NLD: '荷兰',
+  NOR: '挪威',
+  SWE: '瑞典',
+  FIN: '芬兰',
+  DNK: '丹麦',
+  GRC: '希腊',
+  PRT: '葡萄牙',
+  USA: '美国',
+  CAN: '加拿大',
+  AUS: '澳大利亚',
+  NZL: '新西兰',
+};
+
 const CACHE_LIMIT = 40;
 const geocodeCache = new Map<string, GeocodingCandidate[]>();
 
@@ -57,6 +106,77 @@ function writeCache(key: string, results: GeocodingCandidate[]): void {
       break;
     }
   }
+}
+
+/** 检测字符串是否主要为假名（如 きょうと），优先选取汉字区划名 */
+function isMostlyKana(text: string): boolean {
+  return /^[\u3040-\u30ff\s]+$/.test(text.trim());
+}
+
+function normalizeArcGisCountry(countryCode?: string, cntryName?: string): string {
+  const code = countryCode?.trim().toUpperCase();
+  if (code && ISO3_TO_ZH_COUNTRY[code]) {
+    return ISO3_TO_ZH_COUNTRY[code];
+  }
+  const raw = cntryName?.trim() ?? '';
+  if (!raw || raw.toLowerCase() === 'china') return code === 'CHN' ? '中国' : raw;
+  return raw;
+}
+
+/** 解析 ArcGIS 返回结果（导出便于单元测试） */
+export function parseArcGisCandidates(
+  rawCandidates: readonly ArcGisCandidate[],
+  fallbackQuery: string
+): GeocodingCandidate[] {
+  const results: GeocodingCandidate[] = [];
+  const seen = new Set<string>();
+
+  for (let i = 0; i < rawCandidates.length; i += 1) {
+    const item = rawCandidates[i];
+    const x = item.location?.x;
+    const y = item.location?.y;
+    if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) {
+      continue;
+    }
+    const attr = item.attributes;
+    const name = attr?.ShortLabel?.trim() || item.address?.trim() || fallbackQuery;
+    const country = normalizeArcGisCountry(attr?.Country, attr?.CntryName);
+
+    // 优先选取汉字省/府/区划名（如 四川省、京都），避开纯平假名（きょうと）
+    const regionCandidates = [attr?.Region, attr?.Subregion, attr?.City]
+      .map((s) => s?.trim() ?? '')
+      .filter((s) => s.length > 0 && s !== name && !isMostlyKana(s));
+    const region = regionCandidates[0] ?? null;
+
+    const lng = Number(x.toFixed(5));
+    const lat = Number(y.toFixed(5));
+    const dedupKey = `${name}|${lng.toFixed(3)}|${lat.toFixed(3)}`;
+    if (seen.has(dedupKey)) {
+      continue;
+    }
+    seen.add(dedupKey);
+
+    const displayLabel = [
+      attr?.Match_addr?.trim() || name,
+      region && !(attr?.Match_addr ?? '').includes(region) ? region : null,
+      country && !(attr?.Match_addr ?? '').includes(country) ? country : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    results.push({
+      id: `arcgis-${i}-${lng.toFixed(4)}-${lat.toFixed(4)}`,
+      name,
+      displayLabel: displayLabel || name,
+      country,
+      region,
+      lng,
+      lat,
+      provider: 'arcgis',
+    });
+  }
+
+  return results;
 }
 
 async function fetchJsonWithTimeout<T>(
@@ -84,6 +204,24 @@ async function fetchJsonWithTimeout<T>(
     clearTimeout(timer);
     signal?.removeEventListener('abort', onCallerAbort);
   }
+}
+
+async function searchArcGis(
+  query: string,
+  signal?: AbortSignal
+): Promise<GeocodingCandidate[]> {
+  const url =
+    'https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates' +
+    `?SingleLine=${encodeURIComponent(query)}` +
+    '&f=json&maxLocations=6&langCode=zh-CN' +
+    '&outFields=Match_addr,ShortLabel,City,Region,Subregion,Country,CntryName';
+
+  const data = await fetchJsonWithTimeout<{ candidates?: ArcGisCandidate[] }>(
+    url,
+    signal
+  );
+  const raw = Array.isArray(data.candidates) ? data.candidates : [];
+  return parseArcGisCandidates(raw, query);
 }
 
 async function searchPhoton(
@@ -175,7 +313,8 @@ async function searchNominatim(
 }
 
 /**
- * 搜索地名候选（优先使用 Photon，若无结果或超时自动回退 Nominatim）
+ * 搜索地名候选：国内直连 ArcGIS World Geocoding Service 优先（WGS-84 零偏移），
+ * 若无结果或网络超时则自动依次回退 Photon / Nominatim
  */
 export async function searchPlacesByName(
   rawQuery: string,
@@ -191,13 +330,9 @@ export async function searchPlacesByName(
     return cached;
   }
 
-  // 对纯中文地名优先 Nominatim（中文行政区划字段更全），失败或超时回退 Photon
-  const hasCjk = /[\u4e00-\u9fff]/.test(query);
-  const runners = hasCjk
-    ? [searchNominatim, searchPhoton]
-    : [searchPhoton, searchNominatim];
-
+  const runners = [searchArcGis, searchPhoton, searchNominatim];
   let lastError: unknown = null;
+
   for (const runner of runners) {
     if (signal?.aborted) {
       throw new DOMException('Geocoding aborted', 'AbortError');
@@ -217,7 +352,7 @@ export async function searchPlacesByName(
   }
 
   if (lastError) {
-    throw new Error('外部地理编码服务暂不可用，请直接在下方地图点选或手动输入 WGS-84 经纬度。');
+    throw new Error('地名检索服务暂时繁忙，请直接在下方地图点选或手动输入 WGS-84 经纬度。');
   }
   return [];
 }

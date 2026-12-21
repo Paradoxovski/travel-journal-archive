@@ -48,7 +48,9 @@
     0 12px 28px rgba(0, 0, 0, 0.48),
     0 0 0 1px rgba(255, 255, 255, 0.82);
   transform-origin: bottom center;
-  transform: translate(var(--fan-x, 0px), var(--fan-y, 0px)) rotate(var(--fan-rot, 0deg));
+  transform: translate3d(var(--fan-x, 0px), var(--fan-y, 0px), 0) rotate(var(--fan-rot, 0deg));
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   transition:
     transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 0.22s ease,
@@ -58,14 +60,14 @@
 
 .tja-photo-marker:hover .tja-polaroid-frame,
 .tja-photo-marker:focus-visible .tja-polaroid-frame {
-  transform: translate(var(--fan-x, 0px), calc(var(--fan-y, 0px) - 5px)) rotate(0deg) scale(1.06);
+  transform: translate3d(var(--fan-x, 0px), calc(var(--fan-y, 0px) - 5px), 0) rotate(0deg) scale(1.06);
   box-shadow:
     0 18px 36px rgba(0, 0, 0, 0.62),
     0 0 0 2px var(--vermilion, #d94e3b);
 }
 
 .tja-photo-marker.tja-is-selected .tja-polaroid-frame {
-  transform: translate(var(--fan-x, 0px), calc(var(--fan-y, 0px) - 6px)) rotate(0deg) scale(1.08);
+  transform: translate3d(var(--fan-x, 0px), calc(var(--fan-y, 0px) - 6px), 0) rotate(0deg) scale(1.08);
   box-shadow:
     0 18px 38px rgba(217, 78, 59, 0.44),
     0 0 0 2px var(--vermilion, #d94e3b);

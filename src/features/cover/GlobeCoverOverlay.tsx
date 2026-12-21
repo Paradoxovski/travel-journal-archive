@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { BrandMark } from '../../components/BrandMark';
+import { useReducedMotion } from '../../hooks/useReducedMotion';
 import type { TripWithStops } from '../../types/domain';
 import styles from './GlobeCoverOverlay.module.css';
 
@@ -12,6 +14,14 @@ export interface GlobeCoverOverlayProps {
   onEnterArchive: (targetTripId?: string | null) => void;
 }
 
+const COVER_POETIC_LINES: readonly string[] = [
+  '每一段旅程都有它的经纬度与光影，这个世界正在等待着你。',
+  '山海之间皆有坐标，每一次停驻都值得被妥善收藏。',
+  '转动这颗蓝色星球，在云层与地平线之间重逢旧日风景。',
+  '把走过的经度与纬度折进相纸，让远方始终触手可及。',
+  '从京都秋枫到冰岛极光，每一束光影都留在它的坐标里。',
+];
+
 function formatCursorCoords(lng: number, lat: number): string {
   const latStr = `${Math.abs(lat).toFixed(2)}° ${lat >= 0 ? 'N' : 'S'}`;
   const lngStr = `${Math.abs(lng).toFixed(2)}° ${lng >= 0 ? 'E' : 'W'}`;
@@ -19,9 +29,10 @@ function formatCursorCoords(lng: number, lat: number): string {
 }
 
 /**
- * 共享单实例 3D 地球的 Editorial 封面叠加层
- * - 主容器 pointer-events: none，用户可在封面阶段直接拖拽旋转或点击底部真实 3D 地球
- * - 桌面端跟随鼠标实时显示经纬度瞄准镜，点击地球任意坐标平滑飞入档案馆
+ * 共享单实例 3D 地球的极简居中封面叠加层（严格对齐 v3_2_4.html 封面 UI）
+ * - 完整保留底层星空背景、实时 3D 地球渲染与球面悬停坐标提示
+ * - 主容器 pointer-events: none（仅导航与关于浮层开启），下方地球仅在球面区域响应拖拽与点击
+ * - 右上角仅保留「探索地球」与「关于」，无调试栏与快捷旅程按钮
  */
 export function GlobeCoverOverlay({
   visible,
@@ -32,13 +43,48 @@ export function GlobeCoverOverlay({
   projectScreenToLngLat,
   onEnterArchive,
 }: GlobeCoverOverlayProps) {
+  const reducedMotion = useReducedMotion();
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [poeticIndex, setPoeticIndex] = useState(0);
+  const [poeticFading, setPoeticFading] = useState(false);
   const [cursorInfo, setCursorInfo] = useState<{
     x: number;
     y: number;
     label: string;
   } | null>(null);
 
+  // 底部柔淡诗句轮播（每 6400ms 淡出 620ms 后切换，遵守页面可见性与 reduced-motion）
+  useEffect(() => {
+    if (!visible || reducedMotion) {
+      setPoeticFading(false);
+      return;
+    }
+
+    let swapTimer: ReturnType<typeof setTimeout> | null = null;
+    const intervalId = setInterval(() => {
+      if (document.hidden) {
+        return;
+      }
+      setPoeticFading(true);
+      if (swapTimer !== null) {
+        clearTimeout(swapTimer);
+      }
+      swapTimer = setTimeout(() => {
+        swapTimer = null;
+        setPoeticIndex((prev) => (prev + 1) % COVER_POETIC_LINES.length);
+        setPoeticFading(false);
+      }, 620);
+    }, 6400);
+
+    return () => {
+      clearInterval(intervalId);
+      if (swapTimer !== null) {
+        clearTimeout(swapTimer);
+      }
+    };
+  }, [visible, reducedMotion]);
+
+  // 桌面端鼠标悬停地球表面时显示实时经纬度瞄准镜；移出地球模型至星空区域立即隐藏
   useEffect(() => {
     if (!visible || isMobile || !projectScreenToLngLat) {
       setCursorInfo(null);
@@ -91,8 +137,6 @@ export function GlobeCoverOverlay({
     };
   }, [aboutOpen]);
 
-  const quickTrips = trips.slice(0, 2);
-
   return (
     <section
       className={`${styles.overlay} ${visible ? '' : styles.overlayHidden}`}
@@ -103,9 +147,10 @@ export function GlobeCoverOverlay({
       <div className={styles.topScrim} aria-hidden="true" />
       <div className={styles.bottomScrim} aria-hidden="true" />
 
+      {/* 极简顶部导航栏：左侧白圆山峰徽标 + 文字，右侧仅「探索地球」与「关于」 */}
       <nav className={styles.nav} aria-label="封面快捷导航">
         <div className={styles.brand}>
-          <span className={styles.brandDot} aria-hidden="true" />
+          <BrandMark size={24} />
           <span>旅行手账档案馆</span>
         </div>
 
@@ -114,21 +159,10 @@ export function GlobeCoverOverlay({
             type="button"
             className={styles.navBtn}
             onClick={() => onEnterArchive(null)}
+            data-testid="enter-archive-btn"
           >
             探索地球
           </button>
-          {quickTrips.map((trip, index) => (
-            <button
-              key={trip.id}
-              type="button"
-              className={`${styles.navBtn} ${
-                index > 0 ? styles.hideOnMobile : ''
-              }`}
-              onClick={() => onEnterArchive(trip.id)}
-            >
-              {trip.title}
-            </button>
-          ))}
           <button
             type="button"
             className={styles.navBtn}
@@ -139,38 +173,30 @@ export function GlobeCoverOverlay({
         </div>
       </nav>
 
-      <div className={styles.editorial}>
-        <div className={styles.eyebrow}>
-          <span>TRAVEL JOURNAL ARCHIVE</span>
-        </div>
-        <h1 className={styles.title}>行迹与坐标的档案馆</h1>
-        <p className={styles.desc}>
+      {/* 深空居中主视觉区（对齐 v3_2_4.html .cover-hero） */}
+      <div className={styles.coverHero}>
+        <h1 className={styles.headline}>
+          <span className={styles.headlineLead}>Wherever you are off to</span>
+          <span className={styles.headlineMain}>The world awaits you</span>
+        </h1>
+        <p className={styles.coreDesc}>
           每一段旅程都有它的经纬度与光影。旋转这颗实时卫星地球，展开每一处地点档案、相纸挂卡与旅行手记。
         </p>
-
-        <div className={styles.ctaRow}>
-          <button
-            type="button"
-            className={styles.enterBtn}
-            onClick={() => onEnterArchive(null)}
-            data-testid="enter-archive-btn"
+        <div className={styles.poeticWrap} aria-live="polite">
+          <p
+            className={`${styles.poeticLine} ${
+              poeticFading ? styles.poeticFading : ''
+            }`}
           >
-            <span>进入档案馆</span>
-            <span className={styles.enterArrow} aria-hidden="true">
-              →
-            </span>
-          </button>
-          {locationCount > 0 || journalCount > 0 ? (
-            <span className={styles.statMeta}>
-              {trips.length} 条旅程 · {locationCount} 处坐标 · {journalCount} 篇手记
-            </span>
-          ) : null}
+            {COVER_POETIC_LINES[poeticIndex]}
+          </p>
         </div>
       </div>
 
-      <div className={styles.footerHint}>
-        <span className={styles.hintPulse} aria-hidden="true" />
-        <span>拖拽旋转地球 · 点击地球任意坐标或「进入档案馆」探索</span>
+      {/* 底部居中毛玻璃提示胶囊 */}
+      <div className={styles.bottomHint}>
+        <span className={styles.interactDot} aria-hidden="true" />
+        <span>在地球表面拖拽旋转 · 点击球面任意坐标进入手账</span>
       </div>
 
       {visible && cursorInfo ? (

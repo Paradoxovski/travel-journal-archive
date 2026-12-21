@@ -227,7 +227,7 @@ export function AdminLocationsPage() {
           <div className={styles.subBox} style={{ marginBottom: 14 }} data-tour="location-geo-search">
             <div className={styles.field} style={{ marginBottom: 8 }}>
               <label className={styles.label} htmlFor="loc-geo-search">
-                智能搜索地名自动填坐标（支持中文地名，数据来源 OpenStreetMap）
+                智能搜索地名自动填坐标（国内直连 · 标准 WGS-84 坐标）
               </label>
               <div className={styles.btnRow}>
                 <input
@@ -342,14 +342,14 @@ export function AdminLocationsPage() {
               </div>
               <div className={styles.field}>
                 <label className={styles.label} htmlFor="loc-region">
-                  地区（可选）
+                  地区 / 区域（可选）
                 </label>
                 <input
                   id="loc-region"
                   className={styles.input}
                   value={region}
                   onChange={(e) => setRegion(e.target.value)}
-                  placeholder="关西"
+                  placeholder="例如：四川省、京都府、关西"
                 />
               </div>
             </div>

@@ -384,6 +384,8 @@ export class MarkerManager {
         anchor: options.showPhotos ? 'bottom' : 'center',
         offset: options.showPhotos ? [0, 4] : [0, 0],
         opacityWhenCovered: '1',
+        // 开启亚像素定位，彻底消除 3D 地球慢速自转时的 1px 阶梯抖动
+        subpixelPositioning: true,
       })
         .setLngLat(item.lnglat)
         .addTo(map);

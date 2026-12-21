@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MediaFolderRow, MediaRow } from '../../lib/db/database.types';
 import { resolveMediaUrl } from '../../lib/storage/mediaStorage';
 import { listAdminMedia, listMediaFolders } from '../../lib/supabase/adminApi';
 import styles from '../admin/admin.module.css';
+import { buildFolderTree, computeSubtreeMediaCounts } from './folderTree';
 import { useMediaUpload } from './useMediaUpload';
 
 interface MediaPickerModalProps {
@@ -73,6 +74,17 @@ export function MediaPickerModal({
       cancelled = true;
     };
   }, [open]);
+
+  const folderTree = useMemo(() => buildFolderTree(folders), [folders]);
+  const subtreeCounts = useMemo(() => {
+    const direct = new Map<string, number>();
+    for (const item of items) {
+      if (item.folder_id) {
+        direct.set(item.folder_id, (direct.get(item.folder_id) ?? 0) + 1);
+      }
+    }
+    return computeSubtreeMediaCounts(folderTree, direct);
+  }, [folderTree, items]);
 
   if (!open) {
     return null;
@@ -174,14 +186,14 @@ export function MediaPickerModal({
             >
               未分组 ({items.filter((i) => !i.folder_id).length})
             </button>
-            {folders.map((f) => (
+            {folderTree.flatNodes.map((node) => (
               <button
-                key={f.id}
+                key={node.folder.id}
                 type="button"
-                className={`${folderFilter === f.id ? styles.btnPrimary : styles.btn} ${styles.btnSmall}`}
-                onClick={() => setFolderFilter(f.id)}
+                className={`${folderFilter === node.folder.id ? styles.btnPrimary : styles.btn} ${styles.btnSmall}`}
+                onClick={() => setFolderFilter(node.folder.id)}
               >
-                {f.name} ({items.filter((i) => i.folder_id === f.id).length})
+                {node.pathLabel} ({subtreeCounts.get(node.folder.id) ?? 0})
               </button>
             ))}
           </div>
@@ -200,6 +212,10 @@ export function MediaPickerModal({
                 .filter((item) => {
                   if (folderFilter === 'all') return true;
                   if (folderFilter === 'ungrouped') return !item.folder_id;
+                  const node = folderTree.nodeById.get(folderFilter);
+                  if (node) {
+                    return Boolean(item.folder_id && node.subtreeIds.has(item.folder_id));
+                  }
                   return item.folder_id === folderFilter;
                 })
                 .map((item) => {

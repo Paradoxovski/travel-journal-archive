@@ -134,11 +134,11 @@ export function buildLocalZ0Z2Url(basePath: string, coord: TileCoord): string {
 
 /**
  * 将标准 XYZ 瓦片坐标映射为 Esri ArcGIS REST 瓦片 URL（{z}/{y}/{x}）
- * 按 (x + y) 奇偶在 server / services 双主机间均衡请求
+ * 按 (x + y + attempt) 奇偶在 server / services 双主机间均衡并在重试时自动切至备主机
  */
-export function buildEsriSatelliteUrl(coord: TileCoord): string {
+export function buildEsriSatelliteUrl(coord: TileCoord, attempt = 0): string {
   const host =
-    ((coord.x + coord.y) & 1) === 0
+    ((coord.x + coord.y + attempt) & 1) === 0
       ? 'server.arcgisonline.com'
       : 'services.arcgisonline.com';
   return `https://${host}/ArcGIS/rest/services/World_Imagery/MapServer/tile/${coord.z}/${coord.y}/${coord.x}`;
@@ -343,11 +343,15 @@ export class InstantSatProtocolManager {
 
     this.cacheMisses += 1;
 
+    const isCompactDevice =
+      typeof window !== 'undefined' && window.innerWidth <= 768;
+    const defaultMaxRetries = isCompactDevice ? 2 : 1;
+
     let entry = this.inflight.get(key);
     if (entry) {
       this.dedupedRequests += 1;
     } else {
-      const maxRetries = options?.maxRetries ?? (options?.priority === 'urgent' ? 1 : 1);
+      const maxRetries = options?.maxRetries ?? defaultMaxRetries;
       entry = this.createInflightEntry(key, coord, maxRetries);
     }
 
@@ -477,9 +481,11 @@ export class InstantSatProtocolManager {
     abortController: AbortController
   ) => {
     const coord = parseInstantSatUrl(requestParameters.url);
+    const isCompact =
+      typeof window !== 'undefined' && window.innerWidth <= 768;
     const data = await this.fetchTile(coord, abortController?.signal, {
       priority: 'urgent',
-      maxRetries: 1,
+      maxRetries: isCompact ? 2 : 1,
     });
     return { data };
   };
@@ -500,7 +506,7 @@ export class InstantSatProtocolManager {
 
     const attemptLoad = async (attempt: number): Promise<ArrayBuffer> => {
       try {
-        return await this.loadTileFromSource(coord, upstreamController.signal);
+        return await this.loadTileFromSource(coord, upstreamController.signal, attempt);
       } catch (err) {
         const isAbort =
           upstreamController.signal.aborted ||
@@ -510,7 +516,7 @@ export class InstantSatProtocolManager {
         }
         this.retriedRequests += 1;
         await new Promise<void>((resolve) =>
-          setTimeout(resolve, 220 * (attempt + 1))
+          setTimeout(resolve, attempt === 0 ? 260 : 650)
         );
         if (upstreamController.signal.aborted) {
           throw createAbortError();
@@ -568,7 +574,8 @@ export class InstantSatProtocolManager {
 
   private async loadTileFromSource(
     coord: TileCoord,
-    signal: AbortSignal
+    signal: AbortSignal,
+    attempt = 0
   ): Promise<ArrayBuffer> {
     // 若已启用经许可核实的 Z0–Z2 静态底图目录，优先按标准 XYZ 读取 {z}/{x}/{y}.webp
     if (coord.z <= 2 && this.localZ0Z2BasePath) {
@@ -594,8 +601,8 @@ export class InstantSatProtocolManager {
       }
     }
 
-    // 远程卫星底图按规范将标准 XYZ 映射为 Esri ArcGIS REST {z}/{y}/{x}
-    const remoteUrl = buildEsriSatelliteUrl(coord);
+    // 远程卫星底图按规范将标准 XYZ 映射为 Esri ArcGIS REST {z}/{y}/{x}（重试自动切换备主机）
+    const remoteUrl = buildEsriSatelliteUrl(coord, attempt);
     const response = await this.fetchImpl(remoteUrl, { signal });
     if (!response.ok) {
       throw new Error(

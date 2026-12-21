@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Map as MapLibreMap, Marker } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { checkWebGLSupport } from './webglCheck';
@@ -12,10 +12,28 @@ export interface LocationMiniPickerMapProps {
   onPick: (lng: number, lat: number) => void;
 }
 
+type PickerBasemapMode = 'topo' | 'satellite';
+
+const ESRI_TOPO_TILES = [
+  'https://services.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+];
+
+const ESRI_IMAGERY_TILES = [
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+];
+
+const ESRI_LABELS_TILES = [
+  'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+  'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+];
+
 /**
- * 管理后台地点管理嵌入式选点预览地图（严格遵守 maplibre-gl 封装在 src/features/map/ 内的边界）
- * - 支持点击地图任意位置落点，或拖拽红色坐标针精确微调经纬度
- * - 无 WebGL 时静默退回友好提示，不影响手动输入坐标
+ * 管理后台地点管理嵌入式选点预览地图
+ * - 切换为国内网络直连稳定、且严格采用 WGS-84 坐标（零偏移）的 Esri 地形街道 / 卫星双底图
+ * - 彻底替换国内易失联的 OpenStreetMap tile.openstreetmap.org
+ * - 支持一键切换「地形街道 / 卫星影像」、点击落点与拖拽坐标针微调
  */
 export function LocationMiniPickerMap({
   lng,
@@ -28,6 +46,7 @@ export function LocationMiniPickerMap({
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
   const webglSupported = checkWebGLSupport();
+  const [basemap, setBasemap] = useState<PickerBasemapMode>('topo');
 
   useEffect(() => {
     if (!webglSupported || !containerRef.current) {
@@ -48,19 +67,45 @@ export function LocationMiniPickerMap({
       style: {
         version: 8,
         sources: {
-          osm: {
+          'esri-topo': {
             type: 'raster',
-            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+            tiles: ESRI_TOPO_TILES,
             tileSize: 256,
-            maxzoom: 19,
-            attribution: '© OpenStreetMap contributors',
+            maxzoom: 17,
+            attribution: '© Esri, Garmin, USGS',
+          },
+          'esri-sat': {
+            type: 'raster',
+            tiles: ESRI_IMAGERY_TILES,
+            tileSize: 256,
+            maxzoom: 17,
+            attribution: 'Imagery © Esri',
+          },
+          'esri-labels': {
+            type: 'raster',
+            tiles: ESRI_LABELS_TILES,
+            tileSize: 256,
+            maxzoom: 17,
           },
         },
         layers: [
           {
-            id: 'osm-tiles',
+            id: 'picker-topo-layer',
             type: 'raster',
-            source: 'osm',
+            source: 'esri-topo',
+            layout: { visibility: 'visible' },
+          },
+          {
+            id: 'picker-sat-layer',
+            type: 'raster',
+            source: 'esri-sat',
+            layout: { visibility: 'none' },
+          },
+          {
+            id: 'picker-labels-layer',
+            type: 'raster',
+            source: 'esri-labels',
+            layout: { visibility: 'none' },
           },
         ],
       },
@@ -69,7 +114,11 @@ export function LocationMiniPickerMap({
 
     const placeOrMoveMarker = (nextLng: number, nextLat: number) => {
       if (!markerRef.current) {
-        const marker = new Marker({ color: '#d94e3b', draggable: true })
+        const marker = new Marker({
+          color: '#d94e3b',
+          draggable: true,
+          subpixelPositioning: true,
+        })
           .setLngLat([nextLng, nextLat])
           .addTo(map);
         marker.on('dragend', () => {
@@ -102,11 +151,41 @@ export function LocationMiniPickerMap({
       map.remove();
       mapRef.current = null;
     };
-    // 仅在挂载时创建单实例，坐标同步由下方 effect 原地更新
+    // 仅在挂载时创建单实例，坐标与底图模式由下方 effect 原地同步
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webglSupported]);
 
-  // 当通过中文搜索或手填更新坐标时，平滑同步大头针与镜头
+  // 切换地形街道 / 卫星影像底图（不重建地图实例）
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.isStyleLoaded()) {
+      return;
+    }
+    const isSat = basemap === 'satellite';
+    if (map.getLayer('picker-topo-layer')) {
+      map.setLayoutProperty(
+        'picker-topo-layer',
+        'visibility',
+        isSat ? 'none' : 'visible'
+      );
+    }
+    if (map.getLayer('picker-sat-layer')) {
+      map.setLayoutProperty(
+        'picker-sat-layer',
+        'visibility',
+        isSat ? 'visible' : 'none'
+      );
+    }
+    if (map.getLayer('picker-labels-layer')) {
+      map.setLayoutProperty(
+        'picker-labels-layer',
+        'visibility',
+        isSat ? 'visible' : 'none'
+      );
+    }
+  }, [basemap]);
+
+  // 当通过地名搜索或手填更新坐标时，平滑同步大头针与镜头
   useEffect(() => {
     const map = mapRef.current;
     if (
@@ -124,7 +203,11 @@ export function LocationMiniPickerMap({
     }
 
     if (!markerRef.current) {
-      const marker = new Marker({ color: '#d94e3b', draggable: true })
+      const marker = new Marker({
+        color: '#d94e3b',
+        draggable: true,
+        subpixelPositioning: true,
+      })
         .setLngLat([lng, lat])
         .addTo(map);
       marker.on('dragend', () => {
@@ -197,6 +280,43 @@ export function LocationMiniPickerMap({
         }}
       >
         点击地图落点 · 可拖拽红色坐标针微调
+      </div>
+      <div
+        style={{
+          position: 'absolute',
+          right: 8,
+          top: 8,
+          display: 'inline-flex',
+          padding: 2,
+          borderRadius: 999,
+          background: 'rgba(12, 16, 24, 0.72)',
+          gap: 2,
+        }}
+      >
+        {(
+          [
+            { id: 'topo', label: '街道地形' },
+            { id: 'satellite', label: '卫星影像' },
+          ] as const
+        ).map((opt) => (
+          <button
+            key={opt.id}
+            type="button"
+            onClick={() => setBasemap(opt.id)}
+            style={{
+              padding: '2px 8px',
+              borderRadius: 999,
+              border: 'none',
+              fontSize: 10.5,
+              fontWeight: basemap === opt.id ? 600 : 400,
+              background: basemap === opt.id ? '#f5f5f7' : 'transparent',
+              color: basemap === opt.id ? '#111827' : 'rgba(248,250,252,0.82)',
+              cursor: 'pointer',
+            }}
+          >
+            {opt.label}
+          </button>
+        ))}
       </div>
     </div>
   );

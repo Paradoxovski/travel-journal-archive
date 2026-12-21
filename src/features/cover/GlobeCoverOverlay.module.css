@@ -1,36 +1,36 @@
-/* 共享单实例 3D 地球封面叠加层：主体 pointer-events: none 让底层地球可直接拖拽旋转 */
+/* 共享单实例 3D 地球的极简居中封面叠加层（严格对齐 v3_2_4.html 封面 UI）
+ * 主体 pointer-events: none，使底层地球仅在球面范围内响应拖拽与点击飞入
+ */
 
 .overlay {
   position: absolute;
   inset: 0;
   z-index: 680;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
   pointer-events: none;
   opacity: 1;
-  transition: opacity 0.62s cubic-bezier(0.22, 1, 0.36, 1), transform 0.62s cubic-bezier(0.22, 1, 0.36, 1);
+  transform: translateY(0);
+  transition:
+    opacity 0.46s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.56s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .overlayHidden {
   opacity: 0;
-  transform: translateY(-10px);
+  transform: translateY(-12px);
   pointer-events: none;
 }
 
-/* 极克制透明渐隐遮罩：保护左上排版可读性，同时彻底释放上方广阔动态星空与星云 */
+/* 极克制透明渐隐遮罩：保护深空居中排版可读性，同时保留星空与下方明亮地球 */
 .topScrim {
   position: absolute;
   inset: 0 0 auto 0;
   height: 44%;
-  background:
-    radial-gradient(ellipse 46% 68% at 14% 26%, rgba(3, 5, 11, 0.62) 0%, rgba(3, 5, 11, 0) 100%),
-    linear-gradient(
-      180deg,
-      rgba(2, 4, 10, 0.56) 0%,
-      rgba(2, 4, 10, 0.18) 54%,
-      rgba(2, 4, 10, 0) 100%
-    );
+  background: linear-gradient(
+    180deg,
+    rgba(2, 4, 10, 0.52) 0%,
+    rgba(2, 4, 10, 0.16) 58%,
+    rgba(2, 4, 10, 0) 100%
+  );
   pointer-events: none;
 }
 
@@ -40,187 +40,188 @@
   height: 8%;
   background: linear-gradient(
     0deg,
-    rgba(0, 0, 0, 0.24) 0%,
+    rgba(0, 0, 0, 0.22) 0%,
     rgba(0, 0, 0, 0) 100%
   );
   pointer-events: none;
 }
 
-/* 极简顶栏 */
+/* 顶部极简导航栏 */
 .nav {
   position: relative;
   z-index: 10;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 24px 36px 0;
+  padding: 26px 44px 0;
+  pointer-events: auto;
 }
 
 .brand {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  color: rgba(248, 250, 252, 0.94);
-  font-size: 13.5px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
+  color: rgba(245, 245, 247, 0.92);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
   user-select: none;
-}
-
-.brandDot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--vermilion);
-  box-shadow: 0 0 12px rgba(227, 107, 85, 0.9);
 }
 
 .navLinks {
   display: flex;
   align-items: center;
-  gap: 20px;
-  pointer-events: auto;
+  gap: 30px;
 }
 
 .navBtn {
-  padding: 5px 2px;
-  border: none;
+  padding: 4px 0;
+  border: 0;
   background: transparent;
-  color: rgba(226, 232, 240, 0.78);
+  color: rgba(245, 245, 247, 0.72);
   font-size: 12.5px;
-  font-weight: 500;
-  letter-spacing: 0.04em;
+  font-weight: 400;
+  letter-spacing: 0.02em;
   cursor: pointer;
   white-space: nowrap;
-  transition: color 0.18s ease;
+  transition: color 0.22s ease;
 }
 
 .navBtn:hover {
   color: #ffffff;
 }
 
-/* 左上叙事文案区：紧凑克制，栖息于上方深空，绝不与下方巨大地球地平线争抢视觉重心 */
-.editorial {
-  position: relative;
+/* 深空居中主视觉区：悬浮于地球地平线正上方深空 */
+.coverHero {
+  position: absolute;
+  top: clamp(78px, 11vh, 134px);
+  left: 50%;
   z-index: 10;
-  max-width: 470px;
-  padding: clamp(22px, 4.4vh, 46px) 36px 0;
-  margin-bottom: auto;
-}
-
-.eyebrow {
-  display: inline-flex;
+  transform: translateX(-50%);
+  width: min(820px, calc(100% - 64px));
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
-  color: rgba(206, 224, 248, 0.72);
+  text-align: center;
+  pointer-events: none;
+  user-select: none;
 }
 
-.title {
+.headline {
   margin: 0;
-  font-family: var(--font-serif);
-  font-size: clamp(24px, 3.4vw, 36px);
-  font-weight: 700;
-  line-height: 1.2;
-  letter-spacing: 0.03em;
-  color: #f8fafc;
-  text-shadow: 0 4px 28px rgba(0, 0, 0, 0.62);
-}
-
-.desc {
-  margin: 12px 0 0;
-  max-width: 400px;
-  font-size: 13.5px;
-  line-height: 1.66;
-  color: rgba(226, 234, 246, 0.8);
-  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.55);
-}
-
-.ctaRow {
-  margin-top: 18px;
-  display: inline-flex;
-  flex-wrap: wrap;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 14px;
-  pointer-events: auto;
+  gap: clamp(4px, 0.7vh, 9px);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Helvetica Neue', sans-serif;
 }
 
-.enterBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 11px 20px 11px 22px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  border-radius: 999px;
-  background: rgba(248, 250, 252, 0.94);
-  color: #090d16;
-  font-size: 13.5px;
+.headlineLead {
+  display: block;
+  font-size: clamp(20px, 2.25vw, 32px);
+  font-weight: 400;
+  line-height: 1.24;
+  letter-spacing: -0.015em;
+  color: rgba(245, 245, 247, 0.72);
+}
+
+.headlineMain {
+  display: block;
+  font-size: clamp(34px, 4.35vw, 62px);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  cursor: pointer;
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, box-shadow 0.2s ease;
+  line-height: 1.08;
+  letter-spacing: -0.032em;
+  background: linear-gradient(180deg, #ffffff 0%, rgba(245, 245, 247, 0.86) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
 }
 
-.enterBtn:hover {
-  transform: translateY(-1px);
-  background: #ffffff;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+.coreDesc {
+  margin: clamp(16px, 2.2vh, 24px) 0 0;
+  max-width: 560px;
+  color: rgba(245, 245, 247, 0.76);
+  font-size: clamp(13px, 1.05vw, 15px);
+  font-weight: 400;
+  line-height: 1.72;
+  letter-spacing: 0.02em;
 }
 
-.enterArrow {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: #090d16;
-  color: #f8fafc;
-  font-size: 12px;
-  transition: transform 0.2s ease;
-}
-
-.enterBtn:hover .enterArrow {
-  transform: translateX(2px);
-}
-
-.statMeta {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  color: rgba(226, 232, 240, 0.72);
-  font-variant-numeric: tabular-nums;
-}
-
-/* 底部克制交互提示 */
-.footerHint {
-  position: relative;
-  z-index: 10;
+.poeticWrap {
+  margin-top: clamp(10px, 1.3vh, 14px);
+  min-height: 20px;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.poeticLine {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.6;
+  letter-spacing: 0.06em;
+  color: rgba(206, 220, 242, 0.56);
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.poeticFading {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+/* 封面底部居中毛玻璃提示胶囊 */
+.bottomHint {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  z-index: 10;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
-  padding: 0 20px max(24px, env(safe-area-inset-bottom));
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.14em;
-  color: rgba(226, 232, 240, 0.62);
+  padding: 6px 14px;
+  border-radius: 9999px;
+  background: rgba(6, 10, 18, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  color: rgba(245, 245, 247, 0.78);
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
 }
 
-.hintPulse {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: rgba(248, 250, 252, 0.7);
+.interactDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: #8ec5ff;
+  box-shadow: 0 0 8px rgba(142, 197, 255, 0.85);
+  animation: coverDotPulse 2.6s ease-in-out infinite;
+  flex-shrink: 0;
 }
 
-/* 桌面端实时经纬度瞄准镜（跟随鼠标，纯展示 pointer-events: none） */
+@keyframes coverDotPulse {
+  0%,
+  100% {
+    opacity: 0.42;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+/* 桌面端实时经纬度瞄准镜（仅在光标位于地球模型表面上时显示） */
 .cursorReticle {
   position: fixed;
   top: 0;
@@ -273,8 +274,8 @@
 /* 封面内嵌关于浮层 */
 .aboutModal {
   position: absolute;
-  top: 66px;
-  right: 36px;
+  top: 72px;
+  right: 44px;
   z-index: 30;
   width: min(348px, calc(100vw - 32px));
   padding: 20px;
@@ -353,40 +354,41 @@
 
 @media (max-width: 768px) {
   .nav {
-    padding: 18px 18px 0;
+    padding: 18px 20px 0;
   }
 
   .navLinks {
-    gap: 12px;
+    gap: 14px;
   }
 
-  .hideOnMobile {
-    display: none;
+  .coverHero {
+    top: 76px;
+    width: calc(100% - 36px);
   }
 
-  .editorial {
-    padding: 24px 18px 0;
+  .headlineLead {
+    font-size: 17px;
   }
 
-  .title {
-    font-size: 26px;
+  .headlineMain {
+    font-size: 30px;
+    letter-spacing: -0.025em;
   }
 
-  .desc {
-    font-size: 13px;
-    line-height: 1.6;
+  .coreDesc {
+    margin-top: 14px;
+    font-size: 12.5px;
+    line-height: 1.65;
   }
 
-  .ctaRow {
-    margin-top: 18px;
+  .poeticLine {
+    font-size: 11.5px;
   }
 
-  .footerHint {
-    padding: 0 18px max(54px, calc(42px + env(safe-area-inset-bottom)));
-    font-size: 10px;
-    letter-spacing: 0.08em;
-    text-align: center;
-    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+  .bottomHint {
+    bottom: max(54px, calc(46px + env(safe-area-inset-bottom)));
+    font-size: 10.5px;
+    padding: 5px 12px;
   }
 
   .aboutModal {
@@ -394,5 +396,16 @@
     right: 16px;
     left: 16px;
     width: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .interactDot {
+    animation: none;
+    opacity: 0.9;
+  }
+
+  .poeticLine {
+    transition: none;
   }
 }

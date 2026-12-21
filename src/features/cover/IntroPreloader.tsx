@@ -26,8 +26,8 @@ const DEFAULT_COORD_HINTS = [
   '64.1355° N · 21.8954° W · NORTH ATLANTIC',
 ];
 
-/** 弱网硬超时兜底，保证绝不会永久卡在加载幕布 */
-const HARD_TIMEOUT_MS = 5200;
+/** 弱网硬超时兜底，保证绝不会永久卡在加载幕布，同时给移动端足够时间预加载首屏底图 */
+const HARD_TIMEOUT_MS = 5800;
 
 /**
  * 阶段一：真实预加载 × 像素级同轮廓地平线光弧开场幕布

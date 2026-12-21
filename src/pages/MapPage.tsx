@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { BrandMark } from '../components/BrandMark';
 import { GlassMenuButton } from '../components/GlassMenuButton';
 import { ArchivalDirectory } from '../features/archive/ArchivalDirectory';
 import { GlobeCoverOverlay } from '../features/cover/GlobeCoverOverlay';
@@ -696,7 +697,7 @@ export function MapPage() {
           aria-label="旅行手账档案馆，点击返回地球封面"
           onClick={handleReturnToCover}
         >
-          <span className={styles.brandDot} aria-hidden="true" />
+          <BrandMark size={20} />
           <span className={styles.brandTitle}>旅行手账档案馆</span>
           <span className={styles.brandDivider} aria-hidden="true" />
           <span className={styles.brandSub}>返回封面</span>

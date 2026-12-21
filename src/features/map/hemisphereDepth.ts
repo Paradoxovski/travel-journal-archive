@@ -82,6 +82,16 @@ export function computeHemisphereDepthStyle(
 export class HemisphereDepthController {
   private rafId: number | null = null;
   private destroyed = false;
+  private lastApplied = new WeakMap<
+    HTMLElement,
+    {
+      opacity: string;
+      filter: string;
+      pointerEvents: string;
+      isFarside: boolean;
+      zIndex: string;
+    }
+  >();
   private readonly getContext: () => {
     items: readonly DepthTrackedMarkerItem[];
     center: [number, number] | null;
@@ -133,9 +143,28 @@ export class HemisphereDepthController {
         isGlobe,
         isSelected
       );
+      const pointerEvents = next.disablePointer ? 'none' : '';
+      const prev = this.lastApplied.get(item.inner);
+      if (
+        prev &&
+        prev.opacity === next.opacity &&
+        prev.filter === next.filter &&
+        prev.pointerEvents === pointerEvents &&
+        prev.isFarside === next.isFarside &&
+        prev.zIndex === next.zIndex
+      ) {
+        continue;
+      }
+      this.lastApplied.set(item.inner, {
+        opacity: next.opacity,
+        filter: next.filter,
+        pointerEvents,
+        isFarside: next.isFarside,
+        zIndex: next.zIndex,
+      });
       item.inner.style.opacity = next.opacity;
       item.inner.style.filter = next.filter;
-      item.inner.style.pointerEvents = next.disablePointer ? 'none' : '';
+      item.inner.style.pointerEvents = pointerEvents;
       item.inner.classList.toggle('tja-is-farside', next.isFarside);
       item.root.style.zIndex = next.zIndex;
     }

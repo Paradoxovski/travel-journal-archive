@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import styles from '../../features/admin/admin.module.css';
+import {
+  buildFolderTree,
+  canMoveFolderToParent,
+  computeSubtreeMediaCounts,
+  getFolderBreadcrumbs,
+  getValidMoveTargets,
+} from '../../features/media/folderTree';
 import { useBatchMediaUpload } from '../../features/media/useBatchMediaUpload';
 import { useMediaDelete } from '../../features/media/useMediaDelete';
 import type { MediaFolderRow, MediaRow } from '../../lib/db/database.types';
@@ -11,6 +18,7 @@ import {
   fetchMediaReferenceSummary,
   listAdminMedia,
   listMediaFolders,
+  moveMediaFolderParent,
   moveMediaToFolder,
   renameMediaFolder,
   reorderMediaFolders,
@@ -18,6 +26,7 @@ import {
   type MediaReferenceSummary,
 } from '../../lib/supabase/adminApi';
 import { formatDbError } from '../../utils/errorFormat';
+import mediaStyles from './AdminMediaPage.module.css';
 
 type FolderFilter = 'all' | 'ungrouped' | string;
 
@@ -33,16 +42,21 @@ export function AdminMediaPage() {
   const [items, setItems] = useState<MediaRow[]>([]);
   const [folders, setFolders] = useState<MediaFolderRow[]>([]);
   const [activeFolder, setActiveFolder] = useState<FolderFilter>('all');
+  const [includeSubfolders, setIncludeSubfolders] = useState(true);
+  const [openMenuFolderId, setOpenMenuFolderId] = useState<string | null>(null);
+  const [moveFolderTarget, setMoveFolderTarget] = useState<string>('__root__');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [newFolderName, setNewFolderName] = useState('');
   const [moveTargetFolderId, setMoveTargetFolderId] = useState<string>('');
   const [dragOver, setDragOver] = useState(false);
+  const [uploadDrawerOpen, setUploadDrawerOpen] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [folderBusy, setFolderBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderSectionRef = useRef<HTMLElement | null>(null);
 
   const [pendingDelete, setPendingDelete] = useState<MediaRow | null>(null);
   const [pendingDeleteFolder, setPendingDeleteFolder] =
@@ -70,6 +84,28 @@ export function AdminMediaPage() {
     void loadAll();
   }, [loadAll]);
 
+  // 点击文件夹区域外或按 Esc 自动关闭原地操作小面板
+  useEffect(() => {
+    if (!openMenuFolderId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuFolderId(null);
+    };
+    const onClickOutside = (e: MouseEvent) => {
+      if (
+        folderSectionRef.current &&
+        !folderSectionRef.current.contains(e.target as Node)
+      ) {
+        setOpenMenuFolderId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mousedown', onClickOutside);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onClickOutside);
+    };
+  }, [openMenuFolderId]);
+
   const batchUpload = useBatchMediaUpload((inserted) => {
     setItems((prev) => [inserted, ...prev.filter((m) => m.id !== inserted.id)]);
   });
@@ -78,10 +114,12 @@ export function AdminMediaPage() {
     void loadAll();
   });
 
-  const uploadTargetFolderId =
+  const activeFolderId =
     activeFolder === 'all' || activeFolder === 'ungrouped' ? null : activeFolder;
 
-  const folderCounts = useMemo(() => {
+  const folderTree = useMemo(() => buildFolderTree(folders), [folders]);
+
+  const directCounts = useMemo(() => {
     const map = new Map<string, number>();
     let ungrouped = 0;
     for (const item of items) {
@@ -94,13 +132,23 @@ export function AdminMediaPage() {
     return { map, ungrouped };
   }, [items]);
 
-  const folderNameById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const f of folders) {
-      map.set(f.id, f.name);
+  const subtreeCounts = useMemo(
+    () => computeSubtreeMediaCounts(folderTree, directCounts.map),
+    [folderTree, directCounts.map]
+  );
+
+  const breadcrumbs = useMemo(
+    () => getFolderBreadcrumbs(folderTree, activeFolderId),
+    [folderTree, activeFolderId]
+  );
+
+  // 当前层级下展示的直接子文件夹列表（全部/未分组视图显示顶层根文件夹）
+  const displayedFolderNodes = useMemo(() => {
+    if (activeFolderId) {
+      return folderTree.nodeById.get(activeFolderId)?.children ?? [];
     }
-    return map;
-  }, [folders]);
+    return folderTree.roots;
+  }, [folderTree, activeFolderId]);
 
   const visibleItems = useMemo(() => {
     if (activeFolder === 'all') {
@@ -109,29 +157,43 @@ export function AdminMediaPage() {
     if (activeFolder === 'ungrouped') {
       return items.filter((m) => !m.folder_id);
     }
+    const node = folderTree.nodeById.get(activeFolder);
+    if (includeSubfolders && node) {
+      return items.filter((m) => Boolean(m.folder_id && node.subtreeIds.has(m.folder_id)));
+    }
     return items.filter((m) => m.folder_id === activeFolder);
-  }, [items, activeFolder]);
+  }, [items, activeFolder, includeSubfolders, folderTree]);
 
   const handleEnqueueFiles = (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    batchUpload.enqueueFiles(files, uploadTargetFolderId);
+    batchUpload.enqueueFiles(files, activeFolderId);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
   };
 
-  const handleCreateFolder = async () => {
-    const clean = newFolderName.trim();
+  const handleCreateFolder = async (parentId: string | null = activeFolderId, customName?: string) => {
+    const clean = (customName ?? newFolderName).trim();
     if (!clean) return;
+    const siblingCount = parentId
+      ? (folderTree.nodeById.get(parentId)?.children.length ?? 0)
+      : folderTree.roots.length;
     setFolderBusy(true);
     setErrorMsg(null);
     setOkMsg(null);
     try {
-      const created = await createMediaFolder(clean, folders.length);
-      setNewFolderName('');
+      const created = await createMediaFolder(clean, siblingCount, parentId);
+      if (customName === undefined) {
+        setNewFolderName('');
+      }
       setFolders((prev) => [...prev, created]);
       setActiveFolder(created.id);
-      setOkMsg(`已新建文件夹「${created.name}」。`);
+      setOpenMenuFolderId(null);
+      setOkMsg(
+        parentId
+          ? `已在「${folderTree.nodeById.get(parentId)?.pathLabel ?? '上级目录'}」下创建子文件夹「${created.name}」。`
+          : `已新建文件夹「${created.name}」。`
+      );
     } catch (err) {
       setErrorMsg(formatDbError(err, '创建文件夹失败'));
     } finally {
@@ -139,7 +201,15 @@ export function AdminMediaPage() {
     }
   };
 
+  const handlePromptCreateSubfolder = (parent: MediaFolderRow) => {
+    setOpenMenuFolderId(null);
+    const subName = window.prompt(`在「${parent.name}」下新建子文件夹名称：`);
+    if (!subName || !subName.trim()) return;
+    void handleCreateFolder(parent.id, subName);
+  };
+
   const handleRenameFolder = async (folder: MediaFolderRow) => {
+    setOpenMenuFolderId(null);
     const next = window.prompt('输入新的文件夹名称：', folder.name);
     if (next === null || !next.trim() || next.trim() === folder.name) return;
     setFolderBusy(true);
@@ -155,15 +225,50 @@ export function AdminMediaPage() {
     }
   };
 
-  const handleMoveFolderOrder = async (index: number, delta: -1 | 1) => {
-    const target = index + delta;
-    if (target < 0 || target >= folders.length) return;
-    const reordered = folders.slice();
-    const [moved] = reordered.splice(index, 1);
-    reordered.splice(target, 0, moved);
-    setFolders(reordered);
+  const handleMoveFolder = async (folder: MediaFolderRow) => {
+    const targetParentId = moveFolderTarget === '__root__' ? null : moveFolderTarget;
+    if (!canMoveFolderToParent(folderTree, folder.id, targetParentId)) {
+      setErrorMsg('不能将文件夹移动到自身或其子文件夹内部。');
+      return;
+    }
+    setFolderBusy(true);
+    setErrorMsg(null);
+    setOkMsg(null);
     try {
-      await reorderMediaFolders(reordered.map((f) => f.id));
+      const updated = await moveMediaFolderParent(folder.id, targetParentId);
+      setFolders((prev) => prev.map((f) => (f.id === folder.id ? updated : f)));
+      setOpenMenuFolderId(null);
+      const targetName = targetParentId
+        ? (folderTree.nodeById.get(targetParentId)?.pathLabel ?? '目标目录')
+        : '顶层根目录';
+      setOkMsg(`已将文件夹「${folder.name}」移动至「${targetName}」。`);
+    } catch (err) {
+      setErrorMsg(formatDbError(err, '移动文件夹失败'));
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
+  const handleMoveSiblingOrder = async (
+    siblings: readonly MediaFolderRow[],
+    index: number,
+    delta: -1 | 1
+  ) => {
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= siblings.length) return;
+    const reorderedSiblings = siblings.slice();
+    const [moved] = reorderedSiblings.splice(index, 1);
+    reorderedSiblings.splice(targetIdx, 0, moved);
+
+    const newOrderMap = new Map<string, number>();
+    reorderedSiblings.forEach((s, idx) => newOrderMap.set(s.id, idx));
+    setFolders((prev) =>
+      prev.map((f) =>
+        newOrderMap.has(f.id) ? { ...f, sort_order: newOrderMap.get(f.id)! } : f
+      )
+    );
+    try {
+      await reorderMediaFolders(reorderedSiblings.map((f) => f.id));
     } catch (err) {
       setErrorMsg(formatDbError(err, '更新文件夹顺序失败'));
       void loadAll();
@@ -174,16 +279,19 @@ export function AdminMediaPage() {
     if (!pendingDeleteFolder) return;
     const target = pendingDeleteFolder;
     setPendingDeleteFolder(null);
+    setOpenMenuFolderId(null);
     setFolderBusy(true);
     setErrorMsg(null);
     setOkMsg(null);
     try {
       await deleteMediaFolder(target.id);
       if (activeFolder === target.id) {
-        setActiveFolder('all');
+        setActiveFolder(target.parent_id ?? 'all');
       }
       await loadAll();
-      setOkMsg(`已删除文件夹「${target.name}」，原有照片已安全保留并移回「未分组」。`);
+      setOkMsg(
+        `已删除文件夹「${target.name}」，原有照片与子文件夹均已安全保留（照片移回未分组，子文件夹提升至上级）。`
+      );
     } catch (err) {
       setErrorMsg(formatDbError(err, '删除文件夹失败'));
     } finally {
@@ -212,7 +320,7 @@ export function AdminMediaPage() {
       setSelectedIds(new Set());
       await loadAll();
       const targetName = targetId
-        ? folderNameById.get(targetId) ?? '目标文件夹'
+        ? (folderTree.nodeById.get(targetId)?.pathLabel ?? '目标文件夹')
         : '未分组';
       setOkMsg(`已将 ${count} 张照片移至「${targetName}」。`);
     } catch (err) {
@@ -243,6 +351,182 @@ export function AdminMediaPage() {
     }
   };
 
+  const uploadPercent =
+    batchUpload.totalCount > 0
+      ? Math.round((batchUpload.doneCount / batchUpload.totalCount) * 100)
+      : 0;
+  const uploadHandleSummary =
+    batchUpload.totalCount === 0
+      ? '上传队列'
+      : batchUpload.activeCount > 0
+        ? `上传 ${batchUpload.doneCount}/${batchUpload.totalCount}`
+        : batchUpload.errorCount > 0
+          ? `失败 ${batchUpload.errorCount}`
+          : `完成 ${batchUpload.doneCount}/${batchUpload.totalCount}`;
+
+  const renderFolderChipWithPopover = (
+    node: ReturnType<typeof buildFolderTree>['roots'][number],
+    siblings: readonly MediaFolderRow[],
+    index: number
+  ) => {
+    const folder = node.folder;
+    const count = subtreeCounts.get(folder.id) ?? 0;
+    const isActive = activeFolder === folder.id;
+    const isMenuOpen = openMenuFolderId === folder.id;
+    const moveTargets = getValidMoveTargets(folderTree, folder.id);
+
+    return (
+      <div key={folder.id} className={mediaStyles.folderChipWrap}>
+        <button
+          type="button"
+          className={`${mediaStyles.folderChip} ${
+            isActive ? mediaStyles.folderChipActive : ''
+          }`}
+          onClick={() => {
+            if (isActive) {
+              setOpenMenuFolderId((prev) => {
+                const next = prev === folder.id ? null : folder.id;
+                if (next) {
+                  const defaultTarget =
+                    folder.parent_id ? '__root__' : (moveTargets[0]?.folder.id ?? '__root__');
+                  setMoveFolderTarget(defaultTarget);
+                }
+                return next;
+              });
+            } else {
+              setActiveFolder(folder.id);
+              setOpenMenuFolderId(null);
+            }
+          }}
+          title={
+            isActive
+              ? '再次点击展开文件夹操作小面板（新建子文件夹 / 重命名 / 移动 / 删除）'
+              : `进入「${node.pathLabel}」`
+          }
+          data-testid={`folder-chip-${folder.id}`}
+        >
+          <span aria-hidden="true">📁</span>
+          <span>
+            {folder.name} ({count})
+          </span>
+          {node.children.length > 0 ? (
+            <span className={mediaStyles.folderSubCount}>
+              · {node.children.length}子
+            </span>
+          ) : null}
+          {isActive ? (
+            <span className={mediaStyles.folderCaret} aria-hidden="true">
+              ▾
+            </span>
+          ) : null}
+        </button>
+
+        {isMenuOpen ? (
+          <div
+            className={mediaStyles.folderPopover}
+            role="menu"
+            aria-label={`文件夹 ${folder.name} 操作面板`}
+            data-testid="folder-action-popover"
+          >
+            <div className={mediaStyles.popoverHeader}>
+              <span>{folder.name}</span>
+              <button
+                type="button"
+                className={mediaStyles.popoverClose}
+                aria-label="关闭操作面板"
+                onClick={() => setOpenMenuFolderId(null)}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className={mediaStyles.popoverActions}>
+              <button
+                type="button"
+                className={mediaStyles.popoverItemBtn}
+                disabled={folderBusy}
+                onClick={() => handlePromptCreateSubfolder(folder)}
+              >
+                <span>+ 新建子文件夹</span>
+              </button>
+              <button
+                type="button"
+                className={mediaStyles.popoverItemBtn}
+                disabled={folderBusy}
+                onClick={() => void handleRenameFolder(folder)}
+              >
+                <span>重命名</span>
+              </button>
+            </div>
+
+            <div className={mediaStyles.popoverOrderRow}>
+              <button
+                type="button"
+                className={`${styles.btn} ${styles.btnSmall}`}
+                disabled={index === 0 || folderBusy}
+                onClick={() => void handleMoveSiblingOrder(siblings, index, -1)}
+              >
+                ← 前移
+              </button>
+              <button
+                type="button"
+                className={`${styles.btn} ${styles.btnSmall}`}
+                disabled={index === siblings.length - 1 || folderBusy}
+                onClick={() => void handleMoveSiblingOrder(siblings, index, 1)}
+              >
+                后移 →
+              </button>
+            </div>
+
+            <div className={mediaStyles.popoverMoveBox}>
+              <span className={mediaStyles.popoverLabel}>移动到其他文件夹</span>
+              <select
+                className={styles.select}
+                value={moveFolderTarget}
+                onChange={(e) => setMoveFolderTarget(e.target.value)}
+                aria-label="选择目标父文件夹"
+              >
+                {folder.parent_id ? (
+                  <option value="__root__">顶层根目录</option>
+                ) : null}
+                {moveTargets.map((target) => (
+                  <option key={target.folder.id} value={target.folder.id}>
+                    {target.pathLabel}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className={`${styles.btnPrimary} ${styles.btnSmall}`}
+                disabled={
+                  folderBusy ||
+                  (!folder.parent_id && moveFolderTarget === '__root__')
+                }
+                onClick={() => void handleMoveFolder(folder)}
+              >
+                确认移动文件夹
+              </button>
+            </div>
+
+            <div style={{ borderTop: '1px solid #ede4d6', paddingTop: 4 }}>
+              <button
+                type="button"
+                className={`${mediaStyles.popoverItemBtn} ${mediaStyles.popoverDanger}`}
+                disabled={folderBusy}
+                onClick={() => {
+                  setOpenMenuFolderId(null);
+                  setPendingDeleteFolder(folder);
+                }}
+              >
+                <span>删除文件夹（保留照片）</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
   const deleteDescription = pendingDelete
     ? refSummary && refSummary.total > 0
       ? `检测到该图片当前存在 ${refSummary.total} 处引用（旅程封面 ${refSummary.tripCovers} / 地点封面 ${refSummary.locationCovers} / 手记封面 ${refSummary.journalCovers} / 正文块 ${refSummary.blockRefs} / 闪回 ${refSummary.flashbackRefs}）。\n\n继续执行时数据库 RPC 会以 23503 拒绝删除，原图将保持完好。`
@@ -255,7 +539,7 @@ export function AdminMediaPage() {
         <div>
           <h1 className={styles.pageTitle}>媒体库与文件夹管理</h1>
           <p className={styles.pageDesc}>
-            支持批量拖拽并发上传（自动去 EXIF 朝向修正与双规格 WebP）、单层文件夹分类整理与引用保护安全删图。
+            支持批量拖拽并发上传（自动去 EXIF 朝向修正与双规格 WebP）、多级嵌套文件夹与引用保护安全删图。上传进度已收纳至右侧可拉出橱窗。
           </p>
         </div>
       </div>
@@ -277,14 +561,14 @@ export function AdminMediaPage() {
         </div>
       ) : null}
 
-      {/* 1. 批量上传面板（支持多选与拖放，2 并发） */}
+      {/* 1. 精简批量上传面板（逐张进度已移至右侧可拉出橱窗，绝不遮挡照片网格） */}
       <section className={styles.panel} data-tour="media-batch-upload">
         <div className={styles.pageHeader} style={{ marginBottom: 10 }}>
           <h2 className={styles.panelTitle} style={{ margin: 0 }}>
             批量上传图片
-            {uploadTargetFolderId ? (
+            {activeFolderId ? (
               <span className={`${styles.badge} ${styles.badgePub}`} style={{ marginLeft: 8 }}>
-                目标文件夹：{folderNameById.get(uploadTargetFolderId)}
+                目标目录：{folderTree.nodeById.get(activeFolderId)?.pathLabel}
               </span>
             ) : (
               <span className={`${styles.badge} ${styles.badgeDraft}`} style={{ marginLeft: 8 }}>
@@ -292,13 +576,15 @@ export function AdminMediaPage() {
               </span>
             )}
           </h2>
-          {batchUpload.doneCount > 0 ? (
+          {batchUpload.totalCount > 0 ? (
             <button
               type="button"
-              className={`${styles.btnGhost} ${styles.btnSmall}`}
-              onClick={batchUpload.clearCompleted}
+              className={`${styles.btn} ${styles.btnSmall}`}
+              onClick={() => setUploadDrawerOpen((prev) => !prev)}
             >
-              清空已完成记录
+              {uploadDrawerOpen
+                ? '收起上传橱窗'
+                : `查看上传进度 (${batchUpload.doneCount}/${batchUpload.totalCount})`}
             </button>
           ) : null}
         </div>
@@ -315,7 +601,7 @@ export function AdminMediaPage() {
             handleEnqueueFiles(e.dataTransfer.files);
           }}
           style={{
-            padding: '20px 16px',
+            padding: '16px',
             border: `2px dashed ${dragOver ? 'var(--rust)' : '#d2c5b0'}`,
             borderRadius: 12,
             background: dragOver ? '#fff6f2' : '#faf6ee',
@@ -323,8 +609,8 @@ export function AdminMediaPage() {
             transition: 'border-color 0.16s ease, background-color 0.16s ease',
           }}
         >
-          <p style={{ margin: '0 0 10px', fontSize: 13.5, color: '#473e34' }}>
-            将多张 JPEG / PNG / WebP 照片拖放到此处，或点击下方按钮一次选择多张（2 并发队列）
+          <p style={{ margin: '0 0 8px', fontSize: 13.5, color: '#473e34' }}>
+            将多张 JPEG / PNG / WebP 照片拖放到此处，或一次选择多张（2 并发 · 右侧橱窗实时查看进度）
           </p>
           <input
             ref={fileInputRef}
@@ -336,56 +622,14 @@ export function AdminMediaPage() {
             data-testid="media-batch-input"
           />
         </div>
-
-        {batchUpload.totalCount > 0 ? (
-          <div style={{ marginTop: 12 }} data-testid="batch-upload-queue">
-            <div className={styles.itemMeta} style={{ marginBottom: 8 }}>
-              总进度：已完成 {batchUpload.doneCount} / {batchUpload.totalCount}
-              {batchUpload.activeCount > 0 ? ` · 进行中 ${batchUpload.activeCount}` : ''}
-              {batchUpload.errorCount > 0 ? ` · 失败 ${batchUpload.errorCount}` : ''}
-            </div>
-            <div className={styles.itemList}>
-              {batchUpload.items.map((task) => (
-                <div key={task.localId} className={styles.itemCard}>
-                  <div className={styles.itemMain}>
-                    <div className={styles.itemTitle} style={{ fontSize: 13 }}>
-                      <span>{task.fileName}</span>
-                      <span
-                        className={`${styles.badge} ${
-                          task.status === 'done'
-                            ? styles.badgePub
-                            : task.status === 'error'
-                              ? styles.badgeWarn
-                              : styles.badgeDraft
-                        }`}
-                      >
-                        {STATUS_LABELS[task.status]}
-                      </span>
-                    </div>
-                    {task.error ? (
-                      <div className={styles.itemMeta} style={{ color: '#9c2f1b' }}>
-                        {task.error}
-                      </div>
-                    ) : null}
-                  </div>
-                  {task.status === 'error' ? (
-                    <button
-                      type="button"
-                      className={`${styles.btnPrimary} ${styles.btnSmall}`}
-                      onClick={() => batchUpload.retryItem(task.localId)}
-                    >
-                      单独重试
-                    </button>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : null}
       </section>
 
-      {/* 2. 文件夹管理与筛选栏 */}
-      <section className={styles.panel} data-tour="media-folders">
+      {/* 2. 清爽极简嵌套文件夹栏 + 原地点击小面板 */}
+      <section
+        ref={folderSectionRef}
+        className={styles.panel}
+        data-tour="media-folders"
+      >
         <div className={styles.pageHeader} style={{ marginBottom: 10 }}>
           <h2 className={styles.panelTitle} style={{ margin: 0 }}>
             照片文件夹（{folders.length}）
@@ -394,15 +638,19 @@ export function AdminMediaPage() {
             <input
               type="text"
               className={styles.input}
-              style={{ width: 200 }}
+              style={{ width: 196 }}
               value={newFolderName}
               disabled={folderBusy}
-              placeholder="输入新文件夹名称…"
+              placeholder={
+                activeFolderId
+                  ? `在「${folderTree.nodeById.get(activeFolderId)?.folder.name}」下新建…`
+                  : '输入新文件夹名称…'
+              }
               onChange={(e) => setNewFolderName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  void handleCreateFolder();
+                  void handleCreateFolder(activeFolderId);
                 }
               }}
               data-testid="new-folder-input"
@@ -411,95 +659,102 @@ export function AdminMediaPage() {
               type="button"
               className={`${styles.btnPrimary} ${styles.btnSmall}`}
               disabled={folderBusy || !newFolderName.trim()}
-              onClick={() => void handleCreateFolder()}
+              onClick={() => void handleCreateFolder(activeFolderId)}
               data-testid="create-folder-btn"
             >
-              + 新建文件夹
+              {activeFolderId ? '+ 新建子文件夹' : '+ 新建文件夹'}
             </button>
           </div>
         </div>
 
-        <div className={styles.btnRow} style={{ flexWrap: 'wrap', gap: 8 }}>
+        {/* 面包屑路径导航 */}
+        {breadcrumbs.length > 0 ? (
+          <div className={mediaStyles.breadcrumbRow} aria-label="当前文件夹路径">
+            <button
+              type="button"
+              className={mediaStyles.breadcrumbBtn}
+              onClick={() => {
+                setActiveFolder('all');
+                setOpenMenuFolderId(null);
+              }}
+            >
+              全部照片
+            </button>
+            {breadcrumbs.map((node, idx) => {
+              const isLast = idx === breadcrumbs.length - 1;
+              return (
+                <span key={node.folder.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <span aria-hidden="true">/</span>
+                  <button
+                    type="button"
+                    className={`${mediaStyles.breadcrumbBtn} ${
+                      isLast ? mediaStyles.breadcrumbActive : ''
+                    }`}
+                    onClick={() => {
+                      setActiveFolder(node.folder.id);
+                      setOpenMenuFolderId(null);
+                    }}
+                  >
+                    {node.folder.name}
+                  </button>
+                </span>
+              );
+            })}
+            <label style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={includeSubfolders}
+                onChange={(e) => setIncludeSubfolders(e.target.checked)}
+              />
+              包含子文件夹照片
+            </label>
+          </div>
+        ) : null}
+
+        <div className={mediaStyles.folderChipsRow}>
           <button
             type="button"
-            className={`${
-              activeFolder === 'all' ? styles.btnPrimary : styles.btn
-            } ${styles.btnSmall}`}
-            onClick={() => setActiveFolder('all')}
+            className={`${mediaStyles.folderChip} ${
+              activeFolder === 'all' ? mediaStyles.folderChipActive : ''
+            }`}
+            onClick={() => {
+              setActiveFolder('all');
+              setOpenMenuFolderId(null);
+            }}
           >
             全部照片 ({items.length})
           </button>
           <button
             type="button"
-            className={`${
-              activeFolder === 'ungrouped' ? styles.btnPrimary : styles.btn
-            } ${styles.btnSmall}`}
-            onClick={() => setActiveFolder('ungrouped')}
+            className={`${mediaStyles.folderChip} ${
+              activeFolder === 'ungrouped' ? mediaStyles.folderChipActive : ''
+            }`}
+            onClick={() => {
+              setActiveFolder('ungrouped');
+              setOpenMenuFolderId(null);
+            }}
           >
-            未分组 ({folderCounts.ungrouped})
+            未分组 ({directCounts.ungrouped})
           </button>
-          {folders.map((folder, index) => {
-            const count = folderCounts.map.get(folder.id) ?? 0;
-            const active = activeFolder === folder.id;
-            return (
-              <div
-                key={folder.id}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  padding: '2px 4px',
-                  borderRadius: 10,
-                  border: `1px solid ${active ? 'var(--rust)' : '#ded4c2'}`,
-                  background: active ? '#fff4ef' : '#faf6ee',
-                }}
-              >
-                <button
-                  type="button"
-                  className={`${active ? styles.btnPrimary : styles.btnGhost} ${styles.btnSmall}`}
-                  onClick={() => setActiveFolder(folder.id)}
-                >
-                  {folder.name} ({count})
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.btnGhost} ${styles.btnSmall}`}
-                  title="前移"
-                  disabled={index === 0 || folderBusy}
-                  onClick={() => void handleMoveFolderOrder(index, -1)}
-                >
-                  ←
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.btnGhost} ${styles.btnSmall}`}
-                  title="后移"
-                  disabled={index === folders.length - 1 || folderBusy}
-                  onClick={() => void handleMoveFolderOrder(index, 1)}
-                >
-                  →
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.btnGhost} ${styles.btnSmall}`}
-                  title="重命名文件夹"
-                  disabled={folderBusy}
-                  onClick={() => void handleRenameFolder(folder)}
-                >
-                  改名
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.btnDanger} ${styles.btnSmall}`}
-                  title="删除文件夹（保留照片）"
-                  disabled={folderBusy}
-                  onClick={() => setPendingDeleteFolder(folder)}
-                >
-                  删
-                </button>
-              </div>
-            );
-          })}
+
+          {/* 当前选中文件夹自身胶囊（方便在子层级下也随时点击打开小面板操作） */}
+          {activeFolderId && folderTree.nodeById.get(activeFolderId) ? (() => {
+            const activeNode = folderTree.nodeById.get(activeFolderId)!;
+            const parentSiblings = activeNode.parentId
+              ? (folderTree.nodeById.get(activeNode.parentId)?.children.map((c) => c.folder) ?? [])
+              : folderTree.roots.map((c) => c.folder);
+            const idxInParent = parentSiblings.findIndex((f) => f.id === activeNode.folder.id);
+            return renderFolderChipWithPopover(activeNode, parentSiblings, Math.max(0, idxInParent));
+          })() : null}
+
+          {/* 子文件夹（或顶层根文件夹）清爽胶囊 */}
+          {displayedFolderNodes.map((node, index) =>
+            renderFolderChipWithPopover(
+              node,
+              displayedFolderNodes.map((n) => n.folder),
+              index
+            )
+          )}
         </div>
       </section>
 
@@ -564,15 +819,15 @@ export function AdminMediaPage() {
               <>
                 <select
                   className={styles.select}
-                  style={{ width: 160 }}
+                  style={{ width: 196 }}
                   aria-label="选择目标文件夹"
                   value={moveTargetFolderId}
                   onChange={(e) => setMoveTargetFolderId(e.target.value)}
                 >
                   <option value="">移回未分组</option>
-                  {folders.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      移至：{f.name}
+                  {folderTree.flatNodes.map((node) => (
+                    <option key={node.folder.id} value={node.folder.id}>
+                      移至：{node.pathLabel}
                     </option>
                   ))}
                 </select>
@@ -598,7 +853,7 @@ export function AdminMediaPage() {
             {visibleItems.map((media) => {
               const checked = selectedIds.has(media.id);
               const folderLabel = media.folder_id
-                ? folderNameById.get(media.folder_id) ?? '已分组'
+                ? (folderTree.nodeById.get(media.folder_id)?.pathLabel ?? '已分组')
                 : '未分组';
               return (
                 <div
@@ -639,15 +894,18 @@ export function AdminMediaPage() {
                         color: '#ffffff',
                         fontSize: 10.5,
                         cursor: 'pointer',
+                        maxWidth: 'calc(100% - 16px)',
                       }}
                     >
                       <input
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleSelect(media.id)}
-                        style={{ margin: 0 }}
+                        style={{ margin: 0, flexShrink: 0 }}
                       />
-                      <span>{folderLabel}</span>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {folderLabel}
+                      </span>
                     </label>
                   </div>
                   <div className={styles.mediaBody}>
@@ -684,6 +942,138 @@ export function AdminMediaPage() {
         )}
       </section>
 
+      {/* 右侧可拉出上传进度橱窗（收回态仍实时显示总进度与上传状况，不遮挡视野） */}
+      <aside
+        className={mediaStyles.uploadDockRoot}
+        aria-label="上传进度橱窗"
+        data-tour="media-upload-drawer"
+        data-testid="media-upload-drawer"
+      >
+        <button
+          type="button"
+          className={mediaStyles.uploadDockHandle}
+          aria-expanded={uploadDrawerOpen}
+          aria-label={uploadDrawerOpen ? '收起上传进度橱窗' : '展开上传进度橱窗'}
+          onClick={() => setUploadDrawerOpen((prev) => !prev)}
+        >
+          <span
+            className={`${mediaStyles.handleBadge} ${
+              batchUpload.errorCount > 0
+                ? mediaStyles.handleBadgeErr
+                : batchUpload.totalCount > 0 && batchUpload.activeCount === 0
+                  ? mediaStyles.handleBadgeDone
+                  : ''
+            }`}
+          >
+            {batchUpload.totalCount > 0 ? `${uploadPercent}%` : '↑'}
+          </span>
+          <span className={mediaStyles.handleLabel}>{uploadHandleSummary}</span>
+          {batchUpload.totalCount > 0 ? (
+            <div className={mediaStyles.handleMiniBar} aria-hidden="true">
+              <div
+                className={`${mediaStyles.handleMiniBarFill} ${
+                  batchUpload.errorCount > 0
+                    ? mediaStyles.handleMiniBarErr
+                    : batchUpload.activeCount === 0
+                      ? mediaStyles.handleMiniBarDone
+                      : ''
+                }`}
+                style={{ width: `${uploadPercent}%` }}
+              />
+            </div>
+          ) : null}
+        </button>
+
+        {uploadDrawerOpen ? (
+          <div className={mediaStyles.uploadDockPanel} data-testid="batch-upload-queue">
+            <div className={mediaStyles.dockPanelHeader}>
+              <div className={mediaStyles.dockTitleRow}>
+                <span className={mediaStyles.dockTitle}>上传进度橱窗</span>
+                <button
+                  type="button"
+                  className={mediaStyles.popoverClose}
+                  aria-label="收起上传进度橱窗"
+                  onClick={() => setUploadDrawerOpen(false)}
+                >
+                  ×
+                </button>
+              </div>
+              <div className={mediaStyles.dockSummary}>
+                总进度：{batchUpload.doneCount} / {batchUpload.totalCount}
+                {batchUpload.activeCount > 0 ? ` · 进行中 ${batchUpload.activeCount}` : ''}
+                {batchUpload.errorCount > 0 ? ` · 失败 ${batchUpload.errorCount}` : ''}
+              </div>
+              <div className={mediaStyles.dockProgressTrack}>
+                <div
+                  className={mediaStyles.dockProgressFill}
+                  style={{ width: `${uploadPercent}%` }}
+                />
+              </div>
+            </div>
+
+            <div className={mediaStyles.dockScrollList}>
+              {batchUpload.items.length === 0 ? (
+                <div className={mediaStyles.dockEmpty}>
+                  当前没有上传任务。在上方拖入或多选照片即可开始 2 并发上传。
+                </div>
+              ) : (
+                batchUpload.items.map((task) => (
+                  <div key={task.localId} className={mediaStyles.dockTaskCard}>
+                    <div className={mediaStyles.dockTaskMain}>
+                      <div className={mediaStyles.dockTaskName} title={task.fileName}>
+                        {task.fileName}
+                      </div>
+                      <div className={mediaStyles.dockTaskMeta}>
+                        {STATUS_LABELS[task.status]}
+                        {task.error ? ` · ${task.error}` : ''}
+                      </div>
+                    </div>
+                    {task.status === 'error' ? (
+                      <button
+                        type="button"
+                        className={`${styles.btnPrimary} ${styles.btnSmall}`}
+                        onClick={() => batchUpload.retryItem(task.localId)}
+                      >
+                        重试
+                      </button>
+                    ) : null}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {batchUpload.items.length > 0 ? (
+              <div className={mediaStyles.dockFooter}>
+                {batchUpload.errorCount > 0 ? (
+                  <button
+                    type="button"
+                    className={`${styles.btnPrimary} ${styles.btnSmall}`}
+                    onClick={() => {
+                      for (const t of batchUpload.items) {
+                        if (t.status === 'error') batchUpload.retryItem(t.localId);
+                      }
+                    }}
+                  >
+                    重试全部失败
+                  </button>
+                ) : (
+                  <span style={{ fontSize: 11, color: '#7c6f60' }}>自动保留 2 并发</span>
+                )}
+                {batchUpload.doneCount > 0 ? (
+                  <button
+                    type="button"
+                    className={`${styles.btnGhost} ${styles.btnSmall}`}
+                    onClick={batchUpload.clearCompleted}
+                  >
+                    清空已完成
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </aside>
+
       <ConfirmDialog
         open={Boolean(pendingDelete)}
         title="安全删除媒体"
@@ -703,7 +1093,7 @@ export function AdminMediaPage() {
       <ConfirmDialog
         open={Boolean(pendingDeleteFolder)}
         title="删除文件夹"
-        description={`确认删除文件夹「${pendingDeleteFolder?.name ?? ''}」吗？\n\n注意：仅删除该分组文件夹，原文件夹内的所有照片记录、Storage 文件及手记引用均完好保留，自动回到「未分组」状态。`}
+        description={`确认删除文件夹「${pendingDeleteFolder?.name ?? ''}」吗？\n\n注意：仅删除该文件夹节点，原文件夹内的所有照片记录、Storage 文件及手记引用均完好保留（移回「未分组」）；若存在子文件夹，将自动安全提升至上一级目录。`}
         confirmLabel="确认删除文件夹"
         danger
         busy={folderBusy}

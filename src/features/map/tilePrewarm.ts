@@ -152,23 +152,20 @@ export function collectCoverVisibleTiles(
   coreZ3: TileCoord[];
   detailZ4: TileCoord[];
 } {
-  const fallbackZ2 = collectPrewarmTiles(centerLng, centerLat, {
-    zooms: [2],
-    radius: isMobile ? 1 : 2,
-    minZoom: 0,
-    maxTiles: isMobile ? 9 : 16,
-  });
+  // 移动端竖屏 zoom: 2.85 视野跨度比桌面更广，双端统一将全部 Z0–Z2（21 张全球兜底瓦片）
+  // 与封面核心 Z3 区域纳入首屏 P0 保护，彻底消除手机端旋转或冷启动大面积黑块
+  const fallbackZ2 = collectGlobalLowZoomTiles(2);
   const coreZ3 = collectPrewarmTiles(centerLng, centerLat, {
     zooms: [3],
-    radius: isMobile ? 1 : 2,
+    radius: 2,
     minZoom: 0,
-    maxTiles: isMobile ? 9 : 16,
+    maxTiles: 16,
   });
   const detailZ4 = collectPrewarmTiles(centerLng, centerLat, {
     zooms: [4],
     radius: 1,
     minZoom: 0,
-    maxTiles: isMobile ? 4 : 6,
+    maxTiles: isMobile ? 6 : 6,
   });
   return { fallbackZ2, coreZ3, detailZ4 };
 }
