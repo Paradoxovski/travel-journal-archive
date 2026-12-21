@@ -1,4 +1,8 @@
-import type { SkySpecification, StyleSpecification } from 'maplibre-gl';
+import type {
+  LightSpecification,
+  SkySpecification,
+  StyleSpecification,
+} from 'maplibre-gl';
 import type { MapCameraView } from '../../types/map';
 import { CLOUDS_TILE_URL_TEMPLATE } from './cloudsProtocol';
 import { INSTANT_SAT_TILE_URL_TEMPLATE } from './instantSatProtocol';
@@ -92,20 +96,28 @@ export const MAP_LAYER_IDS = {
   route: 'route-line',
 } as const;
 
-/** 封面与档案馆统一的大气辉光配置（强化蓝色弧形地平线与上方深空星野的自然融合） */
+/** 地球主光照配置：从视口右上角（方位角 52°）宽广柔和斜照，扩大受光覆盖范围 */
+export const GLOBE_LIGHT_SPEC: LightSpecification = {
+  anchor: 'viewport',
+  position: [1.5, 52, 42],
+  color: '#f3f7ff',
+  intensity: 0.68,
+};
+
+/** 封面与档案馆统一的大气辉光配置（更大范围、更柔和通透的蓝色大气边缘与深空融合） */
 export const GLOBE_SKY_SPEC: SkySpecification = {
   'sky-color': '#000000',
-  'horizon-color': '#1d5da8',
-  'fog-color': '#030814',
-  'sky-horizon-blend': 0.24,
+  'horizon-color': '#2570c8',
+  'fog-color': '#040a18',
+  'sky-horizon-blend': 0.34,
   'atmosphere-blend': [
     'interpolate',
     ['linear'],
     ['zoom'],
     0,
-    0.66,
+    0.78,
     4.8,
-    0.48,
+    0.58,
     7.2,
     0,
   ],
@@ -245,6 +257,7 @@ export function createGlobeStyle(options?: {
     version: 8,
     projection: { type: 'globe' },
     sky: GLOBE_SKY_SPEC,
+    light: GLOBE_LIGHT_SPEC,
     sources,
     layers,
   };

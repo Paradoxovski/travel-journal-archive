@@ -101,8 +101,8 @@ export function ensureTerrainLayersMounted(
             ],
             'hillshade-shadow-color': '#050b18',
             'hillshade-highlight-color': '#ffffff',
-            'hillshade-accent-color': '#183052',
-            'hillshade-illumination-direction': 315,
+            'hillshade-accent-color': '#1d3c68',
+            'hillshade-illumination-direction': 52,
           },
         },
         insertBefore

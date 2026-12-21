@@ -278,7 +278,7 @@ export function AdminMediaPage() {
       ) : null}
 
       {/* 1. 批量上传面板（支持多选与拖放，2 并发） */}
-      <section className={styles.panel}>
+      <section className={styles.panel} data-tour="media-batch-upload">
         <div className={styles.pageHeader} style={{ marginBottom: 10 }}>
           <h2 className={styles.panelTitle} style={{ margin: 0 }}>
             批量上传图片
@@ -385,7 +385,7 @@ export function AdminMediaPage() {
       </section>
 
       {/* 2. 文件夹管理与筛选栏 */}
-      <section className={styles.panel}>
+      <section className={styles.panel} data-tour="media-folders">
         <div className={styles.pageHeader} style={{ marginBottom: 10 }}>
           <h2 className={styles.panelTitle} style={{ margin: 0 }}>
             照片文件夹（{folders.length}）
@@ -537,7 +537,7 @@ export function AdminMediaPage() {
       ) : null}
 
       {/* 4. 媒体网格 + 批量移动工具条 */}
-      <section className={styles.panel}>
+      <section className={styles.panel} data-tour="media-grid">
         <div className={styles.pageHeader} style={{ marginBottom: 12 }}>
           <h2 className={styles.panelTitle} style={{ margin: 0 }}>
             当前视图照片（{visibleItems.length}）

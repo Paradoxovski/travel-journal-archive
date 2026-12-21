@@ -52,11 +52,12 @@ export function AdminDashboardPage() {
 
       {errorMsg ? <div className={styles.noticeError}>{errorMsg}</div> : null}
 
-      {loading || !stats ? (
-        <div className={styles.emptyText}>正在加载统计数据…</div>
-      ) : (
-        <>
-          <div className={styles.statsGrid}>
+      <div data-tour="dashboard-stats">
+        {loading || !stats ? (
+          <div className={styles.emptyText}>正在加载统计数据…</div>
+        ) : (
+          <>
+            <div className={styles.statsGrid}>
             <div className={styles.statCard}>
               <div className={styles.statLabel}>已发布手记</div>
               <div className={styles.statValue}>{stats.journalPublishedCount}</div>
@@ -112,6 +113,7 @@ export function AdminDashboardPage() {
           </section>
         </>
       )}
+      </div>
     </div>
   );
 }

@@ -154,7 +154,7 @@ export function AdminTripsPage() {
       {okMsg ? <div className={styles.noticeOk}>{okMsg}</div> : null}
 
       <div className={styles.splitGrid}>
-        <section className={styles.panel}>
+        <section className={styles.panel} data-tour="trips-form">
           <h2 className={styles.panelTitle}>{editingId ? '编辑旅程' : '新建旅程'}</h2>
           <form className={styles.form} onSubmit={(e) => void handleSubmit(e)}>
             <div className={styles.field}>

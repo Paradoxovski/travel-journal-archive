@@ -1,94 +1,166 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import styles from './admin.module.css';
+import { useCallback, useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import styles from './AdminGuideTour.module.css';
 
-interface TourStep {
-  title: string;
+interface SpotlightStep {
+  id: string;
   route: string;
-  routeLabel: string;
-  summary: string;
-  highlights: string[];
+  selector: string;
+  title: string;
+  desc: string;
+  actionTip: string;
+  preferredSide?: 'right' | 'left' | 'bottom' | 'top';
 }
 
-const ADMIN_TOUR_STEPS: readonly TourStep[] = [
+const SPOTLIGHT_STEPS: readonly SpotlightStep[] = [
   {
-    title: '1. 后台概览与权限边界',
+    id: 'sidebar',
     route: '/admin',
-    routeLabel: '前往概览',
-    summary:
-      '概览页集中展示旅程、地点、媒体、草稿与待确认授权手记的实时统计。所有写操作均由 PostgreSQL RLS 与管理员白名单强制保护。',
-    highlights: [
-      '非白名单账号即使打开登录页也会被服务端拦截并自动退出',
-      '草稿手记与 pending 授权状态绝不会暴露在公开地图或搜索中',
-    ],
+    selector: '[data-tour="sidebar-nav"]',
+    title: '从这里切换五大管理模块',
+    desc: '左侧栏贯穿整个后台：按「旅程 → 地点 → 媒体 → 手记」的顺序整理旅行内容最顺手。随时可点击左下「后台使用引导」重看本教程。',
+    actionTip: '接下来我将自动带你逐页走一遍每个真实功能区，全程安全不会改动任何数据。',
+    preferredSide: 'right',
   },
   {
-    title: '2. 旅程与途经站点排序',
+    id: 'dashboard',
+    route: '/admin',
+    selector: '[data-tour="dashboard-stats"]',
+    title: '实时馆藏概览与授权提醒',
+    desc: '这里汇总了云端已发布手记、草稿、旅程、地点与媒体总数；下方会自动列出仍处于 pending 待授权状态的手记，防止漏发。',
+    actionTip: '注意：数据库层已强制拦截 pending 手记，未确认授权前绝不会被公开。',
+    preferredSide: 'bottom',
+  },
+  {
+    id: 'trips',
     route: '/admin/trips',
-    routeLabel: '前往旅程管理',
-    summary:
-      '创建旅程并按先后顺序添加途经站点，调整站点顺序后保存会走单事务重排 RPC，前台 3D 地球会自动连接虚线轨迹。',
-    highlights: [
-      '只有已发布旅程会在公开地球渲染轨迹',
-      '途经站点即便暂无已发布手记，路线仍会完整经过但不会弹出空挂卡',
-    ],
+    selector: '[data-tour="trips-form"]',
+    title: '创建旅程并编排地球轨迹',
+    desc: '在这里填写旅程标题、起止日期并设为已发布；保存后在右侧为旅程逐个添加途经站点，调整顺序即可在 3D 地球上自动画出虚线轨迹。',
+    actionTip: '站点排序走单事务数据库重排 RPC，连续调整顺序也绝不会冲突。',
+    preferredSide: 'right',
   },
   {
-    title: '3. 地点中文搜索与地图点选',
+    id: 'location-search',
     route: '/admin/locations',
-    routeLabel: '前往地点管理',
-    summary:
-      '无需手动去外部查坐标！在「地点管理」顶部直接输入中文地名（如「京都清水寺」「成都」），选中候选即可自动填充国家、地区与 WGS-84 经纬度。',
-    highlights: [
-      '支持在嵌入式选点地图上直接点击或拖拽红色坐标针精确微调',
-      '若外部地理编码临时不可用，仍可随时地图点选或手动输入数字坐标',
-    ],
+    selector: '[data-tour="location-geo-search"]',
+    title: '手把手定位：搜中文地名 + 地图拖针',
+    desc: '再也不用手动查经纬度！直接在这个搜索框输入「京都清水寺」「成都」或「北京故宫」点击搜索，选中结果就能自动填好国家、地区与坐标。',
+    actionTip: '点击下方小地图任意位置或拖动红色坐标针即可精准微调；网络不佳时下方数字输入框仍随时可用。',
+    preferredSide: 'right',
   },
   {
-    title: '4. 手记 4 类块编辑器与实时预览',
+    id: 'journals-form',
     route: '/admin/journals',
-    routeLabel: '前往手记管理',
-    summary:
-      '点开手记编辑页即可自由组合小标题、正文段落、单图与双图并排 4 类正文块，右侧实时预览与公开阅读页共用同一套 BlockRenderer。',
-    highlights: [
-      '同一地点可关联多篇手记，一篇手记也可关联多个地点并指定主地点',
-      '设为 special 手记并配置闪回素材后，前台将自动播放影院级回忆闪回',
-    ],
+    selector: '[data-tour="journals-form"]',
+    title: '新建手记、关联多地点与设置特殊记忆',
+    desc: '在这里填写手记基础信息，可将一篇手记同时关联到多个地点并勾选主地点；把节点类型选为 special 就能解锁影院级回忆闪回。',
+    actionTip: '确认授权状态为 self 或 authorized 后，即可切换为 published 公开展示。',
+    preferredSide: 'right',
   },
   {
-    title: '5. 草稿崩溃恢复与版本冲突保护',
+    id: 'journals-list',
     route: '/admin/journals',
-    routeLabel: '了解编辑保护',
-    summary:
-      '编辑手记时系统会自动将未保存草稿写入浏览器 IndexedDB，并在刷新或切出页面前紧急落盘；重新进入若存在未保存改动会弹出恢复提示条。',
-    highlights: [
-      '可自由选择「恢复本地草稿」或「丢弃」',
-      '保存时如云端版本已被他人更新，会自动提示冲突避免静默覆盖',
-    ],
+    selector: '[data-tour="journals-list"]',
+    title: '进入 4 类块图文编辑器与崩溃恢复',
+    desc: '在右侧手记列表点击任意一篇的「编辑正文」，即可自由编排小标题、段落、单图与双图并排，并实时同步预览最终阅读效果。',
+    actionTip: '编辑未保存时系统会自动将草稿落盘到浏览器 IndexedDB，意外刷新也会提示一键恢复。',
+    preferredSide: 'left',
   },
   {
-    title: '6. 媒体批量上传与文件夹分组',
+    id: 'media-batch',
     route: '/admin/media',
-    routeLabel: '前往媒体库',
-    summary:
-      '支持一次多选或拖拽多张图片并发上传，浏览器自动校正朝向、剥离 EXIF/GPS 并生成双规格 WebP；同时可创建文件夹对照片分类整理。',
-    highlights: [
-      '单张上传失败可单独重试，不影响队列里其余照片',
-      '删除文件夹仅将其中照片移回「未分组」，绝不会删除照片或 Storage 文件',
-    ],
+    selector: '[data-tour="media-batch-upload"]',
+    title: '一次拖入多张照片批量上传',
+    desc: '把多张旅行照片直接拖进这个虚线框（或一次多选），队列会以 2 并发自动校正 EXIF 朝向、剥离 GPS 隐私并生成双规格 WebP。',
+    actionTip: '上传前如果选中了某个文件夹，新上传的照片会自动归类到该文件夹；单张失败可独立重试。',
+    preferredSide: 'bottom',
   },
   {
-    title: '7. 引用保护安全删图机制',
+    id: 'media-folders',
     route: '/admin/media',
-    routeLabel: '查看安全删图',
-    summary:
-      '删除照片前会先在 IndexedDB 记账，再由数据库受控 RPC 原子检查封面、正文块与闪回引用；仍被引用时会直接拒绝删除并保护原图完好。',
-    highlights: [
-      '本引导仅作演示说明，不会触发任何真实修改、发布或删除操作',
-      '您可随时点击左侧栏「使用引导」重新观看',
-    ],
+    selector: '[data-tour="media-folders"]',
+    title: '创建文件夹对照片分类整理',
+    desc: '在这里新建旅行文件夹（如「京都秋行」「成都街拍」），支持随时改名、左右调序、查看空文件夹与未分组照片。',
+    actionTip: '放心整理：删除文件夹只会把里面的照片移回「未分组」，绝不会删除照片或文件！',
+    preferredSide: 'bottom',
+  },
+  {
+    id: 'media-grid',
+    route: '/admin/media',
+    selector: '[data-tour="media-grid"]',
+    title: '批量移动照片与引用保护安全删图',
+    desc: '点击照片左上角复选框可一次勾选多张，一键批量移到指定文件夹；点击「安全删除」时，数据库会先检查是否仍被手记或封面引用。',
+    actionTip: '若照片仍在文章中使用，数据库会直接拒绝删除并保护原图完好。引导到此结束，祝你创作愉快！',
+    preferredSide: 'top',
   },
 ];
+
+interface HighlightRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+function computePopoverPosition(
+  target: HighlightRect | null,
+  preferredSide: SpotlightStep['preferredSide']
+): { left: number; top: number } {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const popW = Math.min(376, vw - 24);
+  const popH = 264;
+  const gap = 16;
+
+  if (!target) {
+    return {
+      left: Math.max(12, Math.round((vw - popW) / 2)),
+      top: Math.max(12, Math.round((vh - popH) / 2)),
+    };
+  }
+
+  const order: Array<'right' | 'left' | 'bottom' | 'top'> = [
+    preferredSide ?? 'bottom',
+    'bottom',
+    'right',
+    'left',
+    'top',
+  ];
+
+  for (const side of order) {
+    if (side === 'right' && target.left + target.width + gap + popW <= vw - 12) {
+      return {
+        left: Math.round(target.left + target.width + gap),
+        top: Math.max(12, Math.min(vh - popH - 12, Math.round(target.top + 8))),
+      };
+    }
+    if (side === 'left' && target.left - gap - popW >= 12) {
+      return {
+        left: Math.round(target.left - gap - popW),
+        top: Math.max(12, Math.min(vh - popH - 12, Math.round(target.top + 8))),
+      };
+    }
+    if (side === 'bottom' && target.top + target.height + gap + popH <= vh - 12) {
+      return {
+        left: Math.max(12, Math.min(vw - popW - 12, Math.round(target.left))),
+        top: Math.round(target.top + target.height + gap),
+      };
+    }
+    if (side === 'top' && target.top - gap - popH >= 12) {
+      return {
+        left: Math.max(12, Math.min(vw - popW - 12, Math.round(target.left))),
+        top: Math.round(target.top - gap - popH),
+      };
+    }
+  }
+
+  // 窄屏或大目标兜底：固定贴底部居中，确保永不跑出视口
+  return {
+    left: Math.max(12, Math.round((vw - popW) / 2)),
+    top: Math.max(12, vh - popH - 16),
+  };
+}
 
 export interface AdminGuideTourProps {
   open: boolean;
@@ -96,144 +168,186 @@ export interface AdminGuideTourProps {
 }
 
 /**
- * 可重复触发、可随时跳过的管理后台交互式功能引导
- * 严格纯只读提示，绝不触发任何写库、发布或删除行为
+ * 手把手 Spotlight 聚光灯交互式后台引导
+ * - 自动导航到每一步对应的真实后台页面，等待目标元素挂载并平滑滚入视口
+ * - 在真实控件周围挖空聚光灯高亮，并将引导气泡紧贴停靠在旁边讲解
+ * - 支持上一步 / 下一步 / 跳过 / 随时重播，严格不触发任何真实写入或删除操作
  */
 export function AdminGuideTour({ open, onClose }: AdminGuideTourProps) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [stepIndex, setStepIndex] = useState(0);
+  const [targetRect, setTargetRect] = useState<HighlightRect | null>(null);
+
+  const step = SPOTLIGHT_STEPS[stepIndex] ?? SPOTLIGHT_STEPS[0];
+
+  const handleClose = useCallback(() => {
+    setStepIndex(0);
+    setTargetRect(null);
+    onClose();
+  }, [onClose]);
+
+  // 键盘 Esc 随时退出引导
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        handleClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, handleClose]);
+
+  // 步骤切换时自动跳转至对应真实后台页面
+  useEffect(() => {
+    if (!open) return;
+    if (location.pathname !== step.route) {
+      setTargetRect(null);
+      navigate(step.route);
+    }
+  }, [open, step.route, location.pathname, navigate]);
+
+  // 等待目标 DOM 出现、滚入视口并持续跟踪边界矩形（支持页面加载、滚动与窗口缩放）
+  useEffect(() => {
+    if (!open) {
+      setTargetRect(null);
+      return;
+    }
+
+    let cancelled = false;
+    let scrolledOnce = false;
+    let pollCount = 0;
+
+    const measure = () => {
+      if (cancelled) return;
+      const el = document.querySelector<HTMLElement>(step.selector);
+      if (!el) {
+        setTargetRect(null);
+        return;
+      }
+      if (!scrolledOnce) {
+        scrolledOnce = true;
+        el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        const pad = 8;
+        // 限制聚光灯高度不超过视口 76%，确保大表单也能在屏内完整亮出并给气泡留位
+        const clampedTop = Math.max(8, r.top - pad);
+        const maxBottom = Math.min(window.innerHeight - 12, r.bottom + pad);
+        const clampedHeight = Math.max(
+          48,
+          Math.min(maxBottom - clampedTop, Math.round(window.innerHeight * 0.76))
+        );
+        setTargetRect({
+          left: Math.max(8, r.left - pad),
+          top: clampedTop,
+          width: Math.min(window.innerWidth - 16, r.width + pad * 2),
+          height: clampedHeight,
+        });
+      }
+    };
+
+    const pollTimer = window.setInterval(() => {
+      pollCount += 1;
+      measure();
+      if (pollCount > 24) {
+        window.clearInterval(pollTimer);
+      }
+    }, 140);
+
+    measure();
+    window.addEventListener('resize', measure, { passive: true });
+    window.addEventListener('scroll', measure, { passive: true, capture: true });
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(pollTimer);
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  }, [open, step.selector, location.pathname]);
 
   if (!open) {
     return null;
   }
 
-  const step = ADMIN_TOUR_STEPS[stepIndex] ?? ADMIN_TOUR_STEPS[0];
   const isFirst = stepIndex === 0;
-  const isLast = stepIndex === ADMIN_TOUR_STEPS.length - 1;
-
-  const handleClose = () => {
-    setStepIndex(0);
-    onClose();
-  };
+  const isLast = stepIndex === SPOTLIGHT_STEPS.length - 1;
+  const popoverPos = computePopoverPosition(targetRect, step.preferredSide);
 
   return (
-    <div
-      className={styles.modalBackdrop}
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          handleClose();
-        }
-      }}
-    >
+    <div className={styles.root} data-testid="admin-guide-tour">
+      {targetRect ? (
+        <div
+          className={styles.spotlightRing}
+          style={{
+            left: `${targetRect.left}px`,
+            top: `${targetRect.top}px`,
+            width: `${targetRect.width}px`,
+            height: `${targetRect.height}px`,
+          }}
+          aria-hidden="true"
+        />
+      ) : (
+        <div className={styles.fallbackDim} aria-hidden="true" />
+      )}
+
       <div
-        className={styles.modalCard}
-        style={{ maxWidth: 560 }}
+        className={styles.popover}
+        style={{
+          left: `${popoverPos.left}px`,
+          top: `${popoverPos.top}px`,
+        }}
         role="dialog"
-        aria-modal="true"
-        aria-label="管理后台功能引导"
-        data-testid="admin-guide-tour"
+        aria-modal="false"
+        aria-label={`后台手把手引导：${step.title}`}
       >
-        <div className={styles.pageHeader} style={{ marginBottom: 4 }}>
+        <div className={styles.header}>
           <div>
-            <div
-              style={{
-                fontSize: 11,
-                fontWeight: 700,
-                letterSpacing: '0.12em',
-                color: 'var(--rust)',
-                textTransform: 'uppercase',
-              }}
-            >
-              管理后台交互引导 · {stepIndex + 1} / {ADMIN_TOUR_STEPS.length}
+            <div className={styles.stepBadge}>
+              <span className={styles.stepDot} aria-hidden="true" />
+              <span>
+                手把手引导 · {stepIndex + 1} / {SPOTLIGHT_STEPS.length}
+              </span>
             </div>
-            <h2 className={styles.panelTitle} style={{ margin: '4px 0 0' }}>
-              {step.title}
-            </h2>
+            <h2 className={styles.title}>{step.title}</h2>
           </div>
           <button
             type="button"
-            className={`${styles.btnGhost} ${styles.btnSmall}`}
+            className={styles.skipBtn}
             onClick={handleClose}
           >
             跳过引导
           </button>
         </div>
 
-        {/* 步骤进度条 */}
-        <div
-          style={{
-            display: 'flex',
-            gap: 4,
-            marginBottom: 8,
-          }}
-          aria-hidden="true"
-        >
-          {ADMIN_TOUR_STEPS.map((item, idx) => (
+        <div className={styles.progressDots} aria-hidden="true">
+          {SPOTLIGHT_STEPS.map((item, idx) => (
             <button
-              key={item.title}
+              key={item.id}
               type="button"
+              className={`${styles.progressDot} ${
+                idx <= stepIndex ? styles.progressDotDone : ''
+              }`}
               onClick={() => setStepIndex(idx)}
-              style={{
-                flex: 1,
-                height: 5,
-                border: 'none',
-                borderRadius: 999,
-                cursor: 'pointer',
-                background: idx <= stepIndex ? 'var(--rust)' : '#e2d7c5',
-                padding: 0,
-              }}
               aria-label={`跳至第 ${idx + 1} 步`}
             />
           ))}
         </div>
 
-        <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.7, color: '#3b3229' }}>
-          {step.summary}
-        </p>
+        <p className={styles.desc}>{step.desc}</p>
+        <div className={styles.tipBox}>{step.actionTip}</div>
 
-        <ul
-          style={{
-            margin: '4px 0 8px',
-            paddingLeft: 18,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 6,
-            fontSize: 12.5,
-            lineHeight: 1.6,
-            color: '#5c5146',
-          }}
-        >
-          {step.highlights.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            paddingTop: 10,
-            borderTop: '1px solid var(--paper-border)',
-          }}
-        >
-          <button
-            type="button"
-            className={`${styles.btn} ${styles.btnSmall}`}
-            onClick={() => {
-              navigate(step.route);
-            }}
-          >
-            {step.routeLabel} ↗
-          </button>
-
-          <div className={styles.btnRow}>
+        <div className={styles.footer}>
+          <span className={styles.targetHint}>
+            {targetRect ? '已高亮真实操作区' : '正在定位页面区域…'}
+          </span>
+          <div className={styles.btnGroup}>
             <button
               type="button"
-              className={`${styles.btn} ${styles.btnSmall}`}
+              className={styles.btn}
               disabled={isFirst}
               onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
             >
@@ -242,18 +356,18 @@ export function AdminGuideTour({ open, onClose }: AdminGuideTourProps) {
             {isLast ? (
               <button
                 type="button"
-                className={`${styles.btnPrimary} ${styles.btnSmall}`}
+                className={styles.btnPrimary}
                 onClick={handleClose}
               >
-                完成引导
+                完成体验
               </button>
             ) : (
               <button
                 type="button"
-                className={`${styles.btnPrimary} ${styles.btnSmall}`}
+                className={styles.btnPrimary}
                 onClick={() =>
                   setStepIndex((i) =>
-                    Math.min(ADMIN_TOUR_STEPS.length - 1, i + 1)
+                    Math.min(SPOTLIGHT_STEPS.length - 1, i + 1)
                   )
                 }
               >

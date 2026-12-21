@@ -223,7 +223,7 @@ export function AdminJournalsPage() {
         <div>
           <h1 className={styles.pageTitle}>手记管理</h1>
           <p className={styles.pageDesc}>
-            新建默认草稿且授权为 pending；发布前必须确认授权（数据库同表 CHECK 双重保护）。四类正文 Block 编辑器将在阶段 3 交付。
+            新建默认草稿且授权为 pending；发布前必须确认授权（数据库同表 CHECK 双重保护）。点击右侧「编辑正文」即可进入 4 类块图文编辑器与实时预览。
           </p>
         </div>
       </div>
@@ -232,7 +232,7 @@ export function AdminJournalsPage() {
       {okMsg ? <div className={styles.noticeOk}>{okMsg}</div> : null}
 
       <div className={styles.splitGrid}>
-        <section className={styles.panel}>
+        <section className={styles.panel} data-tour="journals-form">
           <h2 className={styles.panelTitle}>{editing ? '编辑手记' : '新建手记'}</h2>
           <form className={styles.form} onSubmit={(e) => void handleSubmit(e)}>
             <div className={styles.field}>
@@ -464,7 +464,7 @@ export function AdminJournalsPage() {
           </form>
         </section>
 
-        <section className={styles.panel}>
+        <section className={styles.panel} data-tour="journals-list">
           <h2 className={styles.panelTitle}>手记列表（{journals.length}）</h2>
           {loading ? (
             <div className={styles.emptyText}>正在加载…</div>

@@ -226,27 +226,27 @@ export function CosmicStarfield({
       ctx.fillRect(-width * 0.95, -height * 0.22, width * 1.9, height * 0.44);
       ctx.restore();
 
-      // 三团柔和星云：主要分布于中上深空，衬托下方地球的蓝色大气光晕且绝不遮挡地球主体
+      // 三团柔和星云：主光辉重心位于右上角并广域延展，与地球右上角主光照方向自然统一
       const clouds = [
         {
-          cx: width * 0.24 + px * 0.5,
+          cx: width * 0.8 + px * 0.45,
           cy: height * 0.2 + py * 0.4,
-          r: Math.max(width, height) * 0.36,
-          c0: 'rgba(48, 86, 168, 0.17)',
-          c1: 'rgba(18, 30, 66, 0)',
+          r: Math.max(width, height) * 0.48,
+          c0: 'rgba(68, 128, 222, 0.20)',
+          c1: 'rgba(20, 42, 88, 0)',
         },
         {
-          cx: width * 0.76 + px * 0.4,
-          cy: height * 0.18 + py * 0.5,
+          cx: width * 0.62 + px * 0.4,
+          cy: height * 0.28 + py * 0.45,
+          r: Math.max(width, height) * 0.4,
+          c0: 'rgba(104, 86, 174, 0.12)',
+          c1: 'rgba(24, 18, 48, 0)',
+        },
+        {
+          cx: width * 0.88 + px * 0.35,
+          cy: height * 0.42 + py * 0.35,
           r: Math.max(width, height) * 0.34,
-          c0: 'rgba(92, 58, 148, 0.135)',
-          c1: 'rgba(24, 16, 44, 0)',
-        },
-        {
-          cx: width * 0.56 + px * 0.35,
-          cy: height * 0.36 + py * 0.35,
-          r: Math.max(width, height) * 0.28,
-          c0: 'rgba(156, 96, 68, 0.085)',
+          c0: 'rgba(182, 134, 96, 0.085)',
           c1: 'rgba(30, 18, 14, 0)',
         },
       ];

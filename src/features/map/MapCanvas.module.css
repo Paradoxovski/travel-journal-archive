@@ -6,6 +6,30 @@
   background: var(--space-bg);
 }
 
+/* 右上角宽广柔和太空日光斜照层（pointer-events: none，不干扰交互，广域照亮地球右上弧线与大气层） */
+.stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--z-map) + 2);
+  pointer-events: none;
+  background:
+    radial-gradient(
+      ellipse 78% 66% at 88% 12%,
+      rgba(165, 212, 255, 0.2) 0%,
+      rgba(96, 166, 245, 0.1) 38%,
+      rgba(28, 66, 132, 0.04) 64%,
+      rgba(0, 0, 0, 0) 86%
+    ),
+    linear-gradient(
+      218deg,
+      rgba(218, 236, 255, 0.1) 0%,
+      rgba(120, 178, 248, 0.045) 36%,
+      rgba(0, 0, 0, 0) 68%
+    );
+  mix-blend-mode: screen;
+}
+
 .mapContainer {
   position: relative;
   z-index: var(--z-map);

@@ -1,0 +1,196 @@
+/* 手把手 Spotlight 聚光灯交互式引导层 */
+
+.root {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  pointer-events: none;
+}
+
+/* 无目标元素定位前的轻暗背景兜底 */
+.fallbackDim {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 14, 22, 0.62);
+  pointer-events: auto;
+}
+
+/* 聚光灯挖空框：利用超大外阴影制造全屏暗幕，中央保持透明且 pointer-events: none 让真实高亮区域清晰可见 */
+.spotlightRing {
+  position: fixed;
+  border-radius: 14px;
+  border: 2px solid #f07d65;
+  box-shadow:
+    0 0 0 9999px rgba(10, 14, 22, 0.68),
+    0 0 0 5px rgba(217, 78, 59, 0.28),
+    0 12px 34px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+  transition:
+    left 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    width 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 紧贴目标真实元素旁的引导气泡卡 */
+.popover {
+  position: fixed;
+  z-index: 1210;
+  width: min(376px, calc(100vw - 24px));
+  padding: 16px 18px 15px;
+  border: 1px solid #e3d6c1;
+  border-radius: 16px;
+  background: #fffdf9;
+  color: #231f1a;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.45),
+    0 4px 16px rgba(0, 0, 0, 0.22);
+  pointer-events: auto;
+  transition:
+    left 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.stepBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--vermilion, #d94e3b);
+  text-transform: uppercase;
+}
+
+.stepDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--vermilion, #d94e3b);
+  box-shadow: 0 0 8px rgba(217, 78, 59, 0.8);
+}
+
+.title {
+  margin: 4px 0 0;
+  font-family: var(--font-serif);
+  font-size: 16.5px;
+  font-weight: 700;
+  color: #1f1c18;
+  line-height: 1.3;
+}
+
+.skipBtn {
+  padding: 4px 9px;
+  border: 1px solid #e0d5c2;
+  border-radius: 999px;
+  background: #f7f3eb;
+  color: #6c6155;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.skipBtn:hover {
+  border-color: var(--rust);
+  color: var(--rust);
+}
+
+.progressDots {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.progressDot {
+  flex: 1;
+  height: 4px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: #e5dccd;
+  cursor: pointer;
+}
+
+.progressDotDone {
+  background: var(--vermilion, #d94e3b);
+}
+
+.desc {
+  margin: 0 0 9px;
+  font-size: 13px;
+  line-height: 1.66;
+  color: #3a332b;
+}
+
+.tipBox {
+  padding: 8px 11px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  border-left: 3px solid var(--vermilion, #d94e3b);
+  background: #faf4ec;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #5a4e41;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid #ece3d4;
+}
+
+.targetHint {
+  font-size: 11px;
+  color: #8a7f72;
+}
+
+.btnGroup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn {
+  padding: 6px 12px;
+  border: 1px solid #d6cab6;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #2f2922;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.btnPrimary {
+  padding: 6px 13px;
+  border: 1px solid var(--vermilion, #d94e3b);
+  border-radius: 9px;
+  background: var(--vermilion, #d94e3b);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btnPrimary:hover {
+  background: #c2402e;
+}

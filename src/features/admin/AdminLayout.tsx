@@ -34,7 +34,7 @@ export function AdminLayout() {
           <div className={styles.brandSub}>Admin Console</div>
         </div>
 
-        <nav className={styles.navList}>
+        <nav className={styles.navList} data-tour="sidebar-nav">
           {NAV_ITEMS.map((item) => (
             <NavLink
               key={item.to}

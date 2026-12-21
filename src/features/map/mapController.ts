@@ -39,6 +39,7 @@ import {
   createGlobeStyle,
   DEFAULT_GLOBE_VIEW,
   GLOBAL_RESET_VIEW,
+  GLOBE_LIGHT_SPEC,
   GLOBE_SKY_SPEC,
   MAP_LAYER_IDS,
   MAP_ZOOM_LIMITS,
@@ -757,6 +758,7 @@ export class MapController {
     this.map.setProjection({ type: this.projection });
     if (this.projection === 'globe') {
       this.map.setSky(GLOBE_SKY_SPEC);
+      this.map.setLight(GLOBE_LIGHT_SPEC);
     }
   }
 

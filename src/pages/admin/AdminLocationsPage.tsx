@@ -224,7 +224,7 @@ export function AdminLocationsPage() {
           <h2 className={styles.panelTitle}>{editingId ? '编辑地点' : '新建地点'}</h2>
 
           {/* 中文地名搜索自动定位 + 嵌入式地图选点 */}
-          <div className={styles.subBox} style={{ marginBottom: 14 }}>
+          <div className={styles.subBox} style={{ marginBottom: 14 }} data-tour="location-geo-search">
             <div className={styles.field} style={{ marginBottom: 8 }}>
               <label className={styles.label} htmlFor="loc-geo-search">
                 智能搜索地名自动填坐标（支持中文地名，数据来源 OpenStreetMap）
