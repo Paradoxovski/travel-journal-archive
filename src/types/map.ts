@@ -25,10 +25,16 @@ export interface MapTileErrorInfo {
 }
 
 /** 进场阶段地图底图与球面云层预加载进度快照 */
+export type CoverReadinessTerminalReason = 'ready' | 'timeout-fallback';
+
 export interface MapPreloadProgress {
   progress: number;
   stage: string;
   ready: boolean;
+  /** Phase 2 真实就绪协调器终态原因（可选，向后兼容） */
+  terminalReason?: CoverReadinessTerminalReason;
+  /** 当前封面就绪会话代际号（可选，用于诊断与隔离） */
+  generation?: number;
 }
 
 /** 地图投影类型（Globe 3D 球体 / Mercator 2D 平面） */

@@ -8,6 +8,7 @@ import {
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { LocationMapCard, TripWithStops } from '../../types/domain';
 import type {
+  CoverReadinessTerminalReason,
   MapCameraTelemetry,
   MapCameraView,
   MapInteractionState,
@@ -29,6 +30,17 @@ import {
   releaseCloudsProtocol,
 } from './cloudsProtocol';
 import type { ClusterMarkerItem } from './clusterEngine';
+import {
+  AttemptEpochTracker,
+  CoverReadinessCoordinator,
+  TaskDemandRegistry,
+  type CanonicalTileId,
+  type CoverReadinessSnapshot,
+  type DemandSessionId,
+  type ResourceKey,
+  type SourceDataEventLike,
+  type SourceErrorEventLike,
+} from './coverReadiness';
 import {
   detectIsSlowNetwork,
   GlobePreloadScheduler,
@@ -79,7 +91,7 @@ import {
   HILLSHADE_SOURCE_ID,
 } from './terrainSupport';
 import {
-  collectCoverVisibleTiles,
+  buildInterleavedCoverPreloadPlan,
   collectDirectionalLookaheadTiles,
   collectGlobalLowZoomTiles,
   collectPrewarmTiles,
@@ -101,6 +113,8 @@ const AUTO_ROTATE_RESUME_DELAY_MS = 1100;
 const AUTO_ROTATE_RESUME_RETRY_MS = 180;
 const CAMERA_ZOOM_EPSILON = 1e-4;
 const CAMERA_ANGLE_EPSILON = 1e-3;
+/** 封面就绪协调器硬超时（与 IntroPreloader HARD_TIMEOUT_MS = 5800 保持一致） */
+const COVER_READINESS_HARD_TIMEOUT_MS = 5800;
 
 let parallelRequestsConfigured = false;
 
@@ -175,6 +189,15 @@ export class MapController {
   private reducedMotionQuery: MediaQueryList | null = null;
   private readonly prewarmController = new TilePrewarmController();
   private readonly preloadScheduler: GlobePreloadScheduler;
+  private readonly demandRegistry = new TaskDemandRegistry();
+  private readonly attemptEpochTracker = new AttemptEpochTracker();
+  private readonly coverReadinessCoordinator: CoverReadinessCoordinator;
+  private coverDemandSessionId: DemandSessionId | null = null;
+  private explorationDemandSessionId: DemandSessionId | null = null;
+  private backgroundDemandSessionId: DemandSessionId | null = null;
+  private coverReadinessDeadlineTimerId: ReturnType<typeof setTimeout> | null = null;
+  private coverDetailZ4Tiles: TileCoord[] = [];
+  private coverBackHemisphereZ2Tiles: TileCoord[] = [];
   private readonly markerManager: MarkerManager;
   private readonly hemisphereDepth: HemisphereDepthController;
   private readonly bootAtMs =
@@ -292,6 +315,13 @@ export class MapController {
         this.publishRuntimeDiag();
       },
     });
+    this.coverReadinessCoordinator = new CoverReadinessCoordinator({
+      satelliteSourceId: MAP_SOURCE_IDS.satellite,
+      isBasePinTileCached: (coord) => isInstantSatTileCached(coord),
+      onTerminal: (reason, snapshot) => {
+        this.handleCoverReadinessTerminal(reason, snapshot);
+      },
+    });
     this.preloadScheduler.transitionTo(
       this.isCoverMode ? 'COVER_LOADING' : 'EXPLORATION_PREPARING'
     );
@@ -368,6 +398,9 @@ export class MapController {
 
     map.on('style.load', this.handleStyleLoad);
     map.on('load', this.handleMapLoad);
+    map.on('sourcedataloading', this.handleMapSourceDataLoading);
+    map.on('sourcedata', this.handleMapSourceData);
+    map.on('sourcedataabort', this.handleMapSourceDataAbort);
     map.on('error', this.handleMapError);
     map.on('movestart', this.handleMapMoveStart);
     map.on('move', this.handleMapMove);
@@ -453,6 +486,8 @@ export class MapController {
       terrainAvailable: this.terrainAvailable,
       cloudsAvailable: this.cloudsAvailable,
       scheduler: schedStats,
+      coverReadiness: this.coverReadinessCoordinator.getSnapshot(),
+      demandSessionsActive: this.demandRegistry.getActiveSessionCount(),
       satellite: {
         ...satStats,
         cacheHitRatePct: hitRate,
@@ -533,40 +568,88 @@ export class MapController {
       this.syncMarkersToMap(true);
       this.syncAutoRotateLoop();
     }
+    this.coverReadinessCoordinator.setStyleLoaded(
+      true,
+      Boolean(this.map.getSource(MAP_SOURCE_IDS.satellite))
+    );
     this.markReady();
     // 严格遵守默认关闭红线：仅在用户主动开启 3D 地形且处于探索态时才按 P4 探测并挂载 DEM
     if (!this.isCoverMode && this.showTerrainLayer) {
       this.scheduleDeferredTerrainInit();
     }
-    // 启动智能分级预加载管线（P0 全球 21 张兜底底图极速落盘 → P1 封面/探索核心 Z3 → P3 Worker 云层）
+    // 启动 Phase 2 交错分级预加载管线与封面就绪协调器
     this.startStartupPreload();
   };
 
-  /** 将指定卫星瓦片列表按优先级提交给统一预加载调度器 */
+  private readonly handleMapSourceDataLoading = (event: unknown): void => {
+    if (this.destroyed) return;
+    this.coverReadinessCoordinator.handleSourceDataLoading(event as SourceDataEventLike);
+  };
+
+  private readonly handleMapSourceData = (event: unknown): void => {
+    if (this.destroyed) return;
+    this.coverReadinessCoordinator.handleSourceData(event as SourceDataEventLike);
+  };
+
+  private readonly handleMapSourceDataAbort = (event: unknown): void => {
+    if (this.destroyed) return;
+    this.coverReadinessCoordinator.handleSourceDataAbort(event as SourceDataEventLike);
+  };
+
+  /** 仅取消已无任何活跃 DemandSession 持有的孤儿任务 */
+  private cancelOrphanedDemandKeys(orphanKeys: ReadonlySet<ResourceKey>): void {
+    if (orphanKeys.size === 0) return;
+    this.preloadScheduler.cancelMatching(
+      (task) => orphanKeys.has(task.resourceKey) && !this.demandRegistry.hasActiveDemand(task.resourceKey)
+    );
+  }
+
+  /** 将指定卫星瓦片列表按优先级提交给统一预加载调度器（绑定 DemandSession 与 AttemptEpoch） */
   private enqueueSatTiles(
     coords: readonly TileCoord[],
     ownerPage: 'cover' | 'exploration' | 'global',
-    priority: 0 | 1 | 2 | 3
+    priority: 0 | 1 | 2 | 3,
+    sessionId?: DemandSessionId
   ): void {
     for (const coord of coords) {
       const key = `sat:${formatTileKey(coord)}`;
-      this.preloadScheduler.enqueue({
-        resourceKey: key,
-        resourceType: 'sat-tile',
-        ownerPage,
-        priority,
-        taskCategory: 'network',
-        estimatedBytes: coord.z <= 2 ? 18 * 1024 : 26 * 1024,
-        maxRetries: 1,
-        execute: async (signal) => {
-          const hit = isInstantSatTileCached(coord);
-          const buf = await fetchInstantSatTile(coord, signal, {
-            priority: priority <= 1 ? 'urgent' : 'preload',
-            maxRetries: 1,
-          });
-          return { cacheHit: hit, bytes: buf.byteLength };
-        },
-      });
+      const claimResult = sessionId ? this.demandRegistry.claim(sessionId, key) : null;
+      try {
+        this.preloadScheduler.enqueue({
+          resourceKey: key,
+          resourceType: 'sat-tile',
+          ownerPage,
+          priority,
+          taskCategory: 'network',
+          estimatedBytes: coord.z <= 2 ? 18 * 1024 : 26 * 1024,
+          maxRetries: 1,
+          isCached: () => isInstantSatTileCached(coord),
+          execute: async (signal) => {
+            const epoch = this.attemptEpochTracker.beginAttempt(key);
+            try {
+              const hit = isInstantSatTileCached(coord);
+              const buf = await fetchInstantSatTile(coord, signal, {
+                priority: priority <= 1 ? 'urgent' : 'preload',
+                maxRetries: 1,
+              });
+              if (this.attemptEpochTracker.isCurrentAttempt(key, epoch)) {
+                this.coverReadinessCoordinator.notifyL1CacheUpdated();
+              }
+              return { cacheHit: hit, bytes: buf.byteLength };
+            } finally {
+              this.attemptEpochTracker.clearIfCurrent(key, epoch);
+            }
+          },
+        });
+        if (claimResult) {
+          this.demandRegistry.confirmClaim(claimResult);
+        }
+      } catch (err) {
+        if (claimResult) {
+          this.demandRegistry.rollbackClaim(claimResult);
+        }
+        throw err;
+      }
     }
   }
 
@@ -629,74 +712,234 @@ export class MapController {
     setInstantSatProtectedKeys(keys);
   }
 
-  /** 分阶段启动预加载：阶段 A 仅保封面 P0，完成后再于动画期/空闲期开启 P2/P3/P5 */
+  /** 分阶段启动预加载：Phase 2 交错 P0（B1 + D-Tier0/D-Tier1）与 B2 P1 隔离，由 CoverReadinessCoordinator 统一裁决 */
   private startStartupPreload(): void {
     if (this.destroyed || this.hasStartedPreload) {
       return;
     }
     this.hasStartedPreload = true;
     const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+    const isSlowNetwork = detectIsSlowNetwork();
 
     this.refreshProtectedViewportKeys();
 
-    // 阶段 A：P0 优先把全部 21 张全球 Z0–Z2 兜底小图（~300KB）极速拉完入缓存，
-    // 保证无论用户如何 360° 拖动旋转地球都有完整基础卫星影像回退，绝不露黑块！
-    const coverPlan = collectCoverVisibleTiles(
-      COVER_GLOBE_VIEW.center[0],
-      COVER_GLOBE_VIEW.center[1],
-      isMobile
-    );
-    const globalBaseZ0Z2 = collectGlobalLowZoomTiles(2);
-    this.enqueueSatTiles(globalBaseZ0Z2, 'global', 0);
+    const activeCenter: [number, number] = this.map
+      ? [this.map.getCenter().lng, this.map.getCenter().lat]
+      : [COVER_GLOBE_VIEW.center[0], COVER_GLOBE_VIEW.center[1]];
 
-    // 同步按 P1 排入封面中心与探索初始视角 Z3 核心环，保证进场动画后直接丝滑切入
-    const exploreCoreZ3 = collectPrewarmTiles(
+    const plan = buildInterleavedCoverPreloadPlan(
+      activeCenter[0],
+      activeCenter[1],
       DEFAULT_GLOBE_VIEW.center[0],
       DEFAULT_GLOBE_VIEW.center[1],
-      {
-        zooms: [3],
-        radius: 1,
-        minZoom: 0,
-        maxTiles: 9,
-      }
+      isMobile,
+      isSlowNetwork
     );
-    this.enqueueSatTiles(
-      this.isCoverMode ? [...coverPlan.coreZ3, ...exploreCoreZ3] : exploreCoreZ3,
+    this.coverDetailZ4Tiles = plan.detailDTier2.slice();
+    this.coverBackHemisphereZ2Tiles = plan.baseRemainingB2.slice();
+
+    const ownerPage = this.isCoverMode ? 'cover' : 'exploration';
+    this.coverDemandSessionId = this.demandRegistry.createSession(
       this.isCoverMode ? 'cover' : 'exploration',
-      1
+      'cover-gen-1'
     );
+    this.backgroundDemandSessionId = this.demandRegistry.createSession(
+      'background',
+      'bg-global'
+    );
+
+    // P0：交错排入 B1（Z0-Z1 + 正面 Z2）与 D-Tier0/D-Tier1 核心视口瓦片
+    this.enqueueSatTiles(plan.interleavedP0, ownerPage, 0, this.coverDemandSessionId);
+
+    // P1：B2 背面 Z2 瓦片严格隔离在后台会话，避免阻塞首屏核心瓦片
+    this.enqueueSatTiles(
+      plan.baseRemainingB2,
+      'global',
+      1,
+      this.backgroundDemandSessionId
+    );
+
+    const coreTargets: CanonicalTileId[] = [
+      ...plan.coreCenterDTier0,
+      ...plan.coreRingDTier1,
+    ].map((coord) => ({
+      z: coord.z,
+      x: coord.x,
+      y: coord.y,
+      wrap: 0,
+    }));
+    this.coverReadinessCoordinator.startPreloading(coreTargets);
+
+    if (this.coverReadinessDeadlineTimerId !== null) {
+      clearTimeout(this.coverReadinessDeadlineTimerId);
+    }
+    this.coverReadinessDeadlineTimerId = setTimeout(() => {
+      this.coverReadinessDeadlineTimerId = null;
+      if (!this.destroyed) {
+        this.coverReadinessCoordinator.triggerTimeoutFallback();
+      }
+    }, COVER_READINESS_HARD_TIMEOUT_MS);
 
     this.callbacks.onPreloadProgress?.({
       progress: 24,
       stage: '正在优先预热全球底图与封面影像…',
       ready: false,
+      generation: this.coverReadinessCoordinator.getGeneration(),
     });
 
     const isMobileWait = typeof window !== 'undefined' && window.innerWidth <= 768;
     void this.preloadScheduler
       .waitForBucket(
-        'global',
+        ownerPage,
         0,
         (done, total) => {
-          if (this.destroyed) return;
+          if (this.destroyed || this.coverReadyMs !== null) return;
+          this.coverReadinessCoordinator.notifyL1CacheUpdated();
+          if (this.coverReadyMs !== null) return;
           const ratio = total > 0 ? done / total : 1;
           const pct = Math.round(24 + ratio * 66);
           this.callbacks.onPreloadProgress?.({
             progress: Math.min(92, pct),
             stage: `正在加载全球基础卫星影像（${done}/${total}）…`,
             ready: false,
+            generation: this.coverReadinessCoordinator.getGeneration(),
           });
         },
         isMobileWait ? 4200 : 3200
       )
       .then(() => {
-        if (this.destroyed) return;
-        this.finalizeCoverAndScheduleBackground(coverPlan.detailZ4);
+        if (this.destroyed || this.coverReadyMs !== null) return;
+        this.coverReadinessCoordinator.notifyL1CacheUpdated();
       });
   }
 
+  /** 方案 C：PRELOADING 期间视口尺寸/中心变化时，平滑切换到新代目标并取消孤儿任务 */
+  private rebuildCoverReadinessForViewportChange(): void {
+    if (
+      this.destroyed ||
+      !this.map ||
+      this.coverReadinessCoordinator.getState() !== 'PRELOADING'
+    ) {
+      return;
+    }
+    const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+    const isSlowNetwork = detectIsSlowNetwork();
+    const c = this.map.getCenter();
+    const plan = buildInterleavedCoverPreloadPlan(
+      c.lng,
+      c.lat,
+      DEFAULT_GLOBE_VIEW.center[0],
+      DEFAULT_GLOBE_VIEW.center[1],
+      isMobile,
+      isSlowNetwork
+    );
+    this.coverDetailZ4Tiles = plan.detailDTier2.slice();
+    this.coverBackHemisphereZ2Tiles = plan.baseRemainingB2.slice();
+
+    const oldSessionId = this.coverDemandSessionId;
+    const ownerPage = this.isCoverMode ? 'cover' : 'exploration';
+    const nextSessionId = this.demandRegistry.createSession(
+      this.isCoverMode ? 'cover' : 'exploration',
+      `cover-gen-${this.coverReadinessCoordinator.getGeneration() + 1}`
+    );
+    this.coverDemandSessionId = nextSessionId;
+
+    // 先用新会话认领新目标（避免共享瓦片被误杀），再释放旧会话并取消孤儿任务
+    this.enqueueSatTiles(plan.interleavedP0, ownerPage, 0, nextSessionId);
+    if (oldSessionId) {
+      const orphans = this.demandRegistry.releaseSession(oldSessionId);
+      this.cancelOrphanedDemandKeys(orphans);
+    }
+
+    const nextTargets: CanonicalTileId[] = [
+      ...plan.coreCenterDTier0,
+      ...plan.coreRingDTier1,
+    ].map((coord) => ({
+      z: coord.z,
+      x: coord.x,
+      y: coord.y,
+      wrap: 0,
+    }));
+    this.coverReadinessCoordinator.rebuildGenerationForViewportChange(nextTargets);
+    this.publishRuntimeDiag();
+  }
+
+  /** CoverReadinessCoordinator 终态统一收口（READY 或 TIMEOUT_FALLBACK） */
+  private handleCoverReadinessTerminal(
+    reason: CoverReadinessTerminalReason,
+    snapshot: CoverReadinessSnapshot
+  ): void {
+    if (this.destroyed) return;
+    if (this.coverReadinessDeadlineTimerId !== null) {
+      clearTimeout(this.coverReadinessDeadlineTimerId);
+      this.coverReadinessDeadlineTimerId = null;
+    }
+
+    // 终态交接：先由 background 会话接管后台细节与背面 Z2 瓦片，再释放封面会话
+    if (!this.backgroundDemandSessionId) {
+      this.backgroundDemandSessionId = this.demandRegistry.createSession(
+        'background',
+        'bg-global'
+      );
+    }
+    if (this.coverBackHemisphereZ2Tiles.length > 0) {
+      this.enqueueSatTiles(
+        this.coverBackHemisphereZ2Tiles,
+        'global',
+        1,
+        this.backgroundDemandSessionId
+      );
+    }
+    if (this.isCoverMode && this.coverDetailZ4Tiles.length > 0) {
+      this.enqueueSatTiles(
+        this.coverDetailZ4Tiles,
+        'cover',
+        2,
+        this.backgroundDemandSessionId
+      );
+    }
+    if (this.coverDemandSessionId) {
+      const oldCoverId = this.coverDemandSessionId;
+      this.coverDemandSessionId = null;
+      const orphans = this.demandRegistry.releaseSession(oldCoverId);
+      this.cancelOrphanedDemandKeys(orphans);
+    }
+
+    this.finalizeCoverAndScheduleBackground(
+      this.coverDetailZ4Tiles,
+      reason,
+      snapshot.generation
+    );
+  }
+
+  /** 探索态点击挂卡/行程飞行前预热目标 Z4–Z6 瓦片（严格不改变相机路径、时长与动画曲线） */
+  private boostExplorationTargetTiles(lng: number, lat: number, targetZoom: number): void {
+    if (this.destroyed) return;
+    const clampedZ = Math.max(4, Math.min(6, Math.round(targetZoom)));
+    const zooms = clampedZ > 4 ? [4, clampedZ] : [4];
+    const targetTiles = collectPrewarmTiles(lng, lat, {
+      zooms,
+      radius: 1,
+      minZoom: 0,
+      maxTiles: 10,
+    });
+    const oldSessionId = this.explorationDemandSessionId;
+    const nextSessionId = this.demandRegistry.createSession('exploration', 'explore-boost');
+    this.explorationDemandSessionId = nextSessionId;
+
+    this.enqueueSatTiles(targetTiles, 'exploration', 0, nextSessionId);
+    if (oldSessionId) {
+      const orphans = this.demandRegistry.releaseSession(oldSessionId);
+      this.cancelOrphanedDemandKeys(orphans);
+    }
+  }
+
   /** 阶段 B：封面核心已就绪 → 立刻开放可交互，再温和利用动画/空闲时间预热 P2/P3/P5 */
-  private finalizeCoverAndScheduleBackground(coverDetailZ4: readonly TileCoord[]): void {
+  private finalizeCoverAndScheduleBackground(
+    coverDetailZ4: readonly TileCoord[],
+    terminalReason: CoverReadinessTerminalReason,
+    generation: number
+  ): void {
     if (this.destroyed) return;
 
     const markCoverDone = () => {
@@ -715,12 +958,19 @@ export class MapController {
         progress: 100,
         stage: '封面地球已就绪，正在后台准备探索地图…',
         ready: true,
+        terminalReason,
+        generation,
       });
       this.publishRuntimeDiag();
 
       // P2：补足封面 Z4 细节与探索周边
-      if (this.isCoverMode) {
-        this.enqueueSatTiles(coverDetailZ4, 'cover', 2);
+      if (this.isCoverMode && coverDetailZ4.length > 0) {
+        this.enqueueSatTiles(
+          coverDetailZ4,
+          'cover',
+          2,
+          this.backgroundDemandSessionId ?? undefined
+        );
       }
 
       // P3：通过独立 Web Worker 后台预生成 Z1–Z2 云层（零主线程阻塞）
@@ -729,6 +979,11 @@ export class MapController {
       // P5：如果有延后登记的画廊照片 URL，在封面就绪后空闲期温和预解码
       this.flushLowPriorityImages();
     };
+
+    if (terminalReason === 'timeout-fallback') {
+      markCoverDone();
+      return;
+    }
 
     if (this.map && !this.map.isMoving()) {
       this.map.once('idle', markCoverDone);
@@ -912,6 +1167,9 @@ export class MapController {
       }
       this.lastMoveCenter = [c.lng, c.lat];
     }
+    if (this.coverReadinessCoordinator.getState() === 'PRELOADING') {
+      this.rebuildCoverReadinessForViewportChange();
+    }
     this.preloadScheduler.setInteracting(false);
     if (this.isCoverMode && this.coverReadyMs !== null) {
       this.preloadScheduler.transitionTo('COVER_READY');
@@ -1037,6 +1295,7 @@ export class MapController {
       Math.max(this.map.getZoom(), 5.8),
       MAP_ZOOM_LIMITS.maxZoom
     );
+    this.boostExplorationTargetTiles(location.lng, location.lat, targetZoom);
     this.runCameraTransition(
       {
         center: [location.lng, location.lat],
@@ -1191,6 +1450,8 @@ export class MapController {
       return;
     }
 
+    this.coverReadinessCoordinator.handleSourceError(event as SourceErrorEventLike);
+
     this.callbacks.onTileError?.({
       sourceId: errorWithSource.sourceId,
       message,
@@ -1281,6 +1542,9 @@ export class MapController {
             [this.map.getCenter().lng, this.map.getCenter().lat]
           );
           this.map.setPadding(pose.padding);
+        }
+        if (this.coverReadinessCoordinator.getState() === 'PRELOADING') {
+          this.rebuildCoverReadinessForViewportChange();
         }
         this.scheduleCollisionLayout();
       }
@@ -1934,6 +2198,7 @@ export class MapController {
     const targetZoom =
       maxSpan > 60 ? 2.4 : maxSpan > 20 ? 3.3 : maxSpan > 6 ? 4.8 : 6.0;
 
+    this.boostExplorationTargetTiles(centerLng, centerLat, targetZoom);
     this.runCameraTransition(
       {
         center: [centerLng, centerLat],
@@ -2108,10 +2373,20 @@ export class MapController {
       clearTimeout(this.preloadIdleTimerId);
       this.preloadIdleTimerId = null;
     }
+    if (this.coverReadinessDeadlineTimerId !== null) {
+      clearTimeout(this.coverReadinessDeadlineTimerId);
+      this.coverReadinessDeadlineTimerId = null;
+    }
     if (this.diagTimerId !== null) {
       clearInterval(this.diagTimerId);
       this.diagTimerId = null;
     }
+    this.coverReadinessCoordinator.dispose();
+    this.coverDemandSessionId = null;
+    this.explorationDemandSessionId = null;
+    this.backgroundDemandSessionId = null;
+    this.demandRegistry.clear();
+    this.attemptEpochTracker.reset();
     this.preloadScheduler.destroy();
     this.prewarmController.destroy();
     this.hemisphereDepth.destroy();
@@ -2157,6 +2432,9 @@ export class MapController {
     if (this.map) {
       this.map.off('style.load', this.handleStyleLoad);
       this.map.off('load', this.handleMapLoad);
+      this.map.off('sourcedataloading', this.handleMapSourceDataLoading);
+      this.map.off('sourcedata', this.handleMapSourceData);
+      this.map.off('sourcedataabort', this.handleMapSourceDataAbort);
       this.map.off('error', this.handleMapError);
       this.map.off('movestart', this.handleMapMoveStart);
       this.map.off('move', this.handleMapMove);

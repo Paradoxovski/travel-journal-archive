@@ -1,7 +1,7 @@
 /**
  * 统一地球地图智能分级预加载调度器（GlobePreloadScheduler）
  * - 统一管理 P0–P5 六级资源优先级、显式页面状态机、网络并发上限与交互让位
- * - 支持相同 resourceKey 自动去重、动态提权（promote）、暂停/恢复、取消隔离与失败退避重试
+ * - 支持相同 resourceKey 自动去重、LRU 淘汰失步重排、generation 防旧回调覆盖、动态提权（promote）、取消隔离与失败退避重试
  * - 绝不干扰 MapLibre 正常视口瓦片请求，并按设备性能与网络状况动态调整并发上限
  */
 
@@ -36,6 +36,7 @@ export type PreloadTaskCategory = 'network' | 'cpu';
 export type PreloadTaskStatus =
   | 'queued'
   | 'loading'
+  | 'retrying'
   | 'completed'
   | 'failed'
   | 'cancelled';
@@ -65,12 +66,30 @@ export interface EnqueuePreloadTaskInput {
   taskCategory?: PreloadTaskCategory;
   estimatedBytes?: number;
   maxRetries?: number;
+  /** 可选：校验底层真实缓存是否仍然存在（用于防止 LRU 淘汰后与 completed 状态失步） */
+  isCached?: () => boolean;
   execute: (signal: AbortSignal) => Promise<{ cacheHit?: boolean; bytes?: number } | void>;
 }
 
 interface InternalTask {
   record: PreloadTaskRecord;
   execute: EnqueuePreloadTaskInput['execute'];
+  isCached?: () => boolean;
+  generation: number;
+  retryTimerId: ReturnType<typeof setTimeout> | null;
+}
+
+export interface WaitForBucketResult {
+  /** 仅包含真实成功（completed）的任务数 */
+  completed: number;
+  failed: number;
+  cancelled: number;
+  pending: number;
+  total: number;
+  /** 已结项总数（completed + failed + cancelled），仅作状态监控不可视为成功数 */
+  done: number;
+  timedOut: boolean;
+  allSucceeded: boolean;
 }
 
 export interface SchedulerStatsSnapshot {
@@ -245,20 +264,35 @@ export class GlobePreloadScheduler {
     }, 180);
   }
 
-  /** 入队预加载任务：自动去重、支持更高优先级原地提权 */
+  /** 入队预加载任务：自动去重、检测 LRU 淘汰失步、支持更高优先级原地提权 */
   enqueue(input: EnqueuePreloadTaskInput): PreloadTaskRecord {
     const now = Date.now();
     const existing = this.tasksByKey.get(input.resourceKey);
 
     if (existing) {
       existing.record.lastUsedAt = now;
+
+      // 正在执行或退避重试中的任务绝不重复创建并发请求
       if (
-        existing.record.status === 'completed' ||
-        existing.record.status === 'loading'
+        existing.record.status === 'loading' ||
+        existing.record.status === 'retrying'
       ) {
         this.dedupedCount += 1;
         return existing.record;
       }
+
+      if (existing.record.status === 'completed') {
+        const cacheChecker = input.isCached ?? existing.isCached;
+        const stillCached = cacheChecker ? cacheChecker() : true;
+        if (stillCached) {
+          this.dedupedCount += 1;
+          return existing.record;
+        }
+        // 底层缓存已被 LRU 淘汰：恢复为可重新调度状态并递增 generation，避免旧回调覆盖
+        this.rearmTask(existing, input);
+        return existing.record;
+      }
+
       if (existing.record.status === 'queued') {
         this.dedupedCount += 1;
         if (input.priority < existing.record.priority) {
@@ -270,15 +304,9 @@ export class GlobePreloadScheduler {
         this.pump();
         return existing.record;
       }
-      // 之前 cancelled 或 failed 的任务允许按新优先级重新入队
-      existing.record.priority = input.priority;
-      existing.record.ownerPage = input.ownerPage;
-      existing.record.status = 'queued';
-      existing.record.retryCount = 0;
-      existing.execute = input.execute;
-      this.queue.push(existing);
-      this.sortQueue();
-      this.notifyAndPump();
+
+      // 之前 cancelled 或 failed 的任务允许按新优先级重新入队（递增 generation 隔离旧异步回调）
+      this.rearmTask(existing, input);
       return existing.record;
     }
 
@@ -300,12 +328,48 @@ export class GlobePreloadScheduler {
       taskCategory: input.taskCategory ?? 'network',
     };
 
-    const task: InternalTask = { record, execute: input.execute };
+    const task: InternalTask = {
+      record,
+      execute: input.execute,
+      isCached: input.isCached,
+      generation: 1,
+      retryTimerId: null,
+    };
     this.tasksByKey.set(input.resourceKey, task);
     this.queue.push(task);
     this.sortQueue();
     this.notifyAndPump();
     return record;
+  }
+
+  private rearmTask(task: InternalTask, input: EnqueuePreloadTaskInput): void {
+    this.clearTaskRetryTimer(task);
+    const idx = this.queue.indexOf(task);
+    if (idx !== -1) {
+      this.queue.splice(idx, 1);
+    }
+
+    task.generation += 1;
+    task.record.priority = input.priority;
+    task.record.ownerPage = input.ownerPage;
+    task.record.status = 'queued';
+    task.record.retryCount = 0;
+    task.record.cacheHit = false;
+    task.record.maxRetries = input.maxRetries ?? task.record.maxRetries;
+    task.record.requestController = null;
+    task.execute = input.execute;
+    task.isCached = input.isCached ?? task.isCached;
+
+    this.queue.push(task);
+    this.sortQueue();
+    this.notifyAndPump();
+  }
+
+  private clearTaskRetryTimer(task: InternalTask): void {
+    if (task.retryTimerId !== null) {
+      clearTimeout(task.retryTimerId);
+      task.retryTimerId = null;
+    }
   }
 
   /** 将指定资源键列表原地提权到更高优先级 */
@@ -330,7 +394,7 @@ export class GlobePreloadScheduler {
     return count;
   }
 
-  /** 取消所有匹配条件的排队与在途任务 */
+  /** 取消所有匹配条件的排队、重试与在途任务 */
   cancelMatching(predicate: (record: PreloadTaskRecord) => boolean): void {
     this.cancelQueuedIf(predicate);
     this.abortInflightIf(predicate);
@@ -370,13 +434,17 @@ export class GlobePreloadScheduler {
     };
   }
 
-  /** 等待当前指定 ownerPage 与优先级上限（<= maxPriority）的任务全部结项（含超时保护） */
+  /**
+   * 等待当前指定 ownerPage 与优先级上限（<= maxPriority）的任务结项（含超时保护）
+   * - 严格区分 completed / failed / cancelled / pending
+   * - onProgress 仅报告真实成功完成数（completed），绝不将失败或取消计入成功
+   */
   waitForBucket(
     ownerPage: PreloadOwnerPage,
     maxPriority: PreloadPriority,
-    onProgress?: (done: number, total: number) => void,
+    onProgress?: (completed: number, total: number) => void,
     timeoutMs = 2800
-  ): Promise<{ done: number; total: number; timedOut: boolean }> {
+  ): Promise<WaitForBucketResult> {
     const tracked: PreloadTaskRecord[] = [];
     for (const task of this.tasksByKey.values()) {
       if (task.record.ownerPage === ownerPage && task.record.priority <= maxPriority) {
@@ -386,7 +454,44 @@ export class GlobePreloadScheduler {
     const total = tracked.length;
     if (total === 0) {
       onProgress?.(0, 0);
-      return Promise.resolve({ done: 0, total: 0, timedOut: false });
+      return Promise.resolve({
+        completed: 0,
+        failed: 0,
+        cancelled: 0,
+        pending: 0,
+        total: 0,
+        done: 0,
+        timedOut: false,
+        allSucceeded: true,
+      });
+    }
+
+    const snapshotCounts = (): Omit<WaitForBucketResult, 'timedOut'> => {
+      let completed = 0;
+      let failed = 0;
+      let cancelled = 0;
+      for (const rec of tracked) {
+        if (rec.status === 'completed') completed += 1;
+        else if (rec.status === 'failed') failed += 1;
+        else if (rec.status === 'cancelled') cancelled += 1;
+      }
+      const done = completed + failed + cancelled;
+      const pending = Math.max(0, total - done);
+      return {
+        completed,
+        failed,
+        cancelled,
+        pending,
+        total,
+        done,
+        allSucceeded: completed === total,
+      };
+    };
+
+    const initial = snapshotCounts();
+    onProgress?.(initial.completed, total);
+    if (initial.done >= total || this.destroyed) {
+      return Promise.resolve({ ...initial, timedOut: false });
     }
 
     return new Promise((resolve) => {
@@ -394,27 +499,18 @@ export class GlobePreloadScheduler {
       const start = Date.now();
       const timer = setInterval(() => {
         if (settled) return;
-        let done = 0;
-        for (const rec of tracked) {
-          if (
-            rec.status === 'completed' ||
-            rec.status === 'failed' ||
-            rec.status === 'cancelled'
-          ) {
-            done += 1;
-          }
-        }
-        onProgress?.(done, total);
-        if (done >= total || this.destroyed) {
+        const counts = snapshotCounts();
+        onProgress?.(counts.completed, total);
+        if (counts.done >= total || this.destroyed) {
           settled = true;
           clearInterval(timer);
-          resolve({ done, total, timedOut: false });
+          resolve({ ...counts, timedOut: false });
           return;
         }
         if (Date.now() - start >= timeoutMs) {
           settled = true;
           clearInterval(timer);
-          resolve({ done, total, timedOut: true });
+          resolve({ ...counts, timedOut: true });
         }
       }, 60);
     });
@@ -431,6 +527,9 @@ export class GlobePreloadScheduler {
     }
     this.cancelQueuedIf(() => true);
     this.abortInflightIf(() => true);
+    for (const task of this.tasksByKey.values()) {
+      this.clearTaskRetryTimer(task);
+    }
     this.tasksByKey.clear();
   }
 
@@ -468,6 +567,8 @@ export class GlobePreloadScheduler {
     for (let i = this.queue.length - 1; i >= 0; i -= 1) {
       const task = this.queue[i];
       if (predicate(task.record)) {
+        this.clearTaskRetryTimer(task);
+        task.generation += 1;
         task.record.status = 'cancelled';
         this.cancelledCount += 1;
         this.queue.splice(i, 1);
@@ -477,7 +578,12 @@ export class GlobePreloadScheduler {
 
   private abortInflightIf(predicate: (record: PreloadTaskRecord) => boolean): void {
     for (const task of this.tasksByKey.values()) {
-      if (task.record.status === 'loading' && predicate(task.record)) {
+      if (
+        (task.record.status === 'loading' || task.record.status === 'retrying') &&
+        predicate(task.record)
+      ) {
+        this.clearTaskRetryTimer(task);
+        task.generation += 1;
         task.record.status = 'cancelled';
         task.record.requestController?.abort();
         task.record.requestController = null;
@@ -531,6 +637,7 @@ export class GlobePreloadScheduler {
     const rec = task.record;
     const isCpu = rec.taskCategory === 'cpu';
     const controller = new AbortController();
+    const myGeneration = task.generation;
     rec.status = 'loading';
     rec.requestController = controller;
     rec.lastUsedAt = Date.now();
@@ -538,10 +645,38 @@ export class GlobePreloadScheduler {
     if (isCpu) this.activeCpu += 1;
     else this.activeNetwork += 1;
 
+    let slotReleased = false;
+    const releaseSlot = () => {
+      if (slotReleased) {
+        return;
+      }
+      slotReleased = true;
+      if (task.generation === myGeneration) {
+        rec.requestController = null;
+      }
+      if (isCpu) this.activeCpu = Math.max(0, this.activeCpu - 1);
+      else this.activeNetwork = Math.max(0, this.activeNetwork - 1);
+      this.notifyAndPump();
+    };
+    const onAbortRelease = () => {
+      releaseSlot();
+    };
+    controller.signal.addEventListener('abort', onAbortRelease, { once: true });
+
     Promise.resolve()
-      .then(() => task.execute(controller.signal))
+      .then(() => {
+        if (this.destroyed || controller.signal.aborted || task.generation !== myGeneration) {
+          throw new Error('Task superseded before start');
+        }
+        return task.execute(controller.signal);
+      })
       .then((result) => {
-        if (controller.signal.aborted || rec.status === 'cancelled') {
+        if (
+          this.destroyed ||
+          controller.signal.aborted ||
+          task.generation !== myGeneration ||
+          rec.status === 'cancelled'
+        ) {
           return;
         }
         rec.status = 'completed';
@@ -555,16 +690,28 @@ export class GlobePreloadScheduler {
         this.completedCount += 1;
       })
       .catch(() => {
-        if (this.destroyed || controller.signal.aborted || rec.status === 'cancelled') {
+        if (
+          this.destroyed ||
+          controller.signal.aborted ||
+          task.generation !== myGeneration ||
+          rec.status === 'cancelled'
+        ) {
           return;
         }
         // 非取消类错误按有限次数退避重试，绝不让失败任务永久阻塞
         if (rec.retryCount < rec.maxRetries) {
           rec.retryCount += 1;
           this.retriedCount += 1;
-          rec.status = 'queued';
-          setTimeout(() => {
-            if (!this.destroyed && rec.status === 'queued') {
+          rec.status = 'retrying';
+          this.clearTaskRetryTimer(task);
+          task.retryTimerId = setTimeout(() => {
+            task.retryTimerId = null;
+            if (
+              !this.destroyed &&
+              task.generation === myGeneration &&
+              rec.status === 'retrying'
+            ) {
+              rec.status = 'queued';
               this.queue.push(task);
               this.sortQueue();
               this.notifyAndPump();
@@ -576,10 +723,8 @@ export class GlobePreloadScheduler {
         this.failedCount += 1;
       })
       .finally(() => {
-        rec.requestController = null;
-        if (isCpu) this.activeCpu = Math.max(0, this.activeCpu - 1);
-        else this.activeNetwork = Math.max(0, this.activeNetwork - 1);
-        this.notifyAndPump();
+        controller.signal.removeEventListener('abort', onAbortRelease);
+        releaseSlot();
       });
   }
 }

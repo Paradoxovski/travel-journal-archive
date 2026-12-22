@@ -6,6 +6,7 @@ import styles from './GlobeCoverOverlay.module.css';
 
 export interface GlobeCoverOverlayProps {
   visible: boolean;
+  introActive?: boolean;
   isMobile?: boolean;
   trips: readonly TripWithStops[];
   locationCount: number;
@@ -102,6 +103,7 @@ function formatCursorCoords(lng: number, lat: number): string {
  */
 export function GlobeCoverOverlay({
   visible,
+  introActive = false,
   isMobile = false,
   trips,
   locationCount,
@@ -116,6 +118,7 @@ export function GlobeCoverOverlay({
     () => buildCoverWhispers(journalQuotes),
     [journalQuotes]
   );
+  const heroVisible = visible && !introActive;
   const [aboutOpen, setAboutOpen] = useState(false);
   const [poeticIndex, setPoeticIndex] = useState(0);
   const [poeticFading, setPoeticFading] = useState(false);
@@ -125,9 +128,9 @@ export function GlobeCoverOverlay({
     label: string;
   } | null>(null);
 
-  // 底部柔淡文字轮播：馆藏诗句与真实公开手记文字交替（6400ms 淡出 620ms 后切换）
+  // 底部柔淡文字轮播：馆藏诗句与真实公开手记文字交替（仅在标语进入可见阶段后启动，6400ms 淡出 620ms 后切换）
   useEffect(() => {
-    if (!visible || reducedMotion) {
+    if (!heroVisible || reducedMotion) {
       setPoeticFading(false);
       return;
     }
@@ -154,7 +157,7 @@ export function GlobeCoverOverlay({
         clearTimeout(swapTimer);
       }
     };
-  }, [visible, reducedMotion, whispers.length]);
+  }, [heroVisible, reducedMotion, whispers.length]);
 
   useEffect(() => {
     if (visible) {
@@ -218,7 +221,7 @@ export function GlobeCoverOverlay({
 
   return (
     <section
-      className={`${styles.overlay} ${visible ? '' : styles.overlayHidden}`}
+      className={`${styles.overlay} ${heroVisible ? styles.heroVisible : ''} ${visible ? '' : styles.overlayHidden}`}
       aria-label="旅行手账档案馆封面"
       aria-hidden={!visible}
       data-testid="globe-cover-overlay"
@@ -262,42 +265,52 @@ export function GlobeCoverOverlay({
         aria-hidden={!visible || introPending}
       >
         <h1 className={styles.headline}>
-          <span className={styles.headlineLead}>Wherever you are off to</span>
-          <span className={styles.headlineMain}>The world awaits you</span>
+          <span className={styles.revealMask}>
+            <span className={styles.headlineLead}>Wherever you are off to</span>
+          </span>
+          <span className={styles.revealMask}>
+            <span className={styles.headlineMain}>The world awaits you</span>
+          </span>
         </h1>
-        <p className={styles.coreDesc}>
-          每一段旅程都有它的经纬度与光影。旋转这颗实时卫星地球，展开每一处地点档案、相纸挂卡与旅行手记。
-        </p>
-        <div className={styles.poeticWrap} aria-live="polite">
-          <p
-            className={`${styles.poeticLine} ${
-              poeticFading ? styles.poeticFading : ''
-            }`}
-            data-testid="cover-whisper"
-            data-whisper-kind={whispers[poeticIndex % whispers.length]?.kind}
-          >
-            {whispers[poeticIndex % whispers.length]?.kind === 'journal' ? (
-              <>
-                <span className={styles.poeticQuote}>
-                  「{whispers[poeticIndex % whispers.length].text}」
-                </span>
-                {whispers[poeticIndex % whispers.length].sourceTitle ? (
-                  <span className={styles.poeticSource}>
-                    ——《{whispers[poeticIndex % whispers.length].sourceTitle}》
-                  </span>
-                ) : null}
-              </>
-            ) : (
-              whispers[poeticIndex % whispers.length]?.text
-            )}
+        <div className={styles.coreDescMask}>
+          <p className={styles.coreDesc}>
+            每一段旅程都有它的经纬度与光影。旋转这颗实时卫星地球，展开每一处地点档案、相纸挂卡与旅行手记。
           </p>
+        </div>
+        <div className={styles.poeticWrap} aria-live="polite">
+          <div className={styles.poeticReveal}>
+            <p
+              className={`${styles.poeticLine} ${
+                poeticFading ? styles.poeticFading : ''
+              }`}
+              data-testid="cover-whisper"
+              data-whisper-kind={whispers[poeticIndex % whispers.length]?.kind}
+            >
+              {whispers[poeticIndex % whispers.length]?.kind === 'journal' ? (
+                <>
+                  <span className={styles.poeticQuote}>
+                    「{whispers[poeticIndex % whispers.length].text}」
+                  </span>
+                  {whispers[poeticIndex % whispers.length].sourceTitle ? (
+                    <span className={styles.poeticSource}>
+                      ——《{whispers[poeticIndex % whispers.length].sourceTitle}》
+                    </span>
+                  ) : null}
+                </>
+              ) : (
+                whispers[poeticIndex % whispers.length]?.text
+              )}
+            </p>
+          </div>
         </div>
       </div>
 
       {/* 底部居中毛玻璃提示胶囊 */}
-      <div className={styles.bottomHint}>
-        <span className={styles.interactDot} aria-hidden="true" />
-        <span>在地球表面拖拽旋转 · 点击球面任意坐标进入手账</span>
+      <div className={styles.bottomHintMask}>
+        <div className={styles.bottomHint}>
+          <span className={styles.interactDot} aria-hidden="true" />
+          <span>在地球表面拖拽旋转 · 点击球面任意坐标进入手账</span>
+        </div>
       </div>
 
       {visible && cursorInfo ? (

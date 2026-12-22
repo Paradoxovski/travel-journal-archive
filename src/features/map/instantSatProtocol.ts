@@ -15,6 +15,32 @@ export const DEFAULT_CACHE_MAX_BYTES = 40 * 1024 * 1024; // 40 MiB
 /** 跨路由复用的会话缓存最长保留 10 分钟；命中仍按 LRU 刷新，过期瓦片自动回退网络 */
 export const DEFAULT_CACHE_TTL_MS = 10 * 60 * 1000;
 
+/** Z0–Z2 全球基础瓦片独立常驻保护集合上限（1+4+16 = 21 张，实测约 224 KiB，留足 2 MiB 安全上限） */
+export const BASE_PIN_MAX_ZOOM = 2;
+export const BASE_PIN_MAX_ENTRIES = 21;
+export const BASE_PIN_MAX_BYTES = 2 * 1024 * 1024; // 2 MiB
+
+/** 集中管理的单次请求超时与有限退避重试参数 */
+export interface TileTimeoutConfig {
+  baseZoomMax: number;
+  baseTimeoutMs: number;
+  detailTimeoutMs: number;
+  slowNetworkDetailTimeoutMs: number;
+  baseMaxRetries: number;
+  detailMaxRetries: number;
+  retryDelaysMs: readonly number[];
+}
+
+export const DEFAULT_TILE_TIMEOUT_CONFIG: TileTimeoutConfig = {
+  baseZoomMax: BASE_PIN_MAX_ZOOM,
+  baseTimeoutMs: 4500,
+  detailTimeoutMs: 6000,
+  slowNetworkDetailTimeoutMs: 8000,
+  baseMaxRetries: 2,
+  detailMaxRetries: 1,
+  retryDelaysMs: [300, 800],
+};
+
 /**
  * 合规 Z0–Z2 静态低层级底图默认开关：
  * 当前仓库尚未交付经许可核实的 public/tiles/z0-z2/{z}/{x}/{y}.webp，
@@ -30,17 +56,23 @@ export interface TileCoord {
 }
 
 export interface InstantSatProtocolOptions {
-  /** 最大缓存条目数上限（默认 320） */
+  /** 普通 LRU 最大缓存条目数上限（默认 320，不含 Z0–Z2 独立保护集合） */
   maxEntries?: number;
-  /** 最大缓存总字节数上限（默认 40 MiB） */
+  /** 普通 LRU 最大缓存总字节数上限（默认 40 MiB，不含 Z0–Z2 独立保护集合） */
   maxBytes?: number;
+  /** Z0–Z2 独立保护集合字节上限（默认 2 MiB） */
+  basePinMaxBytes?: number;
+  /** 超时与重试配置覆盖（用于测试或按网络条件调优） */
+  timeoutConfig?: Partial<TileTimeoutConfig>;
+  /** 显式弱网标记（未传时按 navigator.connection 自动检测） */
+  isSlowNetwork?: boolean;
   /** 经许可核实后的 Z0–Z2 本地静态目录前缀（如 '/tiles/z0-z2'），null 表示暂不探测本地目录 */
   localZ0Z2BasePath?: string | null;
   /** 可注入的 fetch 实现（用于单元测试与自定义网络层） */
   fetchImpl?: typeof fetch;
-  /** 可注入的协议注册函数（默认使用 maplibre-gl@5.16.0 addProtocol） */
+  /** 可注入的协议注册函数（默认使用 maplibre-gl addProtocol） */
   addProtocolImpl?: (customProtocol: string, loadFn: AddProtocolAction) => void;
-  /** 可注入的协议注销函数（默认使用 maplibre-gl@5.16.0 removeProtocol） */
+  /** 可注入的协议注销函数（默认使用 maplibre-gl removeProtocol） */
   removeProtocolImpl?: (customProtocol: string) => void;
   /** 会话级内存缓存有效期（默认 10 分钟，避免跨路由长期保留陈旧瓦片） */
   cacheTtlMs?: number;
@@ -51,6 +83,10 @@ export interface InstantSatProtocolOptions {
 export interface InstantSatCacheStats {
   entryCount: number;
   totalBytes: number;
+  lruEntryCount: number;
+  lruBytes: number;
+  pinnedEntryCount: number;
+  pinnedBytes: number;
   maxEntries: number;
   maxBytes: number;
   inflightCount: number;
@@ -61,6 +97,7 @@ export interface InstantSatCacheStats {
   succeededRequests: number;
   failedRequests: number;
   cancelledRequests: number;
+  timedOutRequests: number;
   retriedRequests: number;
   avgLatencyMs: number;
   p50LatencyMs: number;
@@ -81,7 +118,7 @@ export interface ReleaseInstantSatOptions {
 export interface FetchInstantSatOptions {
   /** urgent = MapLibre 当前视口正常请求；preload = 后台预热请求 */
   priority?: 'urgent' | 'preload';
-  /** 非取消瞬时错误的最大重试次数（默认 urgent=1, preload=1） */
+  /** 非取消瞬时错误的最大重试次数（默认 Z0–Z2=2, Z3+=1） */
   maxRetries?: number;
 }
 
@@ -93,6 +130,12 @@ interface WaiterEntry {
 
 interface InflightEntry {
   upstreamController: AbortController;
+  activeAttemptController: AbortController | null;
+  activeAttemptReject: ((reason: Error) => void) | null;
+  activeTimeoutId: ReturnType<typeof setTimeout> | null;
+  retryTimerId: ReturnType<typeof setTimeout> | null;
+  attemptSeq: number;
+  settled: boolean;
   waiters: Set<WaiterEntry>;
 }
 
@@ -106,6 +149,41 @@ export function createAbortError(message = 'Tile request aborted'): Error {
   const error = new Error(message);
   error.name = 'AbortError';
   return error;
+}
+
+/** 构造标准 TimeoutError，与主动取消 AbortError 明确区分 */
+export function createTimeoutError(message = 'Tile request timed out'): Error {
+  if (typeof DOMException !== 'undefined') {
+    return new DOMException(message, 'TimeoutError');
+  }
+  const error = new Error(message);
+  error.name = 'TimeoutError';
+  return error;
+}
+
+export function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError';
+}
+
+export function isTimeoutError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'TimeoutError';
+}
+
+/** 仅对适合重试的 HTTP 状态码进行有限重试（排除 400/401/403/404 等永久错误） */
+export function isRetryableHttpStatus(status: number): boolean {
+  return status === 408 || status === 429 || (status >= 500 && status <= 599);
+}
+
+class HttpTileError extends Error {
+  readonly status: number;
+  readonly retryable: boolean;
+
+  constructor(status: number, key: string) {
+    super(`Satellite tile fetch failed (${status}) for ${key}`);
+    this.name = 'HttpTileError';
+    this.status = status;
+    this.retryable = isRetryableHttpStatus(status);
+  }
 }
 
 /** 校验并解析 instant-sat://{z}/{x}/{y}（标准 XYZ 坐标系） */
@@ -139,6 +217,26 @@ export function formatTileKey(coord: TileCoord): string {
   return `${coord.z}/${coord.x}/${coord.y}`;
 }
 
+/** 判断坐标是否属于经验证的全球 Z0–Z2 基础瓦片（唯一 1+4+16 = 21 张） */
+export function isBasePinCoord(coord: TileCoord): boolean {
+  if (
+    !Number.isInteger(coord.z) ||
+    coord.z < 0 ||
+    coord.z > BASE_PIN_MAX_ZOOM
+  ) {
+    return false;
+  }
+  const maxIndex = 1 << coord.z;
+  return (
+    Number.isInteger(coord.x) &&
+    coord.x >= 0 &&
+    coord.x < maxIndex &&
+    Number.isInteger(coord.y) &&
+    coord.y >= 0 &&
+    coord.y < maxIndex
+  );
+}
+
 /** 生成经许可核实后的 Z0–Z2 静态底图 URL（标准 XYZ：{z}/{x}/{y}.webp） */
 export function buildLocalZ0Z2Url(basePath: string, coord: TileCoord): string {
   const normalizedBase = basePath.replace(/\/+$/, '');
@@ -157,17 +255,46 @@ export function buildEsriSatelliteUrl(coord: TileCoord, attempt = 0): string {
   return `https://${host}/ArcGIS/rest/services/World_Imagery/MapServer/tile/${coord.z}/${coord.y}/${coord.x}`;
 }
 
+function detectSlowNetworkRuntime(): boolean {
+  if (typeof navigator === 'undefined') {
+    return false;
+  }
+  const conn = (
+    navigator as Navigator & {
+      connection?: {
+        saveData?: boolean;
+        effectiveType?: string;
+        downlink?: number;
+      };
+    }
+  ).connection;
+  if (!conn) return false;
+  if (conn.saveData) return true;
+  if (
+    conn.effectiveType === 'slow-2g' ||
+    conn.effectiveType === '2g' ||
+    conn.effectiveType === '3g'
+  ) {
+    return true;
+  }
+  return typeof conn.downlink === 'number' && conn.downlink > 0 && conn.downlink < 1.2;
+}
+
 /**
  * instant-sat:// 协议与瓦片缓存核心管理器
  * - 单次注册守卫 + 引用计数（兼容 React StrictMode 双挂载与 Vite HMR dispose）
- * - 条目数 + 总字节数双上限 FIFO 内存缓存
- * - 多等待者共享在途请求与 AbortController 独立取消隔离
+ * - Z0–Z2 全球基础瓦片独立常驻保护集合（basePinCache，严格去重且不与普通 LRU 重复存储）
+ * - Z3+ 条目数 + 总字节数双上限 LRU 内存缓存
+ * - 多等待者共享在途请求、独立单次 attempt 超时保护、有限退避重试与取消隔离
  */
 export class InstantSatProtocolManager {
   private readonly maxEntries: number;
   private readonly maxBytes: number;
   private readonly cacheTtlMs: number;
   private readonly nowImpl: () => number;
+  private readonly basePinMaxBytes: number;
+  private readonly timeoutConfig: TileTimeoutConfig;
+  private readonly explicitSlowNetwork: boolean | undefined;
   private localZ0Z2BasePath: string | null;
   private readonly fetchImpl: typeof fetch;
   private readonly addProtocolImpl: (
@@ -176,11 +303,16 @@ export class InstantSatProtocolManager {
   ) => void;
   private readonly removeProtocolImpl: (customProtocol: string) => void;
 
+  /** 独立保护集合：仅保存经过验证的 Z0–Z2 全球基础瓦片（最多 21 张） */
+  private readonly basePinCache = new Map<string, ArrayBuffer>();
+  private basePinBytes = 0;
+
+  /** 普通 LRU 缓存：保存 Z3+ 瓦片 */
   private readonly cache = new Map<string, ArrayBuffer>();
   private readonly cacheTimestamps = new Map<string, number>();
+  private totalBytes = 0;
   private readonly inflight = new Map<string, InflightEntry>();
   private protectedKeys = new Set<string>();
-  private totalBytes = 0;
   private cacheHits = 0;
   private cacheMisses = 0;
   private evictions = 0;
@@ -188,6 +320,7 @@ export class InstantSatProtocolManager {
   private succeededRequests = 0;
   private failedRequests = 0;
   private cancelledRequests = 0;
+  private timedOutRequests = 0;
   private retriedRequests = 0;
   private latencySamples: number[] = [];
   private registered = false;
@@ -196,11 +329,15 @@ export class InstantSatProtocolManager {
   constructor(options: InstantSatProtocolOptions = {}) {
     const maxEntries = options.maxEntries ?? DEFAULT_CACHE_MAX_ENTRIES;
     const maxBytes = options.maxBytes ?? DEFAULT_CACHE_MAX_BYTES;
+    const basePinMaxBytes = options.basePinMaxBytes ?? BASE_PIN_MAX_BYTES;
     if (!Number.isFinite(maxEntries) || maxEntries < 1) {
       throw new Error(`Invalid maxEntries: ${maxEntries}`);
     }
     if (!Number.isFinite(maxBytes) || maxBytes < 1) {
       throw new Error(`Invalid maxBytes: ${maxBytes}`);
+    }
+    if (!Number.isFinite(basePinMaxBytes) || basePinMaxBytes < 1) {
+      throw new Error(`Invalid basePinMaxBytes: ${basePinMaxBytes}`);
     }
 
     this.maxEntries = Math.floor(maxEntries);
@@ -212,6 +349,15 @@ export class InstantSatProtocolManager {
         ? options.cacheTtlMs
         : DEFAULT_CACHE_TTL_MS;
     this.nowImpl = options.nowImpl ?? (() => Date.now());
+    this.basePinMaxBytes = Math.floor(basePinMaxBytes);
+    this.timeoutConfig = {
+      ...DEFAULT_TILE_TIMEOUT_CONFIG,
+      ...options.timeoutConfig,
+      retryDelaysMs:
+        options.timeoutConfig?.retryDelaysMs ??
+        DEFAULT_TILE_TIMEOUT_CONFIG.retryDelaysMs,
+    };
+    this.explicitSlowNetwork = options.isSlowNetwork;
     this.localZ0Z2BasePath = options.localZ0Z2BasePath ?? DEFAULT_LOCAL_Z0_Z2_BASE_PATH;
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.addProtocolImpl = options.addProtocolImpl ?? addProtocol;
@@ -285,6 +431,7 @@ export class InstantSatProtocolManager {
     this.abortAllInflight();
     this.protectedKeys.clear();
     this.clearCache();
+    this.protectedKeys.clear();
     return wasRegistered;
   }
 
@@ -293,6 +440,8 @@ export class InstantSatProtocolManager {
   }
 
   clearCache(): void {
+    this.basePinCache.clear();
+    this.basePinBytes = 0;
     this.cache.clear();
     this.cacheTimestamps.clear();
     this.totalBytes = 0;
@@ -303,9 +452,19 @@ export class InstantSatProtocolManager {
     this.protectedKeys = new Set(keys);
   }
 
-  /** 判断指定瓦片是否已命中内存缓存 */
+  /** 判断指定瓦片是否真实存在于内存缓存（覆盖独立 Z0–Z2 保护集合与普通 LRU） */
   hasCached(coord: TileCoord): boolean {
-    return Boolean(this.getFreshCached(formatTileKey(coord)));
+    return this.hasCachedTile(formatTileKey(coord));
+  }
+
+  /** 按标准 XYZ 缓存键（如 "2/1/1"）检查缓存是否真实存在且字节有效 */
+  hasCachedTile(key: string): boolean {
+    const pinned = this.basePinCache.get(key);
+    if (pinned && pinned.byteLength > 0) {
+      return true;
+    }
+    const cached = this.getFreshCached(key);
+    return Boolean(cached && cached.byteLength > 0);
   }
 
   private deleteCachedEntry(key: string): void {
@@ -338,6 +497,22 @@ export class InstantSatProtocolManager {
         this.deleteCachedEntry(key);
       }
     }
+  }
+
+  private getDefaultTimeoutMs(coord: TileCoord): number {
+    if (coord.z <= this.timeoutConfig.baseZoomMax) {
+      return this.timeoutConfig.baseTimeoutMs;
+    }
+    const slow = this.explicitSlowNetwork ?? detectSlowNetworkRuntime();
+    return slow
+      ? this.timeoutConfig.slowNetworkDetailTimeoutMs
+      : this.timeoutConfig.detailTimeoutMs;
+  }
+
+  private getDefaultMaxRetries(coord: TileCoord): number {
+    return coord.z <= this.timeoutConfig.baseZoomMax
+      ? this.timeoutConfig.baseMaxRetries
+      : this.timeoutConfig.detailMaxRetries;
   }
 
   private recordLatency(ms: number): void {
@@ -373,8 +548,12 @@ export class InstantSatProtocolManager {
           )
         : 0;
     return {
-      entryCount: this.cache.size,
-      totalBytes: this.totalBytes,
+      entryCount: this.basePinCache.size + this.cache.size,
+      totalBytes: this.basePinBytes + this.totalBytes,
+      lruEntryCount: this.cache.size,
+      lruBytes: this.totalBytes,
+      pinnedEntryCount: this.basePinCache.size,
+      pinnedBytes: this.basePinBytes,
       maxEntries: this.maxEntries,
       maxBytes: this.maxBytes,
       inflightCount: this.inflight.size,
@@ -385,6 +564,7 @@ export class InstantSatProtocolManager {
       succeededRequests: this.succeededRequests,
       failedRequests: this.failedRequests,
       cancelledRequests: this.cancelledRequests,
+      timedOutRequests: this.timedOutRequests,
       retriedRequests: this.retriedRequests,
       avgLatencyMs,
       p50LatencyMs: this.computePercentile(0.5),
@@ -415,8 +595,15 @@ export class InstantSatProtocolManager {
       return Promise.reject(createAbortError());
     }
 
+    // 优先命中独立 Z0–Z2 保护集合（不参与 LRU 淘汰）
+    const pinned = this.basePinCache.get(key);
+    if (pinned && pinned.byteLength > 0) {
+      this.cacheHits += 1;
+      return Promise.resolve(pinned.slice(0));
+    }
+
     const cached = this.getFreshCached(key);
-    if (cached) {
+    if (cached && cached.byteLength > 0) {
       this.cacheHits += 1;
       // 刷新 LRU 位置，保护当前视口高频瓦片不被过早淘汰
       this.cache.delete(key);
@@ -426,15 +613,11 @@ export class InstantSatProtocolManager {
 
     this.cacheMisses += 1;
 
-    const isCompactDevice =
-      typeof window !== 'undefined' && window.innerWidth <= 768;
-    const defaultMaxRetries = isCompactDevice ? 2 : 2;
-
     let entry = this.inflight.get(key);
-    if (entry) {
+    if (entry && !entry.settled) {
       this.dedupedRequests += 1;
     } else {
-      const maxRetries = options?.maxRetries ?? defaultMaxRetries;
+      const maxRetries = options?.maxRetries ?? this.getDefaultMaxRetries(coord);
       entry = this.createInflightEntry(key, coord, maxRetries);
     }
 
@@ -457,12 +640,12 @@ export class InstantSatProtocolManager {
           reject(createAbortError());
 
           // 关键隔离：仅当所有等待者均已取消且为 Z4+ 高层级细节瓦片时才中止底层 HTTP；
-          // 对于 Z0–Z3 全球及大洲核心底图（体积小、拖动往返复用率极高），允许完成入缓存以彻底杜绝黑块死循环
+          // 对于 Z0–Z3 全球及大洲核心底图，允许完成入缓存以彻底杜绝黑块死循环
           if (activeEntry.waiters.size === 0 && coord.z >= 4) {
             if (this.inflight.get(key) === activeEntry) {
               this.inflight.delete(key);
             }
-            activeEntry.upstreamController.abort();
+            this.cancelEntryResources(activeEntry);
           }
         };
 
@@ -478,7 +661,6 @@ export class InstantSatProtocolManager {
 
   /**
    * 温和预热启动瓦片：Z0–Z2 全球 21 张低层级底图 + 封面/探索中心额外 Z3/Z4 核心瓦片
-   * 复用共享内存缓存与去重队列，并发 6 并逐张回调进度，彻底消除进入后的黑洞与等待
    */
   async warmStartupTiles(
     extraCoords: readonly TileCoord[] = [],
@@ -500,7 +682,7 @@ export class InstantSatProtocolManager {
       allCoords.push(coord);
     };
 
-    for (let z = 0; z <= 2; z += 1) {
+    for (let z = 0; z <= BASE_PIN_MAX_ZOOM; z += 1) {
       const n = 1 << z;
       for (let x = 0; x < n; x += 1) {
         for (let y = 0; y < n; y += 1) {
@@ -564,69 +746,233 @@ export class InstantSatProtocolManager {
     abortController: AbortController
   ) => {
     const coord = parseInstantSatUrl(requestParameters.url);
-    const isCompact =
-      typeof window !== 'undefined' && window.innerWidth <= 768;
     const data = await this.fetchTile(coord, abortController?.signal, {
       priority: 'urgent',
-      maxRetries: isCompact ? 2 : 2,
     });
     return { data };
   };
 
+  private clearEntryTimers(entry: InflightEntry): void {
+    if (entry.activeTimeoutId !== null) {
+      clearTimeout(entry.activeTimeoutId);
+      entry.activeTimeoutId = null;
+    }
+    if (entry.retryTimerId !== null) {
+      clearTimeout(entry.retryTimerId);
+      entry.retryTimerId = null;
+    }
+  }
+
+  private cancelEntryResources(entry: InflightEntry, reason?: Error): void {
+    if (entry.settled) return;
+    const abortError = reason ?? createAbortError();
+    entry.settled = true;
+    this.clearEntryTimers(entry);
+    const rejectActiveAttempt = entry.activeAttemptReject;
+    entry.activeAttemptReject = null;
+    entry.upstreamController.abort(abortError);
+    entry.activeAttemptController?.abort(abortError);
+    entry.activeAttemptController = null;
+    // 主动终止当前 Promise.race，防止底层 fetch 忽略 AbortSignal 时内部 attempt 永久挂起
+    rejectActiveAttempt?.(abortError);
+  }
+
+  private waitForRetryDelay(entry: InflightEntry, delayMs: number): Promise<void> {
+    if (entry.upstreamController.signal.aborted || entry.settled) {
+      return Promise.reject(createAbortError());
+    }
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        if (entry.retryTimerId !== null) {
+          clearTimeout(entry.retryTimerId);
+          entry.retryTimerId = null;
+        }
+        reject(createAbortError());
+      };
+      entry.upstreamController.signal.addEventListener('abort', onAbort, {
+        once: true,
+      });
+      entry.retryTimerId = setTimeout(() => {
+        entry.retryTimerId = null;
+        entry.upstreamController.signal.removeEventListener('abort', onAbort);
+        if (entry.upstreamController.signal.aborted || entry.settled) {
+          reject(createAbortError());
+          return;
+        }
+        resolve();
+      }, delayMs);
+    });
+  }
+
   private createInflightEntry(
     key: string,
     coord: TileCoord,
-    maxRetries = 1
+    maxRetries: number
   ): InflightEntry {
     const upstreamController = new AbortController();
     const entry: InflightEntry = {
       upstreamController,
+      activeAttemptController: null,
+      activeAttemptReject: null,
+      activeTimeoutId: null,
+      retryTimerId: null,
+      attemptSeq: 0,
+      settled: false,
       waiters: new Set<WaiterEntry>(),
     };
     this.inflight.set(key, entry);
     const startedAt =
       typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const timeoutMs = this.getDefaultTimeoutMs(coord);
+    const delays = this.timeoutConfig.retryDelaysMs;
 
     const attemptLoad = async (attempt: number): Promise<ArrayBuffer> => {
-      try {
-        return await this.loadTileFromSource(coord, upstreamController.signal, attempt);
-      } catch (err) {
-        const isAbort =
-          upstreamController.signal.aborted ||
-          (err instanceof Error && err.name === 'AbortError');
-        if (isAbort || attempt >= maxRetries) {
-          throw err;
+      if (entry.settled || upstreamController.signal.aborted) {
+        throw createAbortError();
+      }
+
+      entry.attemptSeq += 1;
+      const myAttemptId = entry.attemptSeq;
+      const attemptController = new AbortController();
+      entry.activeAttemptController = attemptController;
+      let attemptTimedOut = false;
+      let attemptTerminated = false;
+
+      let rejectControl: ((err: Error) => void) | null = null;
+      const controlPromise = new Promise<never>((_, reject) => {
+        rejectControl = reject;
+      });
+
+      const terminateAttempt = (err: Error) => {
+        if (attemptTerminated || myAttemptId !== entry.attemptSeq) {
+          return;
         }
-        this.retriedRequests += 1;
-        await new Promise<void>((resolve) =>
-          setTimeout(resolve, attempt === 0 ? 260 : 650)
+        attemptTerminated = true;
+        if (entry.activeAttemptReject === terminateAttempt) {
+          entry.activeAttemptReject = null;
+        }
+        const rejectFn = rejectControl;
+        rejectControl = null;
+        rejectFn?.(err);
+      };
+      entry.activeAttemptReject = terminateAttempt;
+
+      const onUpstreamAbort = () => {
+        const abortErr = createAbortError();
+        attemptController.abort(abortErr);
+        terminateAttempt(abortErr);
+      };
+      upstreamController.signal.addEventListener('abort', onUpstreamAbort, {
+        once: true,
+      });
+
+      const timeoutId = setTimeout(() => {
+        if (entry.settled || myAttemptId !== entry.attemptSeq || attemptTerminated) {
+          return;
+        }
+        attemptTimedOut = true;
+        this.timedOutRequests += 1;
+        const timeoutErr = createTimeoutError(
+          `Satellite tile request timed out (${timeoutMs}ms) for ${key}`
         );
+        attemptController.abort(timeoutErr);
+        terminateAttempt(timeoutErr);
+      }, timeoutMs);
+      entry.activeTimeoutId = timeoutId;
+
+      const cleanupAttempt = () => {
+        if (entry.activeTimeoutId === timeoutId) {
+          clearTimeout(timeoutId);
+          entry.activeTimeoutId = null;
+        }
+        rejectControl = null;
+        if (entry.activeAttemptReject === terminateAttempt) {
+          entry.activeAttemptReject = null;
+        }
+        upstreamController.signal.removeEventListener('abort', onUpstreamAbort);
+        if (entry.activeAttemptController === attemptController) {
+          entry.activeAttemptController = null;
+        }
+      };
+
+      try {
+        const loadPromise = this.loadTileFromSource(
+          coord,
+          attemptController.signal,
+          attempt
+        );
+        // 防止底层 fetch 忽略或延迟响应 AbortSignal，确保超时与取消均可立即打断 Promise.race
+        loadPromise.catch(() => {});
+        const buffer = await Promise.race([loadPromise, controlPromise]);
+        cleanupAttempt();
+
+        if (
+          entry.settled ||
+          myAttemptId !== entry.attemptSeq ||
+          attemptTimedOut ||
+          attemptTerminated ||
+          this.inflight.get(key) !== entry
+        ) {
+          throw createAbortError('Stale tile attempt ignored');
+        }
         if (upstreamController.signal.aborted) {
           throw createAbortError();
         }
+        return buffer;
+      } catch (err) {
+        cleanupAttempt();
+
+        if (
+          entry.settled ||
+          myAttemptId !== entry.attemptSeq ||
+          this.inflight.get(key) !== entry
+        ) {
+          throw createAbortError('Stale tile attempt ignored');
+        }
+        if (upstreamController.signal.aborted) {
+          throw createAbortError();
+        }
+
+        const effectiveErr = attemptTimedOut
+          ? createTimeoutError(
+              `Satellite tile request timed out (${timeoutMs}ms) for ${key}`
+            )
+          : err;
+
+        const isNonRetryableHttp =
+          effectiveErr instanceof HttpTileError && !effectiveErr.retryable;
+        const isExplicitAbort = !attemptTimedOut && isAbortError(effectiveErr);
+
+        if (isExplicitAbort || isNonRetryableHttp || attempt >= maxRetries) {
+          throw effectiveErr;
+        }
+
+        this.retriedRequests += 1;
+        const delayMs = delays[Math.min(attempt, delays.length - 1)] ?? 300;
+        await this.waitForRetryDelay(entry, delayMs);
         return attemptLoad(attempt + 1);
       }
     };
 
     attemptLoad(0)
       .then((buffer) => {
-        if (this.inflight.get(key) === entry) {
-          this.inflight.delete(key);
-        }
-
-        // 若为正常取消且所有等待者已撤出（Z3+），丢弃结果不入缓存；
-        // Z0–Z2 核心全球基础底图即便中途被单次取消，仍完成写入缓存供下次旋转秒开
-        if (upstreamController.signal.aborted) {
+        if (
+          entry.settled ||
+          this.inflight.get(key) !== entry ||
+          upstreamController.signal.aborted
+        ) {
           return;
         }
+        entry.settled = true;
+        entry.activeAttemptReject = null;
+        this.clearEntryTimers(entry);
+        this.inflight.delete(key);
+
         const endedAt =
           typeof performance !== 'undefined' ? performance.now() : Date.now();
         this.recordLatency(endedAt - startedAt);
         this.succeededRequests += 1;
-        this.writeCache(key, buffer.slice(0));
-        if (entry.waiters.size === 0) {
-          return;
-        }
+        this.writeCache(key, buffer.slice(0), coord);
 
         const waiters = Array.from(entry.waiters);
         entry.waiters.clear();
@@ -636,6 +982,11 @@ export class InstantSatProtocolManager {
         }
       })
       .catch((error: unknown) => {
+        if (entry.settled) {
+          return;
+        }
+        entry.settled = true;
+        this.clearEntryTimers(entry);
         if (this.inflight.get(key) === entry) {
           this.inflight.delete(key);
         }
@@ -660,8 +1011,12 @@ export class InstantSatProtocolManager {
     signal: AbortSignal,
     attempt = 0
   ): Promise<ArrayBuffer> {
+    if (signal.aborted) {
+      throw isTimeoutError(signal.reason) ? signal.reason : createAbortError();
+    }
+
     // 若已启用经许可核实的 Z0–Z2 静态底图目录，优先按标准 XYZ 读取 {z}/{x}/{y}.webp
-    if (coord.z <= 2 && this.localZ0Z2BasePath) {
+    if (coord.z <= BASE_PIN_MAX_ZOOM && this.localZ0Z2BasePath) {
       const localUrl = buildLocalZ0Z2Url(this.localZ0Z2BasePath, coord);
       try {
         const localRes = await this.fetchImpl(localUrl, { signal });
@@ -673,14 +1028,14 @@ export class InstantSatProtocolManager {
         }
       } catch (error) {
         if (signal.aborted) {
-          throw createAbortError();
+          throw isTimeoutError(signal.reason) ? signal.reason : createAbortError();
         }
         // 本地静态瓦片读取失败时继续平滑回退到在线 Esri 瓦片
         void error;
       }
 
       if (signal.aborted) {
-        throw createAbortError();
+        throw isTimeoutError(signal.reason) ? signal.reason : createAbortError();
       }
     }
 
@@ -688,9 +1043,7 @@ export class InstantSatProtocolManager {
     const remoteUrl = buildEsriSatelliteUrl(coord, attempt);
     const response = await this.fetchImpl(remoteUrl, { signal });
     if (!response.ok) {
-      throw new Error(
-        `Satellite tile fetch failed (${response.status}) for ${formatTileKey(coord)}`
-      );
+      throw new HttpTileError(response.status, formatTileKey(coord));
     }
 
     const buffer = await response.arrayBuffer();
@@ -700,16 +1053,45 @@ export class InstantSatProtocolManager {
     return buffer;
   }
 
-  private writeCache(key: string, buffer: ArrayBuffer): void {
+  private writeCache(key: string, buffer: ArrayBuffer, coord: TileCoord): void {
     const byteLength = buffer.byteLength;
-    if (byteLength <= 0 || byteLength > this.maxBytes) {
+    if (byteLength <= 0) {
+      return;
+    }
+
+    // 经验证的 Z0–Z2 基础瓦片只能进入独立保护集合：超限时保留旧有效数据且绝不回退到普通 LRU
+    if (isBasePinCoord(coord)) {
+      const existingLru = this.cache.get(key);
+      if (existingLru) {
+        this.totalBytes = Math.max(0, this.totalBytes - existingLru.byteLength);
+        this.cache.delete(key);
+      }
+
+      const existingPin = this.basePinCache.get(key);
+      const nextPinnedBytes =
+        this.basePinBytes - (existingPin?.byteLength ?? 0) + byteLength;
+      if (
+        (existingPin || this.basePinCache.size < BASE_PIN_MAX_ENTRIES) &&
+        nextPinnedBytes <= this.basePinMaxBytes
+      ) {
+        if (existingPin) {
+          this.basePinBytes = Math.max(0, this.basePinBytes - existingPin.byteLength);
+          this.basePinCache.delete(key);
+        }
+        this.basePinCache.set(key, buffer);
+        this.basePinBytes += byteLength;
+      }
+      return;
+    }
+
+    if (byteLength > this.maxBytes) {
       return;
     }
     this.pruneExpiredCache();
 
     const existing = this.cache.get(key);
     if (existing) {
-      this.totalBytes -= existing.byteLength;
+      this.totalBytes = Math.max(0, this.totalBytes - existing.byteLength);
       this.cache.delete(key);
     }
 
@@ -736,7 +1118,7 @@ export class InstantSatProtocolManager {
       this.cache.delete(victimKey);
       this.cacheTimestamps.delete(victimKey);
       if (oldestBuffer) {
-        this.totalBytes -= oldestBuffer.byteLength;
+        this.totalBytes = Math.max(0, this.totalBytes - oldestBuffer.byteLength);
       }
       this.evictions += 1;
     }
@@ -748,7 +1130,7 @@ export class InstantSatProtocolManager {
     const abortError = createAbortError('instant-sat protocol unregistered');
 
     for (const entry of entries) {
-      entry.upstreamController.abort();
+      this.cancelEntryResources(entry, abortError);
       const waiters = Array.from(entry.waiters);
       entry.waiters.clear();
       for (const waiter of waiters) {
@@ -811,6 +1193,10 @@ export function fetchInstantSatTile(
 
 export function isInstantSatTileCached(coord: TileCoord): boolean {
   return defaultInstantSatManager.hasCached(coord);
+}
+
+export function hasInstantSatCachedTile(key: string): boolean {
+  return defaultInstantSatManager.hasCachedTile(key);
 }
 
 export function setInstantSatProtectedKeys(keys: Iterable<string>): void {

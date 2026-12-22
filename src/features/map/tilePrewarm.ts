@@ -138,6 +138,117 @@ export function collectPrewarmTiles(
   return result;
 }
 
+export interface CoverInterleavedPreloadPlan {
+  /** P0：B1（Z0–Z1 基础底图 + 封面正面 Z2）与 D-Tier0/D-Tier1（封面核心 Z3）交错排列 */
+  interleavedP0: TileCoord[];
+  /** B1：Z0–Z1（5 张）+ 封面正面 Z2 */
+  baseFrontB1: TileCoord[];
+  /** D-Tier0：封面核心中心 Z3（最优先高清） */
+  coreCenterDTier0: TileCoord[];
+  /** D-Tier1：封面核心外环 Z3 + 探索视角核心 Z3 */
+  coreRingDTier1: TileCoord[];
+  /** B2：除封面正面 Z2 外的其余全球 Z2 瓦片（降级为 P1，绝不占满 P0 并发槽位阻塞 D-Tier0） */
+  baseRemainingB2: TileCoord[];
+  /** D-Tier2：封面细节 Z4（P2，封面就绪后后台补齐） */
+  detailDTier2: TileCoord[];
+}
+
+/**
+ * 构建 B1 与 D-Tier0/D-Tier1 交错入队计划（解决弱网并发=2 / 移动并发=4 / 桌面并发=6 时的队列阻塞）
+ * - Z0(1) + Z1(4) 共 5 张基础兜底瓦片优先，且与 D-Tier0 封面最核心 Z3 交错排入 P0
+ * - 封面正面 Z2（B1-Z2）与 D-Tier0/D-Tier1 交替入队，确保 D-Tier0 不会被大量前序 B1-Z2 长时间阻塞
+ * - 其余全球 Z2（B2）剥离至 P1，绝不占用 P0 并发槽位
+ */
+export function buildInterleavedCoverPreloadPlan(
+  coverCenterLng: number,
+  coverCenterLat: number,
+  exploreCenterLng: number,
+  exploreCenterLat: number,
+  isMobile: boolean,
+  isSlowNetwork: boolean
+): CoverInterleavedPreloadPlan {
+  void isMobile;
+  const baseZ0Z1 = collectGlobalLowZoomTiles(1); // 5 张：Z0(1) + Z1(4)
+  const frontZ2 = collectPrewarmTiles(coverCenterLng, coverCenterLat, {
+    zooms: [2],
+    radius: 1,
+    minZoom: 0,
+    maxTiles: 6,
+  });
+  const frontZ2Set = new Set(frontZ2.map((c) => formatTileKey(c)));
+  const allZ2 = collectGlobalLowZoomTiles(2).filter((c) => c.z === 2);
+  const baseRemainingB2 = allZ2.filter((c) => !frontZ2Set.has(formatTileKey(c)));
+
+  const coverCoreZ3 = collectPrewarmTiles(coverCenterLng, coverCenterLat, {
+    zooms: [3],
+    radius: isSlowNetwork ? 1 : 2,
+    minZoom: 0,
+    maxTiles: isSlowNetwork ? 9 : 16,
+  });
+  const coreCenterDTier0 = coverCoreZ3.slice(0, 4);
+  const coverCoreRest = coverCoreZ3.slice(4);
+
+  const exploreCoreZ3 = collectPrewarmTiles(exploreCenterLng, exploreCenterLat, {
+    zooms: [3],
+    radius: 1,
+    minZoom: 0,
+    maxTiles: isSlowNetwork ? 4 : 9,
+  });
+
+  const seenCore = new Set(coreCenterDTier0.map((c) => formatTileKey(c)));
+  const coreRingDTier1: TileCoord[] = [];
+  for (const coord of [...coverCoreRest, ...exploreCoreZ3]) {
+    const k = formatTileKey(coord);
+    if (!seenCore.has(k)) {
+      seenCore.add(k);
+      coreRingDTier1.push(coord);
+    }
+  }
+
+  const detailDTier2 = collectPrewarmTiles(coverCenterLng, coverCenterLat, {
+    zooms: [4],
+    radius: 1,
+    minZoom: 0,
+    maxTiles: isSlowNetwork ? 4 : 6,
+  });
+
+  const interleavedP0: TileCoord[] = [];
+  const seenP0 = new Set<string>();
+  const pushUnique = (c: TileCoord | undefined) => {
+    if (!c) return;
+    const k = formatTileKey(c);
+    if (!seenP0.has(k)) {
+      seenP0.add(k);
+      interleavedP0.push(c);
+    }
+  };
+
+  const b1Primary = [...baseZ0Z1];
+  const d0Queue = [...coreCenterDTier0];
+  const maxRound1 = Math.max(b1Primary.length, d0Queue.length);
+  for (let i = 0; i < maxRound1; i += 1) {
+    pushUnique(b1Primary[i]);
+    pushUnique(d0Queue[i]);
+  }
+
+  const b1Secondary = [...frontZ2];
+  const d1Queue = [...coreRingDTier1];
+  const maxRound2 = Math.max(b1Secondary.length, d1Queue.length);
+  for (let i = 0; i < maxRound2; i += 1) {
+    pushUnique(d1Queue[i]);
+    pushUnique(b1Secondary[i]);
+  }
+
+  return {
+    interleavedP0,
+    baseFrontB1: [...baseZ0Z1, ...frontZ2],
+    coreCenterDTier0,
+    coreRingDTier1,
+    baseRemainingB2,
+    detailDTier2,
+  };
+}
+
 /**
  * 计算封面地球首屏可见圆盘及边缘附近的优先瓦片（按距离中心由近到远排序）
  * - 先保证低一级回退影像（Z2 封面周边），再准备当前封面核心视角（Z3 / Z4）

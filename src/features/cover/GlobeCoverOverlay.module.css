@@ -55,6 +55,11 @@
   justify-content: space-between;
   padding: 26px 44px 0;
   pointer-events: auto;
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+  transition:
+    opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .brand {
@@ -122,6 +127,13 @@
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Helvetica Neue', sans-serif;
 }
 
+.revealMask {
+  display: block;
+  overflow: hidden;
+  padding: 4px 6px;
+  margin: -4px -6px;
+}
+
 .headlineLead {
   display: block;
   font-size: clamp(20px, 2.25vw, 32px);
@@ -129,6 +141,11 @@
   line-height: 1.24;
   letter-spacing: -0.015em;
   color: rgba(245, 245, 247, 0.72);
+  opacity: 0;
+  transform: translate3d(0, 108%, 0);
+  transition:
+    opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .headlineMain {
@@ -142,16 +159,31 @@
   background-clip: text;
   color: transparent;
   text-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  transform: translate3d(0, 108%, 0);
+  transition:
+    opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.coreDescMask {
+  margin: clamp(16px, 2.2vh, 24px) 0 0;
+  max-width: 560px;
+  overflow: hidden;
 }
 
 .coreDesc {
-  margin: clamp(16px, 2.2vh, 24px) 0 0;
-  max-width: 560px;
+  margin: 0;
   color: rgba(245, 245, 247, 0.76);
   font-size: clamp(13px, 1.05vw, 15px);
   font-weight: 400;
   line-height: 1.72;
   letter-spacing: 0.02em;
+  opacity: 0;
+  transform: translate3d(0, 108%, 0);
+  transition:
+    opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* 封面主标语不是静态贴上去：开场预加载退场后由轻入深、依次上浮显影。 */
@@ -195,6 +227,17 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
+  padding-bottom: 4px;
+  margin-bottom: -4px;
+}
+
+.poeticReveal {
+  opacity: 0;
+  transform: translate3d(0, 108%, 0);
+  transition:
+    opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .poeticLine {
@@ -230,12 +273,19 @@
 }
 
 /* 封面底部居中毛玻璃提示胶囊 */
-.bottomHint {
+.bottomHintMask {
   position: absolute;
   left: 50%;
   bottom: 22px;
   z-index: 10;
   transform: translateX(-50%);
+  overflow: hidden;
+  padding: 2px;
+  margin-bottom: -2px;
+  pointer-events: none;
+}
+
+.bottomHint {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -251,6 +301,60 @@
   white-space: nowrap;
   pointer-events: none;
   user-select: none;
+  opacity: 0;
+  transform: translate3d(0, 108%, 0);
+  transition:
+    opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 方案 B：地平线遮罩浮现（1 倍速，与开场黑幕淡出自然叠化） */
+.heroVisible .headlineLead {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity 640ms cubic-bezier(0.16, 1, 0.3, 1) 0ms,
+    transform 940ms cubic-bezier(0.16, 1, 0.3, 1) 0ms;
+}
+
+.heroVisible .headlineMain {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity 700ms cubic-bezier(0.16, 1, 0.3, 1) 100ms,
+    transform 1020ms cubic-bezier(0.16, 1, 0.3, 1) 100ms;
+}
+
+.heroVisible .coreDesc {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity 640ms cubic-bezier(0.16, 1, 0.3, 1) 240ms,
+    transform 860ms cubic-bezier(0.16, 1, 0.3, 1) 240ms;
+}
+
+.heroVisible .nav {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity 640ms cubic-bezier(0.16, 1, 0.3, 1) 280ms,
+    transform 760ms cubic-bezier(0.16, 1, 0.3, 1) 280ms;
+}
+
+.heroVisible .poeticReveal {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity 560ms cubic-bezier(0.16, 1, 0.3, 1) 380ms,
+    transform 740ms cubic-bezier(0.16, 1, 0.3, 1) 380ms;
+}
+
+.heroVisible .bottomHint {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity 580ms cubic-bezier(0.16, 1, 0.3, 1) 520ms,
+    transform 760ms cubic-bezier(0.16, 1, 0.3, 1) 520ms;
 }
 
 .interactDot {
@@ -429,8 +533,11 @@
     letter-spacing: -0.025em;
   }
 
-  .coreDesc {
+  .coreDescMask {
     margin-top: 14px;
+  }
+
+  .coreDesc {
     font-size: 12.5px;
     line-height: 1.65;
   }
@@ -439,8 +546,11 @@
     font-size: 11.5px;
   }
 
-  .bottomHint {
+  .bottomHintMask {
     bottom: max(54px, calc(46px + env(safe-area-inset-bottom)));
+  }
+
+  .bottomHint {
     font-size: 10.5px;
     padding: 5px 12px;
   }
@@ -454,15 +564,30 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .interactDot {
-    animation: none;
-    opacity: 0.9;
-  }
-
+  .overlay,
+  .nav,
+  .headlineLead,
+  .headlineMain,
+  .coreDesc,
+  .poeticReveal,
+  .bottomHint,
   .poeticLine {
     transition: none;
   }
 
+  .nav,
+  .headlineLead,
+  .headlineMain,
+  .coreDesc,
+  .poeticReveal,
+  .bottomHint {
+    transform: none;
+  }
+
+  .interactDot {
+    animation: none;
+    opacity: 0.9;
+  }
   .coverHeroEnter .headlineLead,
   .coverHeroEnter .headlineMain,
   .coverHeroEnter .coreDesc,

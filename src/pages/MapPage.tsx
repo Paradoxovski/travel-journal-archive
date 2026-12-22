@@ -82,6 +82,7 @@ export function MapPage() {
     !mountFallbackLocationRef.current &&
     !useBrowsingStore.getState().hasEnteredArchive;
 
+  const [introActive, setIntroActive] = useState(shouldStartWithIntro);
   const [status, setStatus] = useState<MapLifecycleStatus>('initializing');
   const [dataLoaded, setDataLoaded] = useState(false);
   const [introOverlayPending, setIntroOverlayPending] = useState(shouldStartWithIntro);
@@ -368,7 +369,12 @@ export function MapPage() {
     setPreloadState(info);
   }, []);
 
+  const handleIntroFadingStart = useCallback(() => {
+    setIntroActive(false);
+  }, []);
+
   const handleIntroFinished = useCallback(() => {
+    setIntroActive(false);
     mapRef.current?.setIntroActive(false);
     setIntroOverlayPending(false);
   }, []);
@@ -685,14 +691,17 @@ export function MapPage() {
         preloadProgress={preloadState.progress}
         preloadStage={preloadState.stage}
         preloadReady={preloadState.ready}
+        preloadTerminalReason={preloadState.terminalReason}
         dataReady={dataLoaded}
         isMobile={isMobile}
         coordHints={introCoordHints}
+        onFadingStart={handleIntroFadingStart}
         onFinished={handleIntroFinished}
       />
 
       <GlobeCoverOverlay
         visible={isCoverVisible}
+        introActive={introActive}
         isMobile={isMobile}
         trips={trips}
         locationCount={allLocations.length}

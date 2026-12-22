@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
+import type { CoverReadinessTerminalReason } from '../../types/map';
 import styles from './IntroPreloader.module.css';
 
 export interface IntroPreloaderProps {
@@ -11,12 +12,16 @@ export interface IntroPreloaderProps {
   preloadStage: string;
   /** 地图核心瓦片、云层与首帧是否已预渲染完成 */
   preloadReady: boolean;
+  /** 封面就绪终态原因（只读诊断透传，不改变既有 5800ms / 280ms / 1020ms 时序） */
+  preloadTerminalReason?: CoverReadinessTerminalReason;
   /** 公开档案馆业务数据是否已就绪 */
   dataReady: boolean;
   /** 是否为移动端窄屏（用于精准匹配首页封面地球地平线弧度） */
   isMobile?: boolean;
   /** 动态轮播的经纬度足迹提示（优先取真实地点坐标） */
   coordHints?: readonly string[];
+  /** 黑幕正式开始淡出时触发一次（用于与封面标语入场叠化） */
+  onFadingStart?: () => void;
   onFinished?: () => void;
 }
 
@@ -42,9 +47,11 @@ export function IntroPreloader({
   preloadProgress,
   preloadStage,
   preloadReady,
+  preloadTerminalReason: _preloadTerminalReason,
   dataReady,
   isMobile = false,
   coordHints,
+  onFadingStart,
   onFinished,
 }: IntroPreloaderProps) {
   const reducedMotion = useReducedMotion();
@@ -53,6 +60,7 @@ export function IntroPreloader({
   const [sweeping, setSweeping] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const [tickerIndex, setTickerIndex] = useState(0);
+  const fadingNotifiedRef = useRef(false);
 
   const hints =
     coordHints && coordHints.length > 0 ? coordHints : DEFAULT_COORD_HINTS;
@@ -90,6 +98,10 @@ export function IntroPreloader({
       return;
     }
     if (reducedMotion) {
+      if (!fadingNotifiedRef.current) {
+        fadingNotifiedRef.current = true;
+        onFadingStart?.();
+      }
       setRemoved(true);
       onFinished?.();
       return;
@@ -98,6 +110,10 @@ export function IntroPreloader({
     setSweeping(true);
     const fadeTimer = setTimeout(() => {
       setFading(true);
+      if (!fadingNotifiedRef.current) {
+        fadingNotifiedRef.current = true;
+        onFadingStart?.();
+      }
     }, 280);
     const removeTimer = setTimeout(() => {
       setRemoved(true);
@@ -108,7 +124,7 @@ export function IntroPreloader({
       clearTimeout(fadeTimer);
       clearTimeout(removeTimer);
     };
-  }, [enabled, removed, readyToDismiss, reducedMotion, onFinished]);
+  }, [enabled, removed, readyToDismiss, reducedMotion, onFadingStart, onFinished]);
 
   if (removed) {
     return null;
