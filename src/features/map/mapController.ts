@@ -97,6 +97,8 @@ const MAX_PIXEL_RATIO_DESKTOP = 1.75;
 const MAX_PIXEL_RATIO_MOBILE = 1.5;
 /** 地球慢速自转角速度（度/秒）按远近缩放分级调整 */
 const AUTO_ROTATE_MAX_ZOOM = 4.5;
+const AUTO_ROTATE_RESUME_DELAY_MS = 1100;
+const AUTO_ROTATE_RESUME_RETRY_MS = 180;
 const CAMERA_ZOOM_EPSILON = 1e-4;
 const CAMERA_ANGLE_EPSILON = 1e-3;
 
@@ -162,6 +164,8 @@ export class MapController {
   private resizeRafId: number | null = null;
   private collisionRafId: number | null = null;
   private spinRafId: number | null = null;
+  private autoRotateResumeTimerId: number | null = null;
+  private autoRotateResumeAt = 0;
   private lastSpinTimestamp = 0;
   private isCameraAnimating = false;
   private isProgrammaticSpinJump = false;
@@ -374,7 +378,10 @@ export class MapController {
     map.on('dragstart', this.handleUserInteraction);
     map.on('mousedown', this.handlePointerDown);
     map.on('touchstart', this.handleUserInteraction);
-    map.on('wheel', this.handleUserInteraction);
+    map.on('dragend', this.handleUserInteractionEnd);
+    map.on('mouseup', this.handleUserInteractionEnd);
+    map.on('touchend', this.handleUserInteractionEnd);
+    map.on('wheel', this.handleWheelInteraction);
 
     this.canvasEl.addEventListener('webglcontextlost', this.handleContextLost, false);
     this.canvasEl.addEventListener('webglcontextrestored', this.handleContextRestored, false);
@@ -851,6 +858,10 @@ export class MapController {
     if (this.map?.isZooming()) {
       this.scheduleCollisionLayout();
     }
+    // 只在用户视角运动期间续期；程序自转 jumpTo 不会把自己的恢复计时器不断推后。
+    if (this.isCoverMode && !this.isProgrammaticSpinJump) {
+      this.scheduleAutoRotateResume();
+    }
   };
 
   private readonly handleMapMoveEnd = (): void => {
@@ -1200,6 +1211,19 @@ export class MapController {
     }
   };
 
+  private readonly handleWheelInteraction = (): void => {
+    this.handleUserInteraction();
+    if (this.isCoverMode) {
+      this.scheduleAutoRotateResume();
+    }
+  };
+
+  private readonly handleUserInteractionEnd = (): void => {
+    if (this.isCoverMode) {
+      this.scheduleAutoRotateResume();
+    }
+  };
+
   private readonly handleReducedMotionChange = (event: MediaQueryListEvent): void => {
     if (this.destroyed) {
       return;
@@ -1320,11 +1344,69 @@ export class MapController {
     }
   }
 
+  private scheduleAutoRotateResume(delay = AUTO_ROTATE_RESUME_DELAY_MS): void {
+    if (
+      this.destroyed ||
+      !this.map ||
+      !this.isCoverMode ||
+      !this.isAutoRotateEnabled ||
+      this.reducedMotion ||
+      this.projection !== 'globe' ||
+      this.introActive ||
+      this.isCameraAnimating ||
+      this.spinRafId !== null
+    ) {
+      return;
+    }
+    // 移动期间只续期，不反复创建/销毁定时器；已排定的检查会在截止时间之后重新定时。
+    this.autoRotateResumeAt = performance.now() + delay;
+    if (this.autoRotateResumeTimerId === null) {
+      this.autoRotateResumeTimerId = window.setTimeout(
+        this.tryResumeAutoRotate,
+        delay
+      );
+    }
+  }
+
+  private readonly tryResumeAutoRotate = (): void => {
+    this.autoRotateResumeTimerId = null;
+    if (
+      this.destroyed ||
+      !this.map ||
+      !this.isCoverMode ||
+      !this.isAutoRotateEnabled ||
+      this.reducedMotion ||
+      this.projection !== 'globe' ||
+      this.introActive ||
+      this.isCameraAnimating
+    ) {
+      return;
+    }
+    const remainingMs = this.autoRotateResumeAt - performance.now();
+    if (remainingMs > 20) {
+      this.autoRotateResumeTimerId = window.setTimeout(
+        this.tryResumeAutoRotate,
+        Math.ceil(remainingMs)
+      );
+      return;
+    }
+    if (this.map.isMoving()) {
+      this.scheduleAutoRotateResume(AUTO_ROTATE_RESUME_RETRY_MS);
+      return;
+    }
+    this.syncAutoRotateLoop();
+  };
+
   private stopAutoRotateLoop(): void {
     if (this.spinRafId !== null) {
       window.cancelAnimationFrame(this.spinRafId);
       this.spinRafId = null;
     }
+    if (this.autoRotateResumeTimerId !== null) {
+      window.clearTimeout(this.autoRotateResumeTimerId);
+      this.autoRotateResumeTimerId = null;
+    }
+    this.autoRotateResumeAt = 0;
   }
 
   private clearCameraAnimationListener(): void {
@@ -2085,7 +2167,10 @@ export class MapController {
       this.map.off('dragstart', this.handleUserInteraction);
       this.map.off('mousedown', this.handlePointerDown);
       this.map.off('touchstart', this.handleUserInteraction);
-      this.map.off('wheel', this.handleUserInteraction);
+      this.map.off('dragend', this.handleUserInteractionEnd);
+      this.map.off('mouseup', this.handleUserInteractionEnd);
+      this.map.off('touchend', this.handleUserInteractionEnd);
+      this.map.off('wheel', this.handleWheelInteraction);
       this.map.remove();
       this.map = null;
     }
