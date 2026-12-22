@@ -256,9 +256,10 @@ export function GlobeCoverOverlay({
       <div
         className={`${styles.coverHero} ${
           visible && !introPending ? styles.coverHeroEnter : ''
-        }`}
+        } ${visible && introPending ? styles.coverHeroPending : ''}`}
         data-testid="cover-hero"
         data-entrance={visible && !introPending ? 'active' : 'idle'}
+        aria-hidden={!visible || introPending}
       >
         <h1 className={styles.headline}>
           <span className={styles.headlineLead}>Wherever you are off to</span>

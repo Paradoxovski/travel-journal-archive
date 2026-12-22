@@ -107,6 +107,12 @@
   user-select: none;
 }
 
+/* 首屏开场预加载仍覆盖时，标语必须尚未存在；不能先露出静态版再等它退场后重播。 */
+.coverHeroPending {
+  opacity: 0;
+  visibility: hidden;
+}
+
 .headline {
   margin: 0;
   display: flex;
