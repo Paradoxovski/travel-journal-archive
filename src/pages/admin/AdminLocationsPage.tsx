@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import styles from '../../features/admin/admin.module.css';
+import { groupAdminLocationsByRegion } from '../../features/admin/adminGroupings';
 import { LocationMiniPickerMap } from '../../features/map/LocationMiniPickerMap';
 import { MediaPickerModal } from '../../features/media/MediaPickerModal';
 import type { LocationRow } from '../../lib/db/database.types';
@@ -103,6 +104,11 @@ export function AdminLocationsPage() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  const locationRegionGroups = useMemo(
+    () => groupAdminLocationsByRegion(locations),
+    [locations]
+  );
 
   const resetForm = () => {
     setEditingId(null);
@@ -449,45 +455,64 @@ export function AdminLocationsPage() {
 
         <section className={styles.panel}>
           <h2 className={styles.panelTitle}>地点列表（{locations.length}）</h2>
+          <p className={styles.adminGroupHint}>
+            按国家 · 地区分组；同组内保持原有地点顺序。
+          </p>
           {loading ? (
             <div className={styles.emptyText}>正在加载…</div>
           ) : locations.length === 0 ? (
             <div className={styles.emptyText}>暂无地点，请在左侧创建。</div>
           ) : (
-            <div className={styles.itemList}>
-              {locations.map((loc) => (
-                <div key={loc.id} className={styles.itemCard}>
-                  <div className={styles.itemMain}>
-                    <div className={styles.itemTitle}>
-                      {loc.name}
-                      {loc.stamp_code ? (
-                        <span className={`${styles.badge} ${styles.badgeDraft}`}>
-                          {loc.stamp_code}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className={styles.itemMeta}>
-                      {[loc.country, loc.region].filter(Boolean).join(' · ')} · slug: {loc.slug} · (
-                      {loc.lng}, {loc.lat})
-                    </div>
+            <div className={styles.adminGroupList}>
+              {locationRegionGroups.map((group) => (
+                <section
+                  key={group.key}
+                  className={styles.adminGroup}
+                  aria-label={`${group.label}，${group.locations.length} 个地点`}
+                >
+                  <div className={styles.adminGroupHeader}>
+                    <h3 className={styles.adminGroupTitle}>{group.label}</h3>
+                    <span className={styles.adminGroupCount}>
+                      {group.locations.length} 处
+                    </span>
                   </div>
-                  <div className={styles.btnRow}>
-                    <button
-                      type="button"
-                      className={`${styles.btn} ${styles.btnSmall}`}
-                      onClick={() => handleEdit(loc)}
-                    >
-                      编辑
-                    </button>
-                    <button
-                      type="button"
-                      className={`${styles.btnDanger} ${styles.btnSmall}`}
-                      onClick={() => setPendingDelete(loc)}
-                    >
-                      删除
-                    </button>
+                  <div className={styles.itemList}>
+                    {group.locations.map((loc) => (
+                      <div key={loc.id} className={styles.itemCard}>
+                        <div className={styles.itemMain}>
+                          <div className={styles.itemTitle}>
+                            {loc.name}
+                            {loc.stamp_code ? (
+                              <span className={`${styles.badge} ${styles.badgeDraft}`}>
+                                {loc.stamp_code}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className={styles.itemMeta}>
+                            {[loc.country, loc.region].filter(Boolean).join(' · ')} ·
+                            slug: {loc.slug} · ({loc.lng}, {loc.lat})
+                          </div>
+                        </div>
+                        <div className={styles.btnRow}>
+                          <button
+                            type="button"
+                            className={`${styles.btn} ${styles.btnSmall}`}
+                            onClick={() => handleEdit(loc)}
+                          >
+                            编辑
+                          </button>
+                          <button
+                            type="button"
+                            className={`${styles.btnDanger} ${styles.btnSmall}`}
+                            onClick={() => setPendingDelete(loc)}
+                          >
+                            删除
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                </div>
+                </section>
               ))}
             </div>
           )}

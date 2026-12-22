@@ -6,6 +6,8 @@ export interface ProjectedMarkerCandidate {
   y: number;
   isFarside: boolean;
   isSelected: boolean;
+  /** 球面景深缩放（近大远小 1–0.6）；缺省 1，避让盒随视觉尺寸同步缩放。 */
+  scale?: number;
 }
 
 export interface MarkerLayoutAdjustment {
@@ -15,29 +17,74 @@ export interface MarkerLayoutAdjustment {
   occluded: boolean;
 }
 
-/** 挂卡本体尺寸（对应 118px 宽白边相纸卡，以底部锚点为基准向上偏移） */
-const CARD_WIDTH = 118;
-const CARD_HEIGHT = 128;
-const CARD_BOTTOM_GAP = 16;
-const CARD_MAX_ROTATION_DEG = 7;
-const CARD_MAX_ROTATION_RAD = (CARD_MAX_ROTATION_DEG * Math.PI) / 180;
-/** 旋转后的挂卡 AABB 仍不越过碰撞间距，保证扇形边缘不会因旋转重新互相压住 */
-const CARD_BOUND_HALF_WIDTH =
-  Math.ceil((CARD_WIDTH * Math.cos(CARD_MAX_ROTATION_RAD) + CARD_HEIGHT * Math.sin(CARD_MAX_ROTATION_RAD)) / 2) + 1;
-const CARD_BOUND_HEIGHT =
-  Math.ceil(CARD_WIDTH * Math.sin(CARD_MAX_ROTATION_RAD) + CARD_HEIGHT * Math.cos(CARD_MAX_ROTATION_RAD)) + 2;
+interface MarkerCardMetrics {
+  boundHalfWidth: number;
+  boundHeight: number;
+  bottomGap: number;
+  allowedOverlapArea: number;
+  placementStepX: number;
+  placementStepY: number;
+  maxRotationDeg: number;
+}
 
-/** 细粒度候选位移步距（约为卡片完整占位宽度的 1/4 与高度的 1/3），允许克制的部分交叠换取更贴近锚点的排布 */
-const PLACEMENT_STEP_X = Math.ceil(CARD_BOUND_HALF_WIDTH / 2);
-const PLACEMENT_STEP_Y = Math.ceil(CARD_BOUND_HEIGHT / 3);
-/** 用户接受轻微遮挡，但每张封面照片的累计重叠面积不应超过其占位面积约 30% */
-const CARD_BOUND_AREA = CARD_BOUND_HALF_WIDTH * 2 * CARD_BOUND_HEIGHT;
-const ALLOWED_OVERLAP_AREA = CARD_BOUND_AREA * 0.3;
+const CARD_MAX_ROTATION_DEG = 7;
+
+/**
+ * 由相纸卡本体尺寸派生旋转包围盒与候选位移步距。
+ * COMPACT 对应 markers.css 的 @media (max-width: 768px) 尺寸；两边改动需同步。
+ */
+function createMarkerCardMetrics(
+  width: number,
+  height: number,
+  bottomGap: number
+): MarkerCardMetrics {
+  const maxRotationRad = (CARD_MAX_ROTATION_DEG * Math.PI) / 180;
+  // 旋转后的挂卡 AABB 仍不越过碰撞间距，保证扇形边缘不会因旋转重新互相压住
+  const boundHalfWidth =
+    Math.ceil(
+      (width * Math.cos(maxRotationRad) + height * Math.sin(maxRotationRad)) / 2
+    ) + 1;
+  const boundHeight =
+    Math.ceil(width * Math.sin(maxRotationRad) + height * Math.cos(maxRotationRad)) + 2;
+  const boundArea = boundHalfWidth * 2 * boundHeight;
+  return {
+    boundHalfWidth,
+    boundHeight,
+    bottomGap,
+    allowedOverlapArea: boundArea * 0.3,
+    // 约为卡片完整占位宽度的 1/4 与高度的 1/3，允许克制的部分交叠换取更贴近锚点的排布
+    placementStepX: Math.ceil(boundHalfWidth / 2),
+    placementStepY: Math.ceil(boundHeight / 3),
+    maxRotationDeg: CARD_MAX_ROTATION_DEG,
+  };
+}
+
+const STANDARD_CARD_METRICS = createMarkerCardMetrics(118, 128, 16);
+const COMPACT_CARD_METRICS = createMarkerCardMetrics(92, 100, 12);
 const EXCESS_OVERLAP_PENALTY = 1.5;
 const ALLOWED_OVERLAP_TIEBREAK = 0.003;
 const OBSTACLE_OVERLAP_PENALTY = 4;
 const OFFSCREEN_AREA_PENALTY = 40;
 const OFFSCREEN_DISTANCE_PENALTY = 25;
+
+function scaleMarkerCardMetrics(
+  metrics: MarkerCardMetrics,
+  scale: number | undefined
+): MarkerCardMetrics {
+  const safeScale =
+    typeof scale === 'number' && Number.isFinite(scale)
+      ? Math.max(0.1, Math.min(1, scale))
+      : 1;
+  if (safeScale === 1) {
+    return metrics;
+  }
+  return {
+    ...metrics,
+    boundHalfWidth: metrics.boundHalfWidth * safeScale,
+    boundHeight: metrics.boundHeight * safeScale,
+    allowedOverlapArea: metrics.allowedOverlapArea * safeScale * safeScale,
+  };
+}
 
 interface OffsetCandidate {
   x: number;
@@ -113,14 +160,15 @@ function outsideDistance(
  */
 function buildOffsetCandidates(
   markerCount: number,
-  viewportWidth: number | undefined
+  viewportWidth: number | undefined,
+  cardMetrics: MarkerCardMetrics
 ): OffsetCandidate[] {
   const cols = Math.min(
     48,
     Math.max(
       16,
       Math.ceil(Math.sqrt(Math.max(1, markerCount))) * 2 + 2,
-      viewportWidth ? Math.ceil(viewportWidth / PLACEMENT_STEP_X) + 4 : 0
+      viewportWidth ? Math.ceil(viewportWidth / cardMetrics.placementStepX) + 4 : 0
     )
   );
   const rows = Math.min(
@@ -131,8 +179,8 @@ function buildOffsetCandidates(
   for (let row = -rows; row <= rows; row += 1) {
     for (let col = -cols; col <= cols; col += 1) {
       candidates.push({
-        x: col * PLACEMENT_STEP_X,
-        y: row * PLACEMENT_STEP_Y,
+        x: col * cardMetrics.placementStepX,
+        y: row * cardMetrics.placementStepY,
       });
     }
   }
@@ -153,21 +201,26 @@ function cardBoxAt(
   candidate: ProjectedMarkerCandidate,
   offsetX: number,
   offsetY: number,
-  viewportOffset: { left: number; top: number }
+  viewportOffset: { left: number; top: number },
+  cardMetrics: MarkerCardMetrics
 ): ScreenObstacleRect {
   const centerX = viewportOffset.left + candidate.x + offsetX;
-  const bottomY = viewportOffset.top + candidate.y - CARD_BOTTOM_GAP + offsetY;
+  const bottomY = viewportOffset.top + candidate.y - cardMetrics.bottomGap + offsetY;
   return {
-    left: centerX - CARD_BOUND_HALF_WIDTH,
-    right: centerX + CARD_BOUND_HALF_WIDTH,
-    top: bottomY - CARD_BOUND_HEIGHT,
+    left: centerX - cardMetrics.boundHalfWidth,
+    right: centerX + cardMetrics.boundHalfWidth,
+    top: bottomY - cardMetrics.boundHeight,
     bottom: bottomY,
   };
 }
 
-function rotationForOffset(offsetX: number): number {
-  const degrees = (offsetX / (CARD_BOUND_HALF_WIDTH * 2)) * CARD_MAX_ROTATION_DEG;
-  return Math.max(-CARD_MAX_ROTATION_DEG, Math.min(CARD_MAX_ROTATION_DEG, Number(degrees.toFixed(1))));
+function rotationForOffset(offsetX: number, cardMetrics: MarkerCardMetrics): number {
+  const degrees =
+    (offsetX / (cardMetrics.boundHalfWidth * 2)) * cardMetrics.maxRotationDeg;
+  return Math.max(
+    -cardMetrics.maxRotationDeg,
+    Math.min(cardMetrics.maxRotationDeg, Number(degrees.toFixed(1)))
+  );
 }
 
 /**
@@ -188,12 +241,15 @@ export function computeMarkerCollisionLayout(
     viewportOffset?: { left: number; top: number };
     viewportWidth?: number;
     viewportHeight?: number;
+    /** 手机窄屏：使用 92px 紧凑相纸卡及其包围盒，与 markers.css 的移动端媒体查询同步 */
+    compact?: boolean;
   }
 ): Map<string, MarkerLayoutAdjustment> {
   const result = new Map<string, MarkerLayoutAdjustment>();
   const offsetLeft = options.viewportOffset?.left ?? 0;
   const offsetTop = options.viewportOffset?.top ?? 0;
   const viewportOffset = { left: offsetLeft, top: offsetTop };
+  const baseCardMetrics = options.compact ? COMPACT_CARD_METRICS : STANDARD_CARD_METRICS;
   if (!options.showPhotos) {
     for (const cur of candidates) {
       const screenX = offsetLeft + cur.x;
@@ -220,18 +276,28 @@ export function computeMarkerCollisionLayout(
   {
     const placedBoxes: ScreenObstacleRect[] = [];
     const placedCoveredAreas: number[] = [];
+    const placedAllowedAreas: number[] = [];
     const offsetCandidates = buildOffsetCandidates(
       candidates.length,
-      options.viewportWidth
+      options.viewportWidth,
+      baseCardMetrics
     );
 
     for (const cur of placementOrder) {
+      // 近大远小之后，远景挂卡的占位盒与允许交叠面积同步缩小；候选位移网格沿用平台基准档。
+      const cardMetrics = scaleMarkerCardMetrics(baseCardMetrics, cur.scale);
       let best = offsetCandidates[0] ?? { x: 0, y: 0 };
-      let bestBox = cardBoxAt(cur, best.x, best.y, viewportOffset);
+      let bestBox = cardBoxAt(cur, best.x, best.y, viewportOffset, cardMetrics);
       let bestScore = Number.POSITIVE_INFINITY;
 
       for (const candidateOffset of offsetCandidates) {
-        const box = cardBoxAt(cur, candidateOffset.x, candidateOffset.y, viewportOffset);
+        const box = cardBoxAt(
+          cur,
+          candidateOffset.x,
+          candidateOffset.y,
+          viewportOffset,
+          cardMetrics
+        );
         let newCardOverlapArea = 0;
         let excessOverlapArea = 0;
         for (let i = 0; i < placedBoxes.length; i += 1) {
@@ -241,16 +307,17 @@ export function computeMarkerCollisionLayout(
           }
           newCardOverlapArea += area;
           const previousCovered = placedCoveredAreas[i];
-          const excessBefore = Math.max(0, previousCovered - ALLOWED_OVERLAP_AREA);
+          const allowedOverlap = placedAllowedAreas[i];
+          const excessBefore = Math.max(0, previousCovered - allowedOverlap);
           const excessAfter = Math.max(
             0,
-            previousCovered + area - ALLOWED_OVERLAP_AREA
+            previousCovered + area - allowedOverlap
           );
           excessOverlapArea += excessAfter - excessBefore;
         }
         excessOverlapArea += Math.max(
           0,
-          newCardOverlapArea - ALLOWED_OVERLAP_AREA
+          newCardOverlapArea - cardMetrics.allowedOverlapArea
         );
         const offscreenArea = outsideArea(
           box,
@@ -292,12 +359,13 @@ export function computeMarkerCollisionLayout(
       }
       placedBoxes.push(bestBox);
       placedCoveredAreas.push(totalNewCardOverlap);
+      placedAllowedAreas.push(cardMetrics.allowedOverlapArea);
       const occluded =
         !cur.isSelected && obstacles.some((obs) => rectsIntersect(bestBox, obs));
       result.set(cur.id, {
         fanX: best.x,
         fanY: best.y,
-        fanRot: rotationForOffset(best.x),
+        fanRot: rotationForOffset(best.x, cardMetrics),
         occluded,
       });
     }

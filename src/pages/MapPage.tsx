@@ -22,6 +22,7 @@ import {
 import type {
   LocationMapCard,
   PublicGalleryPhoto,
+  PublicJournalQuote,
   PublicJournalSearchItem,
   PublicJournalSummary,
   TripWithStops,
@@ -83,6 +84,7 @@ export function MapPage() {
 
   const [status, setStatus] = useState<MapLifecycleStatus>('initializing');
   const [dataLoaded, setDataLoaded] = useState(false);
+  const [introOverlayPending, setIntroOverlayPending] = useState(shouldStartWithIntro);
   const [preloadState, setPreloadState] = useState<MapPreloadProgress>({
     progress: shouldStartWithIntro ? 8 : 100,
     stage: '正在初始化 WebGL 3D 卫星引擎…',
@@ -97,6 +99,7 @@ export function MapPage() {
   const [galleryPhotos, setGalleryPhotos] = useState<PublicGalleryPhoto[]>([]);
   const [allLocations, setAllLocations] = useState<LocationMapCard[]>([]);
   const [allJournals, setAllJournals] = useState<PublicJournalSearchItem[]>([]);
+  const [journalQuotes, setJournalQuotes] = useState<PublicJournalQuote[]>([]);
   const [trips, setTrips] = useState<TripWithStops[]>([]);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [terrainAvailable, setTerrainAvailable] = useState(false);
@@ -161,18 +164,24 @@ export function MapPage() {
       archiveRepository.listLocationMapCards(null),
       archiveRepository.listPublishedTripsWithStops(),
       archiveRepository.listAllPublishedJournals(),
+      archiveRepository.listPublishedJournalQuotes().catch((err: unknown) => {
+        console.warn('手记文字片段接口降级，封面仅保留馆藏诗句:', err);
+        return [] as PublicJournalQuote[];
+      }),
       archiveRepository.listPublicGalleryPhotos().catch((err: unknown) => {
         console.warn('动态画廊照片接口降级，回退至公开地点封面:', err);
         return null;
       }),
     ])
-      .then(([loadedLocations, loadedTrips, loadedJournals, loadedGallery]) => {
+      .then(
+        ([loadedLocations, loadedTrips, loadedJournals, loadedQuotes, loadedGallery]) => {
         if (!active) {
           return;
         }
         setAllLocations(loadedLocations);
         setTrips(loadedTrips);
         setAllJournals(loadedJournals);
+        setJournalQuotes(loadedQuotes);
 
         // 若画廊专属接口异常则返回 null，安全回退为公开地点真实封面（严禁伪造坐标或占位图）
         const resolvedGallery: PublicGalleryPhoto[] =
@@ -203,7 +212,8 @@ export function MapPage() {
             .map((item) => item.storageUrl)
             .filter(Boolean)
         );
-      })
+        }
+      )
       .catch((error: unknown) => {
         if (!active) {
           return;
@@ -360,6 +370,7 @@ export function MapPage() {
 
   const handleIntroFinished = useCallback(() => {
     mapRef.current?.setIntroActive(false);
+    setIntroOverlayPending(false);
   }, []);
 
   const handleInteractionStateChange = useCallback(
@@ -686,6 +697,8 @@ export function MapPage() {
         trips={trips}
         locationCount={allLocations.length}
         journalCount={allJournals.length}
+        journalQuotes={journalQuotes}
+        introPending={introOverlayPending}
         projectScreenToLngLat={projectScreenToLngLat}
         onEnterArchive={handleEnterArchive}
       />
@@ -861,6 +874,7 @@ export function MapPage() {
         shellRef={rightDrawerRef}
         showBackToGallery={galleryPhotos.length > 0}
         onBackToGallery={handleBackToGallery}
+        onOpenJournal={handleOpenJournal}
         onClose={handleCloseDrawer}
       />
     </main>

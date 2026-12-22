@@ -148,6 +148,41 @@
   letter-spacing: 0.02em;
 }
 
+/* 封面主标语不是静态贴上去：开场预加载退场后由轻入深、依次上浮显影。 */
+.coverHeroEnter .headlineLead {
+  animation: coverSloganReveal 0.62s cubic-bezier(0.16, 1, 0.3, 1) 0.08s backwards;
+}
+
+.coverHeroEnter .headlineMain {
+  animation: coverSloganReveal 0.8s cubic-bezier(0.16, 1, 0.3, 1) 0.24s backwards;
+}
+
+.coverHeroEnter .coreDesc {
+  animation: coverSloganReveal 0.62s cubic-bezier(0.16, 1, 0.3, 1) 0.46s backwards;
+}
+
+.coverHeroEnter .poeticWrap {
+  animation: coverSloganReveal 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.64s backwards;
+}
+
+@keyframes coverSloganReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(18px);
+    filter: blur(10px);
+  }
+
+  60% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
 .poeticWrap {
   margin-top: clamp(10px, 1.3vh, 14px);
   min-height: 20px;
@@ -158,6 +193,7 @@
 
 .poeticLine {
   margin: 0;
+  max-width: min(640px, 100%);
   font-size: 12.5px;
   font-weight: 400;
   line-height: 1.6;
@@ -168,6 +204,18 @@
   transition:
     opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
     transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.poeticQuote {
+  color: rgba(226, 236, 250, 0.74);
+}
+
+.poeticSource {
+  display: block;
+  margin-top: 2px;
+  color: rgba(206, 220, 242, 0.4);
+  font-size: 10.5px;
+  letter-spacing: 0.035em;
 }
 
 .poeticFading {
@@ -407,5 +455,12 @@
 
   .poeticLine {
     transition: none;
+  }
+
+  .coverHeroEnter .headlineLead,
+  .coverHeroEnter .headlineMain,
+  .coverHeroEnter .coreDesc,
+  .coverHeroEnter .poeticWrap {
+    animation: none;
   }
 }

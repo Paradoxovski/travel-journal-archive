@@ -5,6 +5,7 @@ import type {
   PublicGalleryPhoto,
   PublicJournalDetail,
   PublicJournalLocationLink,
+  PublicJournalQuote,
   PublicJournalSearchItem,
   PublicJournalSearchLocation,
   PublicJournalSummary,
@@ -790,6 +791,30 @@ export class MockArchiveRepository implements PublicArchiveRepository {
           hasFlashbackItems,
         };
       });
+  }
+
+  async listPublishedJournalQuotes(): Promise<PublicJournalQuote[]> {
+    const result: PublicJournalQuote[] = [];
+    for (const journal of MOCK_JOURNALS.filter(
+      (item) => item.status === 'published'
+    ).sort(compareJournalsNewestFirst)) {
+      for (const block of journal.blocks) {
+        if (block.blockType !== 'text') {
+          continue;
+        }
+        const text = block.content.trim();
+        if (!text) {
+          continue;
+        }
+        result.push({
+          journalId: journal.id,
+          journalSlug: journal.slug,
+          journalTitle: journal.title,
+          text,
+        });
+      }
+    }
+    return result;
   }
 
   async getPublishedJournalBySlug(

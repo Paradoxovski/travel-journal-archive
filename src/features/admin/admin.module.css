@@ -325,6 +325,67 @@
   gap: 10px;
 }
 
+.adminGroupHint {
+  margin: -5px 0 14px;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.adminGroupList {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.adminGroup {
+  min-width: 0;
+}
+
+.adminGroupHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 7px;
+  padding: 0 2px 6px;
+  border-bottom: 1px solid #e6dccb;
+}
+
+.adminGroupTitle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin: 0;
+  color: #5a4635;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.adminGroupTitle::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--rust);
+  box-shadow: 0 0 0 3px rgba(184, 78, 48, 0.1);
+}
+
+.adminGroupCount {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f1e8da;
+  color: #74614d;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .itemCard {
   display: flex;
   flex-wrap: wrap;
@@ -689,6 +750,11 @@
 @media (max-width: 900px) {
   .shell {
     grid-template-columns: 1fr;
+    height: 100dvh;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
   }
 
   .sidebar {
@@ -707,6 +773,8 @@
 
   .main {
     height: auto;
+    min-height: 0;
+    overflow-y: visible;
     padding: 18px 14px 44px;
   }
 

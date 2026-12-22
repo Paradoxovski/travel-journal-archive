@@ -37,7 +37,10 @@ import {
   getGlobalMapPrewarmStats,
   prewarmMapLibreWorkerForMapEntry,
 } from './globalMapPrewarm';
-import { HemisphereDepthController } from './hemisphereDepth';
+import {
+  computeHemisphereDepthScale,
+  HemisphereDepthController,
+} from './hemisphereDepth';
 import {
   acquireInstantSatProtocol,
   fetchInstantSatTile,
@@ -365,6 +368,7 @@ export class MapController {
     map.on('movestart', this.handleMapMoveStart);
     map.on('move', this.handleMapMove);
     map.on('moveend', this.handleMapMoveEnd);
+    map.on('zoomstart', this.handleMapZoomStart);
     map.on('zoomend', this.handleMapZoomEnd);
     map.on('click', this.handleMapClick);
     map.on('dragstart', this.handleUserInteraction);
@@ -843,13 +847,17 @@ export class MapController {
     }
     this.emitCameraTelemetry();
     this.hemisphereDepth.scheduleUpdate();
+    // 缩小过程中挂卡会迅速靠近：随缩放逐帧重排，而不是等缩放手势结束才突然弹开。
+    if (this.map?.isZooming()) {
+      this.scheduleCollisionLayout();
+    }
   };
 
   private readonly handleMapMoveEnd = (): void => {
     if (this.destroyed || this.isProgrammaticSpinJump) {
       return;
     }
-    this.containerEl.classList.remove('tja-is-dragging');
+    this.containerEl.classList.remove('tja-is-dragging', 'tja-is-zooming');
     this.hemisphereDepth.updateNow();
     this.scheduleCollisionLayout();
     this.refreshProtectedViewportKeys();
@@ -897,6 +905,13 @@ export class MapController {
     if (this.isCoverMode && this.coverReadyMs !== null) {
       this.preloadScheduler.transitionTo('COVER_READY');
     }
+  };
+
+  private readonly handleMapZoomStart = (): void => {
+    if (this.destroyed) {
+      return;
+    }
+    this.containerEl.classList.add('tja-is-zooming');
   };
 
   private readonly handleMapZoomEnd = (): void => {
@@ -1091,6 +1106,8 @@ export class MapController {
     }
 
     const containerRect = this.containerEl.getBoundingClientRect();
+    const mapCenter = this.map.getCenter();
+    const centerLngLat: [number, number] = [mapCenter.lng, mapCenter.lat];
     const candidates: ProjectedMarkerCandidate[] = [];
     for (let i = 0; i < tracked.length; i += 1) {
       const item = tracked[i];
@@ -1103,6 +1120,11 @@ export class MapController {
         isSelected: Boolean(
           item.locationId && item.locationId === this.selectedLocationId
         ),
+        scale: computeHemisphereDepthScale(
+          centerLngLat,
+          item.lnglat,
+          this.projection === 'globe'
+        ),
       });
     }
 
@@ -1112,6 +1134,7 @@ export class MapController {
       viewportOffset: { left: containerRect.left, top: containerRect.top },
       viewportWidth: this.containerEl.clientWidth,
       viewportHeight: this.containerEl.clientHeight,
+      compact: window.innerWidth <= 768,
     });
     this.markerManager.applyCollisionLayout(adjustments);
   }
@@ -2056,6 +2079,7 @@ export class MapController {
       this.map.off('movestart', this.handleMapMoveStart);
       this.map.off('move', this.handleMapMove);
       this.map.off('moveend', this.handleMapMoveEnd);
+      this.map.off('zoomstart', this.handleMapZoomStart);
       this.map.off('zoomend', this.handleMapZoomEnd);
       this.map.off('click', this.handleMapClick);
       this.map.off('dragstart', this.handleUserInteraction);

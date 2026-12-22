@@ -2,6 +2,7 @@ import type {
   LocationMapCard,
   PublicGalleryPhoto,
   PublicJournalDetail,
+  PublicJournalQuote,
   PublicJournalSearchItem,
   PublicJournalSummary,
   TripWithStops,
@@ -25,6 +26,8 @@ export interface PublicArchiveRepository {
   ): Promise<PublicJournalSummary[]>;
   /** 读取全部已发布手记摘要及关联地点/旅程（供搜索、时间线与特殊记忆筛选复用） */
   listAllPublishedJournals(): Promise<PublicJournalSearchItem[]>;
+  /** 读取全部已发布手记正文的 text 块片段（供封面末行文字轮播，严禁包含草稿/归档） */
+  listPublishedJournalQuotes(): Promise<PublicJournalQuote[]>;
   /** 根据 slug 读取单篇已发布手记详情（含关联地点与 4 类正文块） */
   getPublishedJournalBySlug(slug: string): Promise<PublicJournalDetail | null>;
   /** 读取动态旅行画廊使用的全部已发布真实照片（严格按公开关系关联主地点，双重去重） */

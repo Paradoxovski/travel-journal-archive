@@ -9,6 +9,7 @@ import type {
   PublicGalleryPhoto,
   PublicJournalDetail,
   PublicJournalLocationLink,
+  PublicJournalQuote,
   PublicJournalSearchItem,
   PublicJournalSearchLocation,
   PublicJournalSummary,
@@ -627,6 +628,74 @@ export class SupabaseArchiveRepository implements PublicArchiveRepository {
     });
 
     return this.sortJournalSummaries(items) as PublicJournalSearchItem[];
+  }
+
+  async listPublishedJournalQuotes(): Promise<PublicJournalQuote[]> {
+    const client = this.getClient();
+
+    const journalsResp = await client
+      .from('public_journals')
+      .select('id, slug, title')
+      .order('travel_date', { ascending: false });
+    if (journalsResp.error) {
+      throw formatSupabaseError('读取手记文字来源', journalsResp.error);
+    }
+
+    const journalRows = (journalsResp.data ?? []) as Array<
+      Pick<PublicJournalViewRow, 'id' | 'slug' | 'title'>
+    >;
+    if (journalRows.length === 0) {
+      return [];
+    }
+
+    const journalsById = new Map(journalRows.map((journal) => [journal.id, journal]));
+    const blocksResp = await client
+      .from('journal_blocks')
+      .select('journal_id, sort_order, payload')
+      .eq('block_type', 'text')
+      .order('sort_order', { ascending: true });
+    if (blocksResp.error) {
+      throw formatSupabaseError('读取手记文字片段', blocksResp.error);
+    }
+
+    const blocksByJournal = new Map<
+      string,
+      Array<{ sortOrder: number; content: string }>
+    >();
+    for (const block of (blocksResp.data ?? []) as Array<{
+      journal_id: string;
+      sort_order: number;
+      payload: Json;
+    }>) {
+      // 只认公开视图中的已发布 journals；即使管理员会话能看到草稿块也不会带入封面。
+      if (!journalsById.has(block.journal_id) || !isRecord(block.payload)) {
+        continue;
+      }
+      const content =
+        typeof block.payload.content === 'string' ? block.payload.content.trim() : '';
+      if (!content) {
+        continue;
+      }
+      const rows = blocksByJournal.get(block.journal_id) ?? [];
+      rows.push({ sortOrder: Number(block.sort_order ?? 0), content });
+      blocksByJournal.set(block.journal_id, rows);
+    }
+
+    const quotes: PublicJournalQuote[] = [];
+    for (const journal of journalRows) {
+      const rows = (blocksByJournal.get(journal.id) ?? []).sort(
+        (a, b) => a.sortOrder - b.sortOrder
+      );
+      for (const row of rows) {
+        quotes.push({
+          journalId: journal.id,
+          journalSlug: journal.slug,
+          journalTitle: journal.title,
+          text: row.content,
+        });
+      }
+    }
+    return quotes;
   }
 
   async getPublishedJournalBySlug(slug: string): Promise<PublicJournalDetail | null> {

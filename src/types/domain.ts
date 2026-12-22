@@ -111,6 +111,14 @@ export interface PublicJournalSearchItem extends PublicJournalSummary {
   hasFlashbackItems: boolean;
 }
 
+/** 已发布手记正文的纯文本片段（只来自公开的 text 块，供封面文字轮播等轻量场景使用） */
+export interface PublicJournalQuote {
+  journalId: string;
+  journalSlug: string;
+  journalTitle: string;
+  text: string;
+}
+
 /** 动态旅行画廊公开照片项（严格关联真实公开媒体与主地点，绝不伪造坐标） */
 export interface PublicGalleryPhoto {
   id: string;

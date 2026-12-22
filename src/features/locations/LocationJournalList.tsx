@@ -1,4 +1,5 @@
 import type { PublicJournalDetail, PublicJournalSummary } from '../../types/domain';
+import type { JournalExpandSourceRect } from '../../stores/useTransitionStore';
 import { BlockRenderer } from '../journals/BlockRenderer';
 import styles from './LocationJournalList.module.css';
 
@@ -12,6 +13,11 @@ export interface LocationJournalEntry {
 interface LocationJournalListProps {
   entries: readonly LocationJournalEntry[];
   loading: boolean;
+  /** 保留内联全文的同时，提供进入独立全屏阅读页的入口。 */
+  onOpenFullScreen?: (
+    journal: PublicJournalSummary,
+    sourceRect: JournalExpandSourceRect
+  ) => void;
 }
 
 /**
@@ -22,6 +28,7 @@ interface LocationJournalListProps {
 export function LocationJournalList({
   entries,
   loading,
+  onOpenFullScreen,
 }: LocationJournalListProps) {
   if (loading) {
     return (
@@ -62,9 +69,33 @@ export function LocationJournalList({
           >
             <header className={styles.articleHeader}>
               <div className={styles.metaRow}>
-                <span className={styles.date}>{detail?.travelDate ?? summary.travelDate}</span>
-                {isSpecial ? (
-                  <span className={styles.specialMark}>★ 特殊记忆</span>
+                <div className={styles.metaInfo}>
+                  <span className={styles.date}>
+                    {detail?.travelDate ?? summary.travelDate}
+                  </span>
+                  {isSpecial ? (
+                    <span className={styles.specialMark}>★ 特殊记忆</span>
+                  ) : null}
+                </div>
+                {onOpenFullScreen ? (
+                  <button
+                    type="button"
+                    className={styles.openFullscreenBtn}
+                    aria-label={`全屏阅读《${title}》`}
+                    data-testid="open-journal-fullscreen"
+                    onClick={(event) => {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      onOpenFullScreen(summary, {
+                        left: rect.left,
+                        top: rect.top,
+                        width: rect.width,
+                        height: rect.height,
+                        borderRadius: Math.min(14, rect.height / 2),
+                      });
+                    }}
+                  >
+                    全屏阅读 <span aria-hidden="true">↗</span>
+                  </button>
                 ) : null}
               </div>
               <h3 className={styles.title}>{title}</h3>

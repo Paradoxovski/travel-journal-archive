@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import styles from '../../features/admin/admin.module.css';
@@ -6,6 +6,7 @@ import {
   JournalLocationsPicker,
   type SelectedLocationLink,
 } from '../../features/admin/JournalLocationsPicker';
+import { groupAdminJournalsByRegion } from '../../features/admin/adminGroupings';
 import { MediaPickerModal } from '../../features/media/MediaPickerModal';
 import type {
   JournalNodeType,
@@ -80,6 +81,11 @@ export function AdminJournalsPage() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  const journalRegionGroups = useMemo(
+    () => groupAdminJournalsByRegion(journals, locations),
+    [journals, locations]
+  );
 
   const resetForm = () => {
     setEditing(null);
@@ -466,64 +472,88 @@ export function AdminJournalsPage() {
 
         <section className={styles.panel} data-tour="journals-list">
           <h2 className={styles.panelTitle}>手记列表（{journals.length}）</h2>
+          <p className={styles.adminGroupHint}>
+            按主地点所在国家 · 地区分组；同组内按旅行日期倒序。
+          </p>
           {loading ? (
             <div className={styles.emptyText}>正在加载…</div>
           ) : journals.length === 0 ? (
             <div className={styles.emptyText}>暂无手记，请在左侧创建。</div>
           ) : (
-            <div className={styles.itemList}>
-              {journals.map((j) => (
-                <div key={j.id} className={styles.itemCard}>
-                  <div className={styles.itemMain}>
-                    <div className={styles.itemTitle}>
-                      {j.node_type === 'special' ? '★ ' : ''}
-                      {j.title}
-                      <span
-                        className={`${styles.badge} ${
-                          j.status === 'published' ? styles.badgePub : styles.badgeDraft
-                        }`}
-                      >
-                        {j.status}
-                      </span>
-                      {j.permission_status === 'pending' ? (
-                        <span className={`${styles.badge} ${styles.badgeWarn}`}>pending</span>
-                      ) : null}
-                    </div>
-                    <div className={styles.itemMeta}>
-                      {j.travel_date} · slug: {j.slug} · 关联 {j.location_links.length} 个地点
-                    </div>
+            <div className={styles.adminGroupList}>
+              {journalRegionGroups.map((group) => (
+                <section
+                  key={group.key}
+                  className={styles.adminGroup}
+                  aria-label={`${group.label}，${group.journals.length} 篇手记`}
+                >
+                  <div className={styles.adminGroupHeader}>
+                    <h3 className={styles.adminGroupTitle}>{group.label}</h3>
+                    <span className={styles.adminGroupCount}>
+                      {group.journals.length} 篇
+                    </span>
                   </div>
-                  <div className={styles.btnRow}>
-                    <Link
-                      to={`/admin/journals/${j.id}/edit`}
-                      className={`${styles.btnPrimary} ${styles.btnSmall}`}
-                    >
-                      编辑正文
-                    </Link>
-                    {j.status === 'published' ? (
-                      <Link
-                        to={`/journals/${j.slug}`}
-                        className={`${styles.btn} ${styles.btnSmall}`}
-                      >
-                        预览
-                      </Link>
-                    ) : null}
-                    <button
-                      type="button"
-                      className={`${styles.btn} ${styles.btnSmall}`}
-                      onClick={() => handleEdit(j)}
-                    >
-                      改档案
-                    </button>
-                    <button
-                      type="button"
-                      className={`${styles.btnDanger} ${styles.btnSmall}`}
-                      onClick={() => setPendingDelete(j)}
-                    >
-                      删除
-                    </button>
+                  <div className={styles.itemList}>
+                    {group.journals.map((j) => (
+                      <div key={j.id} className={styles.itemCard}>
+                        <div className={styles.itemMain}>
+                          <div className={styles.itemTitle}>
+                            {j.node_type === 'special' ? '★ ' : ''}
+                            {j.title}
+                            <span
+                              className={`${styles.badge} ${
+                                j.status === 'published'
+                                  ? styles.badgePub
+                                  : styles.badgeDraft
+                              }`}
+                            >
+                              {j.status}
+                            </span>
+                            {j.permission_status === 'pending' ? (
+                              <span className={`${styles.badge} ${styles.badgeWarn}`}>
+                                pending
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className={styles.itemMeta}>
+                            {j.travel_date} · slug: {j.slug} · 关联{' '}
+                            {j.location_links.length} 个地点
+                          </div>
+                        </div>
+                        <div className={styles.btnRow}>
+                          <Link
+                            to={`/admin/journals/${j.id}/edit`}
+                            className={`${styles.btnPrimary} ${styles.btnSmall}`}
+                          >
+                            编辑正文
+                          </Link>
+                          {j.status === 'published' ? (
+                            <Link
+                              to={`/journals/${j.slug}`}
+                              className={`${styles.btn} ${styles.btnSmall}`}
+                            >
+                              预览
+                            </Link>
+                          ) : null}
+                          <button
+                            type="button"
+                            className={`${styles.btn} ${styles.btnSmall}`}
+                            onClick={() => handleEdit(j)}
+                          >
+                            改档案
+                          </button>
+                          <button
+                            type="button"
+                            className={`${styles.btnDanger} ${styles.btnSmall}`}
+                            onClick={() => setPendingDelete(j)}
+                          >
+                            删除
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                </div>
+                </section>
               ))}
             </div>
           )}

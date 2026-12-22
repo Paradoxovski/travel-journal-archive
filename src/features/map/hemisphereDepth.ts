@@ -1,4 +1,10 @@
 const DEG2RAD = Math.PI / 180;
+const MIN_PERSPECTIVE_SCALE = 0.6;
+const MAX_PERSPECTIVE_SCALE = 1;
+const PERSPECTIVE_SCALE_MID =
+  (MIN_PERSPECTIVE_SCALE + MAX_PERSPECTIVE_SCALE) / 2;
+const PERSPECTIVE_SCALE_RANGE =
+  (MAX_PERSPECTIVE_SCALE - MIN_PERSPECTIVE_SCALE) / 2;
 
 export interface DepthTrackedMarkerItem {
   root: HTMLElement;
@@ -14,6 +20,41 @@ export interface HemisphereDepthResult {
   /** 保留字段以兼容调用方；当前所有可见的半透明背侧挂卡都允许点击飞往对应地点 */
   disablePointer: boolean;
   zIndex: string;
+  /** 球面景深边长倍率：正对视点 1，进入远侧平滑降到 0.6；平面投影保持 1。 */
+  scale: number;
+}
+
+function sphericalDot(
+  centerLngLat: [number, number],
+  markerLngLat: [number, number]
+): number {
+  const cLng = centerLngLat[0] * DEG2RAD;
+  const cLat = centerLngLat[1] * DEG2RAD;
+  const mLng = markerLngLat[0] * DEG2RAD;
+  const mLat = markerLngLat[1] * DEG2RAD;
+  return (
+    Math.sin(cLat) * Math.sin(mLat) +
+    Math.cos(cLat) * Math.cos(mLat) * Math.cos(mLng - cLng)
+  );
+}
+
+function perspectiveScaleFromDot(dot: number): number {
+  const clampedDot = Math.max(-1, Math.min(1, dot));
+  const scale =
+    PERSPECTIVE_SCALE_MID + PERSPECTIVE_SCALE_RANGE * clampedDot;
+  return Number(scale.toFixed(3));
+}
+
+/** 供避让布局读取同一景深倍率，避免场景缩放与碰撞占位不一致。 */
+export function computeHemisphereDepthScale(
+  centerLngLat: [number, number],
+  markerLngLat: [number, number],
+  isGlobe: boolean
+): number {
+  if (!isGlobe) {
+    return 1;
+  }
+  return perspectiveScaleFromDot(sphericalDot(centerLngLat, markerLngLat));
 }
 
 /**
@@ -33,17 +74,12 @@ export function computeHemisphereDepthStyle(
       isFarside: false,
       disablePointer: false,
       zIndex: isSelected ? '40' : '20',
+      scale: 1,
     };
   }
 
-  const cLng = centerLngLat[0] * DEG2RAD;
-  const cLat = centerLngLat[1] * DEG2RAD;
-  const mLng = markerLngLat[0] * DEG2RAD;
-  const mLat = markerLngLat[1] * DEG2RAD;
-
-  const dot =
-    Math.sin(cLat) * Math.sin(mLat) +
-    Math.cos(cLat) * Math.cos(mLat) * Math.cos(mLng - cLng);
+  const dot = sphericalDot(centerLngLat, markerLngLat);
+  const scale = perspectiveScaleFromDot(dot);
 
   if (dot >= 0.16) {
     return {
@@ -52,6 +88,7 @@ export function computeHemisphereDepthStyle(
       isFarside: false,
       disablePointer: false,
       zIndex: isSelected ? '40' : '20',
+      scale,
     };
   }
 
@@ -74,6 +111,7 @@ export function computeHemisphereDepthStyle(
     isFarside,
     disablePointer,
     zIndex: isFarside ? (isSelected ? '32' : '5') : isSelected ? '40' : '15',
+    scale,
   };
 }
 
@@ -92,6 +130,7 @@ export class HemisphereDepthController {
       pointerEvents: string;
       isFarside: boolean;
       zIndex: string;
+      scale: number;
     }
   >();
   private readonly getContext: () => {
@@ -153,7 +192,8 @@ export class HemisphereDepthController {
         prev.filter === next.filter &&
         prev.pointerEvents === pointerEvents &&
         prev.isFarside === next.isFarside &&
-        prev.zIndex === next.zIndex
+        prev.zIndex === next.zIndex &&
+        prev.scale === next.scale
       ) {
         continue;
       }
@@ -163,12 +203,14 @@ export class HemisphereDepthController {
         pointerEvents,
         isFarside: next.isFarside,
         zIndex: next.zIndex,
+        scale: next.scale,
       });
       item.inner.style.opacity = next.opacity;
       item.inner.style.filter = next.filter;
       item.inner.style.pointerEvents = pointerEvents;
       item.inner.classList.toggle('tja-is-farside', next.isFarside);
       item.root.style.zIndex = next.zIndex;
+      item.inner.style.setProperty('--tja-depth-scale', String(next.scale));
     }
   }
 

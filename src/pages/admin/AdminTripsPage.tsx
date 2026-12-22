@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import styles from '../../features/admin/admin.module.css';
+import { groupAdminTripsByYear } from '../../features/admin/adminGroupings';
 import { TripStopsEditor } from '../../features/admin/TripStopsEditor';
 import { MediaPickerModal } from '../../features/media/MediaPickerModal';
 import type { LocationRow, TripStatus } from '../../lib/db/database.types';
@@ -54,6 +55,8 @@ export function AdminTripsPage() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  const tripYearGroups = useMemo(() => groupAdminTripsByYear(trips), [trips]);
 
   const resetForm = () => {
     setEditingId(null);
@@ -276,13 +279,29 @@ export function AdminTripsPage() {
 
         <section className={styles.panel}>
           <h2 className={styles.panelTitle}>旅程列表（{trips.length}）</h2>
+          <p className={styles.adminGroupHint}>
+            优先按开始日期所在年份分组（降序）；缺少开始日期时参考结束日期，均缺失归入「年份未定」。
+          </p>
           {loading ? (
             <div className={styles.emptyText}>正在加载…</div>
           ) : trips.length === 0 ? (
             <div className={styles.emptyText}>暂无旅程，请在左侧创建。</div>
           ) : (
-            <div className={styles.itemList}>
-              {trips.map((trip) => (
+            <div className={styles.adminGroupList}>
+              {tripYearGroups.map((group) => (
+                <section
+                  key={group.key}
+                  className={styles.adminGroup}
+                  aria-label={`${group.label}，${group.trips.length} 条旅程`}
+                >
+                  <div className={styles.adminGroupHeader}>
+                    <h3 className={styles.adminGroupTitle}>{group.label}</h3>
+                    <span className={styles.adminGroupCount}>
+                      {group.trips.length} 条
+                    </span>
+                  </div>
+                  <div className={styles.itemList}>
+                    {group.trips.map((trip) => (
                 <div key={trip.id} className={styles.panel} style={{ marginBottom: 0 }}>
                   <div className={styles.itemCard} style={{ border: 'none', padding: 0, background: 'transparent' }}>
                     <div className={styles.itemMain}>
@@ -366,6 +385,9 @@ export function AdminTripsPage() {
                     }}
                   />
                 </div>
+                    ))}
+                  </div>
+                </section>
               ))}
             </div>
           )}

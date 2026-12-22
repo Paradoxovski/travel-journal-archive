@@ -21,6 +21,17 @@
   transition: none !important;
 }
 
+/* 缩放时碰撞会随每帧变化：让卡片以短过渡追随新位置，避免等号/离散步进式弹跳。 */
+.tja-is-zooming .tja-polaroid-frame {
+  transition: transform 0.24s cubic-bezier(0.22, 0.61, 0.36, 1) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tja-is-zooming .tja-polaroid-frame {
+    transition: none !important;
+  }
+}
+
 .tja-photo-marker {
   position: relative;
   display: flex;
@@ -48,11 +59,13 @@
     0 12px 28px rgba(0, 0, 0, 0.48),
     0 0 0 1px rgba(255, 255, 255, 0.82);
   transform-origin: bottom center;
-  transform: translate3d(var(--fan-x, 0px), var(--fan-y, 0px), 0) rotate(var(--fan-rot, 0deg));
+  transform: translate3d(var(--fan-x, 0px), var(--fan-y, 0px), 0) rotate(var(--fan-rot, 0deg))
+    scale(var(--tja-depth-scale, 1));
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
+  /* 视角移动结束后的避让/景深重排：放慢初段冲刺并延长到 0.46s，保持丝滑而不突兀。 */
   transition:
-    transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.46s cubic-bezier(0.22, 0.61, 0.36, 1),
     box-shadow 0.22s ease,
     opacity 0.22s ease,
     filter 0.22s ease;
@@ -60,14 +73,16 @@
 
 .tja-photo-marker:hover .tja-polaroid-frame,
 .tja-photo-marker:focus-visible .tja-polaroid-frame {
-  transform: translate3d(var(--fan-x, 0px), calc(var(--fan-y, 0px) - 5px), 0) rotate(0deg) scale(1.06);
+  transform: translate3d(var(--fan-x, 0px), calc(var(--fan-y, 0px) - 5px), 0) rotate(0deg)
+    scale(var(--tja-depth-scale, 1)) scale(1.06);
   box-shadow:
     0 18px 36px rgba(0, 0, 0, 0.62),
     0 0 0 2px var(--vermilion, #d94e3b);
 }
 
 .tja-photo-marker.tja-is-selected .tja-polaroid-frame {
-  transform: translate3d(var(--fan-x, 0px), calc(var(--fan-y, 0px) - 6px), 0) rotate(0deg) scale(1.08);
+  transform: translate3d(var(--fan-x, 0px), calc(var(--fan-y, 0px) - 6px), 0) rotate(0deg)
+    scale(var(--tja-depth-scale, 1)) scale(1.08);
   box-shadow:
     0 18px 38px rgba(217, 78, 59, 0.44),
     0 0 0 2px var(--vermilion, #d94e3b);
@@ -145,7 +160,7 @@
   background: #f2f1ed;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
   pointer-events: none;
-  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.46s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 .tja-polaroid-stack::before {
@@ -331,4 +346,50 @@
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+/* 手机端收小相纸卡，给地图视野和相邻挂卡让出空间；尺寸与 markerCollision 的紧凑档保持一致。 */
+@media (max-width: 768px) {
+  .tja-polaroid-frame {
+    width: 92px;
+    padding: 2px 2px 3px;
+    margin-bottom: 8px;
+    border-radius: 6px;
+  }
+
+  .tja-polaroid-stack::before,
+  .tja-polaroid-stack::after {
+    border-radius: 6px;
+  }
+
+  .tja-polaroid-photo-wrap {
+    border-radius: 3px;
+  }
+
+  .tja-polaroid-meta {
+    margin-top: 2px;
+    padding: 0 1px;
+    gap: 2px;
+  }
+
+  .tja-polaroid-city {
+    font-size: 9px;
+  }
+
+  .tja-polaroid-count {
+    font-size: 7.5px;
+  }
+
+  .tja-polaroid-top-badge {
+    top: 3px;
+    left: 3px;
+    padding: 1px 4px;
+    gap: 3px;
+    font-size: 8px;
+  }
+
+  .tja-polaroid-top-badge-dot {
+    width: 4px;
+    height: 4px;
+  }
 }

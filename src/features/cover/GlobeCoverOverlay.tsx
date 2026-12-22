@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { BrandMark } from '../../components/BrandMark';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
-import type { TripWithStops } from '../../types/domain';
+import type { PublicJournalQuote, TripWithStops } from '../../types/domain';
 import styles from './GlobeCoverOverlay.module.css';
 
 export interface GlobeCoverOverlayProps {
@@ -10,6 +10,10 @@ export interface GlobeCoverOverlayProps {
   trips: readonly TripWithStops[];
   locationCount: number;
   journalCount: number;
+  /** 已发布手记正文的真实纯文本片段；与馆藏诗句交替轮播 */
+  journalQuotes?: readonly PublicJournalQuote[];
+  /** 开场预加载仍覆盖在封面上时暂不启动标语入场，避免在遮罩后面空播 */
+  introPending?: boolean;
   projectScreenToLngLat?: (x: number, y: number) => [number, number] | null;
   onEnterArchive: (targetTripId?: string | null) => void;
 }
@@ -21,6 +25,68 @@ const COVER_POETIC_LINES: readonly string[] = [
   '把走过的经度与纬度折进相纸，让远方始终触手可及。',
   '从京都秋枫到冰岛极光，每一束光影都留在它的坐标里。',
 ];
+
+interface CoverWhisper {
+  key: string;
+  kind: 'poetic' | 'journal';
+  text: string;
+  sourceTitle?: string;
+}
+
+const MAX_JOURNAL_WHISPERS = 6;
+const MAX_WHISPER_CHARS = 52;
+
+function toWhisperSnippet(text: string, maxChars: number): string {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(normalized);
+  if (chars.length <= maxChars) {
+    return normalized;
+  }
+  return `${chars
+    .slice(0, maxChars)
+    .join('')
+    .replace(/[，,。.；;、\s]+$/u, '')}…`;
+}
+
+function buildCoverWhispers(
+  journalQuotes: readonly PublicJournalQuote[]
+): CoverWhisper[] {
+  const poeticWhispers: CoverWhisper[] = COVER_POETIC_LINES.map((text, index) => ({
+    key: `poetic-${index}`,
+    kind: 'poetic',
+    text,
+  }));
+  const seen = new Set<string>();
+  const journalWhispers: CoverWhisper[] = [];
+  for (const quote of journalQuotes) {
+    const snippet = toWhisperSnippet(quote.text, MAX_WHISPER_CHARS);
+    if (!snippet || seen.has(snippet)) {
+      continue;
+    }
+    seen.add(snippet);
+    journalWhispers.push({
+      key: `journal-${quote.journalId}-${journalWhispers.length}`,
+      kind: 'journal',
+      text: snippet,
+      sourceTitle: quote.journalTitle.trim() || undefined,
+    });
+    if (journalWhispers.length >= MAX_JOURNAL_WHISPERS) {
+      break;
+    }
+  }
+
+  const result: CoverWhisper[] = [];
+  const maxLength = Math.max(poeticWhispers.length, journalWhispers.length);
+  for (let index = 0; index < maxLength; index += 1) {
+    if (index < poeticWhispers.length) {
+      result.push(poeticWhispers[index]);
+    }
+    if (index < journalWhispers.length) {
+      result.push(journalWhispers[index]);
+    }
+  }
+  return result;
+}
 
 function formatCursorCoords(lng: number, lat: number): string {
   const latStr = `${Math.abs(lat).toFixed(2)}° ${lat >= 0 ? 'N' : 'S'}`;
@@ -40,10 +106,16 @@ export function GlobeCoverOverlay({
   trips,
   locationCount,
   journalCount,
+  journalQuotes = [],
+  introPending = false,
   projectScreenToLngLat,
   onEnterArchive,
 }: GlobeCoverOverlayProps) {
   const reducedMotion = useReducedMotion();
+  const whispers = useMemo(
+    () => buildCoverWhispers(journalQuotes),
+    [journalQuotes]
+  );
   const [aboutOpen, setAboutOpen] = useState(false);
   const [poeticIndex, setPoeticIndex] = useState(0);
   const [poeticFading, setPoeticFading] = useState(false);
@@ -53,7 +125,7 @@ export function GlobeCoverOverlay({
     label: string;
   } | null>(null);
 
-  // 底部柔淡诗句轮播（每 6400ms 淡出 620ms 后切换，遵守页面可见性与 reduced-motion）
+  // 底部柔淡文字轮播：馆藏诗句与真实公开手记文字交替（6400ms 淡出 620ms 后切换）
   useEffect(() => {
     if (!visible || reducedMotion) {
       setPoeticFading(false);
@@ -71,7 +143,7 @@ export function GlobeCoverOverlay({
       }
       swapTimer = setTimeout(() => {
         swapTimer = null;
-        setPoeticIndex((prev) => (prev + 1) % COVER_POETIC_LINES.length);
+        setPoeticIndex((prev) => (prev + 1) % whispers.length);
         setPoeticFading(false);
       }, 620);
     }, 6400);
@@ -82,7 +154,14 @@ export function GlobeCoverOverlay({
         clearTimeout(swapTimer);
       }
     };
-  }, [visible, reducedMotion]);
+  }, [visible, reducedMotion, whispers.length]);
+
+  useEffect(() => {
+    if (visible) {
+      setPoeticIndex(0);
+      setPoeticFading(false);
+    }
+  }, [visible]);
 
   // 桌面端鼠标悬停地球表面时显示实时经纬度瞄准镜；移出地球模型至星空区域立即隐藏
   useEffect(() => {
@@ -174,7 +253,13 @@ export function GlobeCoverOverlay({
       </nav>
 
       {/* 深空居中主视觉区（对齐 v3_2_4.html .cover-hero） */}
-      <div className={styles.coverHero}>
+      <div
+        className={`${styles.coverHero} ${
+          visible && !introPending ? styles.coverHeroEnter : ''
+        }`}
+        data-testid="cover-hero"
+        data-entrance={visible && !introPending ? 'active' : 'idle'}
+      >
         <h1 className={styles.headline}>
           <span className={styles.headlineLead}>Wherever you are off to</span>
           <span className={styles.headlineMain}>The world awaits you</span>
@@ -187,8 +272,23 @@ export function GlobeCoverOverlay({
             className={`${styles.poeticLine} ${
               poeticFading ? styles.poeticFading : ''
             }`}
+            data-testid="cover-whisper"
+            data-whisper-kind={whispers[poeticIndex % whispers.length]?.kind}
           >
-            {COVER_POETIC_LINES[poeticIndex]}
+            {whispers[poeticIndex % whispers.length]?.kind === 'journal' ? (
+              <>
+                <span className={styles.poeticQuote}>
+                  「{whispers[poeticIndex % whispers.length].text}」
+                </span>
+                {whispers[poeticIndex % whispers.length].sourceTitle ? (
+                  <span className={styles.poeticSource}>
+                    ——《{whispers[poeticIndex % whispers.length].sourceTitle}》
+                  </span>
+                ) : null}
+              </>
+            ) : (
+              whispers[poeticIndex % whispers.length]?.text
+            )}
           </p>
         </div>
       </div>
