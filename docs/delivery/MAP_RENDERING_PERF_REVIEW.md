@@ -2,13 +2,15 @@
 
 > 状态：只读源码评审，未做真机 GPU/网络压测，不是已修复声明。
 > 分析基线：`dev` 提交 `47f803e`（2026-12-22）。后续未提交改动不改变本文的根因判断方向，但行号可能移动；引用以函数/常量名为准。
+> 后续实施：全局共享 Worker 预热与 instant-sat 会话缓存已按新方案落地，实测与基线偏差见 [MAP_RESOURCE_PREWARM_LIFECYCLE.md](./MAP_RESOURCE_PREWARM_LIFECYCLE.md)。
+> 日期变更线专项：本文“拖动卡顿”候选原因之外，另有已确认的 MapLibre 上游 Globe / antimeridian 缺陷（#7672 / #8187）；已在 6.23.0 修复并完成专项实测，见 [MAPLIBRE6_ANTIMERIDIAN_REPORT.md](./MAPLIBRE6_ANTIMERIDIAN_REPORT.md)。本文保留为当日只读评审的历史记录。
 
 ## 一、结论先说
 
 1. **目前不能高把握地直接“修好”快速拖动卡顿。** 手上没有设备、精确缩放倍率、图层状态、网络瀑布、Performance/GPU trace，至少四类原因都足以单独或叠加造成“卡 + 瓦片慢”。现在盲调并发、pixelRatio 或关图层，可能只是把问题挪到别处。
 2. 项目已经有一套**地图生命周期内**的分级预加载、交互让位、内存缓存、云层 Worker 和自适应并发；不是“完全没有预热”。
 3. GPT 方案**主要改善首次/再次进入地图的准备时间**，不直接降低已进入地图后快速拖动的每帧成本。
-4. GPT 方案中确实成立的新点：`maplibre-gl@5.24.2` 存在 `prewarm()` / `clearPrewarmedResources()`，项目目前未调用；离开 `/` 后内存态确实全部销毁。建议把“全局 Worker 预热/保活”作为独立、小范围、可 A/B 的启动优化；不要把它当拖动卡顿修复。
+4. GPT 方案中确实成立的新点：`maplibre-gl@5.24.2` 存在 `prewarm()` / `clearPrewarmedResources()`；分析基线未调用它，离开 `/` 后 instant-sat 内存缓存被清空。后续已把“全局 Worker 预热/保活”与 instant-sat 会话缓存实现为独立可 A/B 的启动优化，详见实施记录；它不修复拖动卡顿。
 5. 最有价值的下一步是：固定复现场景，拿一次 Performance trace 和 `window.__GLOBE_RUNTIME_DIAG__` 快照，先区分网络等待、到货后解码/上传、DOM/CSS 或 GPU 渲染。见文末实验矩阵。
 
 ## 二、用户描述对应的代码“缩放悬崖”
@@ -28,7 +30,7 @@
 - 挂卡 `pointerdown` 会立即触发按需预热（默认 z6–7、最多 18 张、自身并发 4），不经过调度器；快速从挂卡上起拖会额外叠加请求。
 - `fetchInstantSatTile` 的 `priority: 'urgent' | 'preload'` 参数只出现在类型/调用处，**函数体未使用**；视口瓦片与预热瓦片在协议层没有真正的抢占优先级。
 - `instant-sat` 缓存 320 条 / 40 MiB；保护键仅在启动与 `moveend` 刷新，拖动过程中不刷新；当前算法主要保护 `round(zoom)` 邻域和恒定的 z0–1，而底座层还会用 z2。全受保护时淘汰逻辑仍回退淘汰受保护键。高缩放长时间拖动可能重复请求。
-- 离开 `/` 会 `releaseInstantSatProtocol()` → 最后一个引用归零时中止在途并清空内存缓存；再次进入只能依赖浏览器 HTTP 缓存与可能复用的新连接。
+- 分析基线离开 `/` 会 `releaseInstantSatProtocol()` → 最后一个引用归零时中止在途并清空内存缓存；后续已改为保留 10 分钟 TTL 的会话缓存（低内存设备与默认 release 仍清空），见实施记录。
 
 ### A2｜逐地点照片挂卡的逐帧 DOM/CSS 成本（高可疑，尤其跨 4.2 后）
 
@@ -142,7 +144,7 @@
 - **解码/GPU确认**：A/B pixelRatio 1.75→1.5/1.25、fade 60→0、减少活跃栅格源、星空降频/降DPR；这些不要与预热混在一起。
 - **DOM确认**：减少逐帧 CSS filter/blur；思考只在静止后更新景深，或降4.2后的全量DOM重建成本。
 - **React确认**：`syncFromMapState`值相等不新建对象，拆分高频zoom状态。
-- **独立启动优化**：最小全局 `prewarm()` 入口 + 幂等 promise + idle/visibility/saveData门控；如要做瓦片预取，先测HTTP缓存收益与内存保留策略，验收只认TTI/请求数改善。
+- **独立启动优化**：已实现全局 `prewarm()` 入口 + 幂等状态 + load/idle/visibility/saveData/低内存门控 + instant-sat 会话缓存保留与 TTL；未新增地图外瓦片预取，后续若要做仍需先测 HTTP 缓存收益，验收只认 TTI/请求数改善。详见实施记录。
 - 本次已实施的挂卡避让新算法只在 `moveend/zoomend/选中/障碍变化` 后运行，不在拖动 move 中逐帧执行；当前 6 个地点纯函数测量约3–10ms/次，但仍应在真实拖动trace中留意它是否在抬手后造成长任务。
 
 ## 八、需要向用户/另一AI收集的最少信息

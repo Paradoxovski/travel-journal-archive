@@ -1,5 +1,6 @@
 import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react';
 import { ErrorNotice } from '../components/ErrorNotice';
+import { scheduleGlobalMapPrewarm } from '../features/map/globalMapPrewarm';
 import { useAuthStore } from '../stores/useAuthStore';
 import { AppRouter } from './router';
 
@@ -48,6 +49,11 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
 export function App() {
   useEffect(() => {
     return useAuthStore.getState().initAuth();
+  }, []);
+
+  useEffect(() => {
+    // 等当前页面 load 后利用空闲时间走既有 P0–P5 调度器预热共享 Worker；幂等且失败不影响页面。
+    scheduleGlobalMapPrewarm();
   }, []);
 
   return (

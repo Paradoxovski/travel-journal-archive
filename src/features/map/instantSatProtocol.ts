@@ -12,6 +12,8 @@ export const INSTANT_SAT_TILE_URL_TEMPLATE = `${INSTANT_SAT_PROTOCOL}://{z}/{x}/
 /** Z3–Z18 默认双上限内存缓存配置（处于工程拆解建议的 256–384 条 / 32–48 MB 区间） */
 export const DEFAULT_CACHE_MAX_ENTRIES = 320;
 export const DEFAULT_CACHE_MAX_BYTES = 40 * 1024 * 1024; // 40 MiB
+/** 跨路由复用的会话缓存最长保留 10 分钟；命中仍按 LRU 刷新，过期瓦片自动回退网络 */
+export const DEFAULT_CACHE_TTL_MS = 10 * 60 * 1000;
 
 /**
  * 合规 Z0–Z2 静态低层级底图默认开关：
@@ -40,6 +42,10 @@ export interface InstantSatProtocolOptions {
   addProtocolImpl?: (customProtocol: string, loadFn: AddProtocolAction) => void;
   /** 可注入的协议注销函数（默认使用 maplibre-gl@5.16.0 removeProtocol） */
   removeProtocolImpl?: (customProtocol: string) => void;
+  /** 会话级内存缓存有效期（默认 10 分钟，避免跨路由长期保留陈旧瓦片） */
+  cacheTtlMs?: number;
+  /** 可注入时钟，便于验证缓存过期策略 */
+  nowImpl?: () => number;
 }
 
 export interface InstantSatCacheStats {
@@ -63,6 +69,13 @@ export interface InstantSatCacheStats {
   isRegistered: boolean;
   refCount: number;
   localZ0Z2Enabled: boolean;
+  cacheTtlMs: number;
+  oldestEntryAgeMs: number | null;
+}
+
+export interface ReleaseInstantSatOptions {
+  /** true：路由切换但 SPA 会话仍存活时保留已完成瓦片；false/缺省：注销并清空全部缓存 */
+  retainCache?: boolean;
 }
 
 export interface FetchInstantSatOptions {
@@ -153,6 +166,8 @@ export function buildEsriSatelliteUrl(coord: TileCoord, attempt = 0): string {
 export class InstantSatProtocolManager {
   private readonly maxEntries: number;
   private readonly maxBytes: number;
+  private readonly cacheTtlMs: number;
+  private readonly nowImpl: () => number;
   private localZ0Z2BasePath: string | null;
   private readonly fetchImpl: typeof fetch;
   private readonly addProtocolImpl: (
@@ -162,6 +177,7 @@ export class InstantSatProtocolManager {
   private readonly removeProtocolImpl: (customProtocol: string) => void;
 
   private readonly cache = new Map<string, ArrayBuffer>();
+  private readonly cacheTimestamps = new Map<string, number>();
   private readonly inflight = new Map<string, InflightEntry>();
   private protectedKeys = new Set<string>();
   private totalBytes = 0;
@@ -189,6 +205,13 @@ export class InstantSatProtocolManager {
 
     this.maxEntries = Math.floor(maxEntries);
     this.maxBytes = Math.floor(maxBytes);
+    this.cacheTtlMs =
+      typeof options.cacheTtlMs === 'number' &&
+      Number.isFinite(options.cacheTtlMs) &&
+      options.cacheTtlMs > 0
+        ? options.cacheTtlMs
+        : DEFAULT_CACHE_TTL_MS;
+    this.nowImpl = options.nowImpl ?? (() => Date.now());
     this.localZ0Z2BasePath = options.localZ0Z2BasePath ?? DEFAULT_LOCAL_Z0_Z2_BASE_PATH;
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.addProtocolImpl = options.addProtocolImpl ?? addProtocol;
@@ -222,15 +245,31 @@ export class InstantSatProtocolManager {
   }
 
   /**
-   * 与 acquire 配对的释放接口（引用计数归零时安全注销协议并中止残余在途请求）
+   * 与 acquire 配对的释放接口
+   * - 默认：引用归零时注销协议、中止在途并清空缓存（适合失败/显式归还）
+   * - retainCache=true：只注销协议与中止在途，保留已完成且未过期的会话缓存供下次进入复用
    */
-  release(): void {
+  release(options: ReleaseInstantSatOptions = {}): void {
     if (this.refCount > 0) {
       this.refCount -= 1;
     }
     if (this.refCount === 0) {
-      this.unregister();
+      if (options.retainCache) {
+        this.suspendForSession();
+      } else {
+        this.unregister();
+      }
     }
+  }
+
+  private suspendForSession(): void {
+    if (this.registered) {
+      this.removeProtocolImpl(INSTANT_SAT_PROTOCOL);
+      this.registered = false;
+    }
+    this.abortAllInflight();
+    this.protectedKeys.clear();
+    this.pruneExpiredCache();
   }
 
   /**
@@ -244,6 +283,7 @@ export class InstantSatProtocolManager {
     }
     this.refCount = 0;
     this.abortAllInflight();
+    this.protectedKeys.clear();
     this.clearCache();
     return wasRegistered;
   }
@@ -254,6 +294,7 @@ export class InstantSatProtocolManager {
 
   clearCache(): void {
     this.cache.clear();
+    this.cacheTimestamps.clear();
     this.totalBytes = 0;
   }
 
@@ -264,7 +305,39 @@ export class InstantSatProtocolManager {
 
   /** 判断指定瓦片是否已命中内存缓存 */
   hasCached(coord: TileCoord): boolean {
-    return this.cache.has(formatTileKey(coord));
+    return Boolean(this.getFreshCached(formatTileKey(coord)));
+  }
+
+  private deleteCachedEntry(key: string): void {
+    const existing = this.cache.get(key);
+    if (!existing) {
+      return;
+    }
+    this.cache.delete(key);
+    this.cacheTimestamps.delete(key);
+    this.totalBytes -= existing.byteLength;
+  }
+
+  private getFreshCached(key: string): ArrayBuffer | undefined {
+    const cached = this.cache.get(key);
+    if (!cached) {
+      return undefined;
+    }
+    const cachedAt = this.cacheTimestamps.get(key);
+    if (cachedAt === undefined || this.nowImpl() - cachedAt > this.cacheTtlMs) {
+      this.deleteCachedEntry(key);
+      return undefined;
+    }
+    return cached;
+  }
+
+  private pruneExpiredCache(): void {
+    const now = this.nowImpl();
+    for (const [key, cachedAt] of this.cacheTimestamps) {
+      if (now - cachedAt > this.cacheTtlMs) {
+        this.deleteCachedEntry(key);
+      }
+    }
   }
 
   private recordLatency(ms: number): void {
@@ -283,6 +356,13 @@ export class InstantSatProtocolManager {
   }
 
   getStats(): InstantSatCacheStats {
+    this.pruneExpiredCache();
+    let oldestCachedAt: number | null = null;
+    for (const cachedAt of this.cacheTimestamps.values()) {
+      if (oldestCachedAt === null || cachedAt < oldestCachedAt) {
+        oldestCachedAt = cachedAt;
+      }
+    }
     const avgLatencyMs =
       this.latencySamples.length > 0
         ? Number(
@@ -313,6 +393,9 @@ export class InstantSatProtocolManager {
       isRegistered: this.registered,
       refCount: this.refCount,
       localZ0Z2Enabled: Boolean(this.localZ0Z2BasePath),
+      cacheTtlMs: this.cacheTtlMs,
+      oldestEntryAgeMs:
+        oldestCachedAt === null ? null : Math.max(0, this.nowImpl() - oldestCachedAt),
     };
   }
 
@@ -332,7 +415,7 @@ export class InstantSatProtocolManager {
       return Promise.reject(createAbortError());
     }
 
-    const cached = this.cache.get(key);
+    const cached = this.getFreshCached(key);
     if (cached) {
       this.cacheHits += 1;
       // 刷新 LRU 位置，保护当前视口高频瓦片不被过早淘汰
@@ -438,7 +521,7 @@ export class InstantSatProtocolManager {
     let done = 0;
     const queue: TileCoord[] = [];
     for (const coord of allCoords) {
-      if (this.cache.has(formatTileKey(coord))) {
+      if (this.hasCached(coord)) {
         done += 1;
       } else {
         queue.push(coord);
@@ -622,6 +705,7 @@ export class InstantSatProtocolManager {
     if (byteLength <= 0 || byteLength > this.maxBytes) {
       return;
     }
+    this.pruneExpiredCache();
 
     const existing = this.cache.get(key);
     if (existing) {
@@ -630,6 +714,7 @@ export class InstantSatProtocolManager {
     }
 
     this.cache.set(key, buffer);
+    this.cacheTimestamps.set(key, this.nowImpl());
     this.totalBytes += byteLength;
 
     // 严格遵守条目数上限与总字节预算上限，淘汰时优先跳过当前视口受保护热瓦片
@@ -649,6 +734,7 @@ export class InstantSatProtocolManager {
       }
       const oldestBuffer = this.cache.get(victimKey);
       this.cache.delete(victimKey);
+      this.cacheTimestamps.delete(victimKey);
       if (oldestBuffer) {
         this.totalBytes -= oldestBuffer.byteLength;
       }
@@ -684,8 +770,27 @@ export function acquireInstantSatProtocol(): void {
   defaultInstantSatManager.acquire();
 }
 
-export function releaseInstantSatProtocol(): void {
-  defaultInstantSatManager.release();
+/**
+ * 仅当设备内存提示足够、且不处于显式低内存设备时，才跨普通路由切换保留已完成瓦片。
+ * 上限仍是既有 320 条 / 40 MiB + 10 分钟 TTL；未知 deviceMemory（如 Safari/Firefox）按常规设备处理。
+ */
+export function shouldRetainInstantSatSessionCache(): boolean {
+  if (typeof navigator === 'undefined') {
+    return false;
+  }
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  if (
+    typeof nav.deviceMemory === 'number' &&
+    nav.deviceMemory > 0 &&
+    nav.deviceMemory <= 2
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function releaseInstantSatProtocol(options?: ReleaseInstantSatOptions): void {
+  defaultInstantSatManager.release(options);
 }
 
 export function unregisterInstantSatProtocol(): boolean {

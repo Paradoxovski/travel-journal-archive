@@ -26,7 +26,8 @@ export type PreloadResourceType =
   | 'dem-probe'
   | 'image'
   | 'labels'
-  | 'metadata';
+  | 'metadata'
+  | 'maplibre-worker';
 
 export type PreloadOwnerPage = 'cover' | 'exploration' | 'archive' | 'global';
 

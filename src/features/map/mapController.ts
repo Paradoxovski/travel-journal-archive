@@ -33,6 +33,10 @@ import {
   detectIsSlowNetwork,
   GlobePreloadScheduler,
 } from './globePreloadScheduler';
+import {
+  getGlobalMapPrewarmStats,
+  prewarmMapLibreWorkerForMapEntry,
+} from './globalMapPrewarm';
 import { HemisphereDepthController } from './hemisphereDepth';
 import {
   acquireInstantSatProtocol,
@@ -42,6 +46,7 @@ import {
   isInstantSatTileCached,
   releaseInstantSatProtocol,
   setInstantSatProtectedKeys,
+  shouldRetainInstantSatSessionCache,
   type TileCoord,
 } from './instantSatProtocol';
 import {
@@ -311,6 +316,10 @@ export class MapController {
         ? coverInitialPose
         : DEFAULT_GLOBE_VIEW;
 
+    // 幂等兜底：若用户未等空闲预热就直接进入地图，也在实例创建前把共享 Worker 钉在会话级；
+    // 不等待 Worker ready、不改变 MapLibre 正常创建流程。
+    prewarmMapLibreWorkerForMapEntry();
+
     let map: MapLibreMap;
     try {
       map = new MapLibreMap({
@@ -438,6 +447,7 @@ export class MapController {
         cacheHitRatePct: hitRate,
       },
       clouds: cloudStats,
+      globalPrewarm: getGlobalMapPrewarmStats(),
     };
   }
 
@@ -1339,7 +1349,8 @@ export class MapController {
       essential: true,
     });
 
-    if (this.map.isEasing()) {
+    // MapLibre 6 不再在 Map 公共类型上暴露 isEasing()；easeTo() 后公开的 isMoving() 同步为 true。
+    if (this.map.isMoving()) {
       this.hasCameraMoveEndListener = true;
       this.map.on('moveend', this.handleCameraMoveEnd);
     } else if (seq === this.cameraFlightSeq) {
@@ -1962,7 +1973,7 @@ export class MapController {
       pitchDiff <= CAMERA_ANGLE_EPSILON &&
       bearingDiff <= CAMERA_ANGLE_EPSILON &&
       !this.isCameraAnimating &&
-      !this.map.isEasing()
+      !this.map.isMoving()
     ) {
       return;
     }
@@ -2056,7 +2067,9 @@ export class MapController {
     }
 
     if (this.protocolAcquired) {
-      releaseInstantSatProtocol();
+      releaseInstantSatProtocol({
+        retainCache: shouldRetainInstantSatSessionCache(),
+      });
       this.protocolAcquired = false;
     }
     if (this.cloudsProtocolAcquired) {
