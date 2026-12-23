@@ -23,6 +23,7 @@ import type {
   PublicJournalViewRow,
 } from '../db/database.types';
 import { FALLBACK_COVER_URL, resolveMediaUrl } from '../storage/mediaStorage';
+import { normalizeFlashbackFraming } from '../../features/flashback/flashbackFraming';
 import {
   getMediaBucketName,
   getSupabaseClient,
@@ -213,10 +214,18 @@ export class SupabaseArchiveRepository implements PublicArchiveRepository {
           continue;
         }
         const media = mediaMap.get(item.media_id);
+        const framing = normalizeFlashbackFraming({
+          zoom: item.zoom,
+          focusX: item.focus_x,
+          focusY: item.focus_y,
+        });
         items.push({
           mediaId: item.media_id,
           url: media?.storageUrl ?? FALLBACK_COVER_URL,
           caption: typeof item.caption === 'string' ? item.caption : undefined,
+          zoom: framing.zoom,
+          focusX: framing.focusX,
+          focusY: framing.focusY,
         });
       }
     }

@@ -59,6 +59,23 @@ type SaveIndicator =
   | 'cloud_saved'
   | 'error';
 
+/** 找到当前真正负责纵向滚动编辑页的容器（桌面是 main，手机是外层 shell）。 */
+function findEditorScrollHost(start: HTMLElement): HTMLElement | null {
+  let node = start.parentElement;
+  while (node && node !== document.documentElement) {
+    const overflowY = window.getComputedStyle(node).overflowY;
+    if (
+      (overflowY === 'auto' || overflowY === 'scroll') &&
+      node.scrollHeight > node.clientHeight + 1
+    ) {
+      return node;
+    }
+    if (node === document.body) break;
+    node = node.parentElement;
+  }
+  return document.scrollingElement as HTMLElement | null;
+}
+
 /**
  * 旅行手账 4 块编辑器主容器（Task 3.1–3.4）：
  * - 实时预览 100% 复用公开阅读页的 <JournalMetaHeader /> 与 <BlockRenderer />
@@ -553,7 +570,7 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
     if (loading || !root) {
       return;
     }
-    const scrollContainer = root.closest<HTMLElement>('main');
+    const scrollContainer = findEditorScrollHost(root);
     const editPane = editPaneRef.current;
     if (!scrollContainer || !editPane) {
       return;
@@ -603,8 +620,13 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
       lastPreviewScrollKeyRef.current = undefined;
       return;
     }
+    // 移动端通过标签切到预览时，编辑栏为 display:none；不可见时不要计算或记账。
+    if (previewPaper.offsetParent === null) {
+      return;
+    }
 
     let targetTop = 0;
+    let hostAnchor: HTMLElement = previewPaper;
     if (activeEditBlockKey !== null) {
       const blockIndex = blocks.findIndex(
         (block) => block._clientKey === activeEditBlockKey
@@ -619,12 +641,45 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
         // 空标题/空正文等尚未进入渲染的块：待用户输入出现可预览节点后本 effect 会随 blocks 重新执行。
         return;
       }
+      hostAnchor = target;
       targetTop =
         target.getBoundingClientRect().top -
         previewPaper.getBoundingClientRect().top +
         previewPaper.scrollTop -
         14;
       targetTop = Math.max(0, targetTop);
+    }
+
+    // 桌面端 previewPaper 自身可滚动，直接滚动纸面。移动端 / 窄屏下它是静态布局，
+    // 真正滚动的是 AdminLayout 的 main：把当前预览块滚到可见区并避开吸顶工具栏。
+    const previewScrollsInternally =
+      previewPaper.scrollHeight > previewPaper.clientHeight + 1;
+    if (!previewScrollsInternally) {
+      const host = findEditorScrollHost(previewPaper);
+      if (!host) return;
+      // 切到手机预览标签时编辑栏刚隐藏，浏览器要到下一帧才把旧 scrollTop 夹紧到
+      // 新的可滚动范围。延后一帧再测量，否则会按旧滚动位置算出页面最底端。
+      const frameId = window.requestAnimationFrame(() => {
+        const hostMaxScroll = Math.max(0, host.scrollHeight - host.clientHeight);
+        const currentHostScroll = Math.min(host.scrollTop, hostMaxScroll);
+        const hostTop =
+          hostAnchor.getBoundingClientRect().top -
+          host.getBoundingClientRect().top +
+          currentHostScroll -
+          148;
+        const nextHostTop = Math.min(hostMaxScroll, Math.max(0, hostTop));
+        if (Math.abs(currentHostScroll - nextHostTop) <= 2) {
+          lastPreviewScrollKeyRef.current = activeEditBlockKey;
+          return;
+        }
+        const sameTarget = lastPreviewScrollKeyRef.current === activeEditBlockKey;
+        lastPreviewScrollKeyRef.current = activeEditBlockKey;
+        host.scrollTo({
+          top: nextHostTop,
+          behavior: reducedMotion || sameTarget ? 'auto' : 'smooth',
+        });
+      });
+      return () => window.cancelAnimationFrame(frameId);
     }
 
     if (Math.abs(previewPaper.scrollTop - targetTop) <= 2) {
@@ -1014,6 +1069,18 @@ export function JournalEditor({ journalId }: JournalEditorProps) {
             <FlashbackConfigPanel
               value={form.flashbackConfig}
               mediaMap={mediaMap}
+              journalTitle={previewModel.detail.title}
+              travelDate={previewModel.detail.travelDate}
+              locationLabel={
+                previewModel.detail.locations[0]
+                  ? [
+                      previewModel.detail.locations[0].country,
+                      previewModel.detail.locations[0].name,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : null
+              }
               disabled={saving}
               onChange={(next) => patchForm({ flashbackConfig: next })}
               onRequestPickImage={setPickRequest}

@@ -13,30 +13,36 @@ import {
   resolveFlashbackPreset,
   sanitizeFlashbackItems,
 } from './flashbackTiming';
+import {
+  MAX_FLASHBACK_ZOOM,
+  MIN_FLASHBACK_ZOOM,
+  normalizeFlashbackFraming,
+  type FlashbackFraming,
+} from './flashbackFraming';
 import styles from './FlashbackOverlay.module.css';
 
 export interface FlashbackOverlayProps {
-  /** 手记标题（展示在暗室顶部） */
   title: string;
-  /** 旅行日期 */
   travelDate: string;
-  /** 主地点标签（如「日本 · 京都」） */
   locationLabel?: string | null;
-  /** 闪回配置（来自 journals.flashback_config） */
   config: FlashbackConfig;
-  /** 系统减弱动态偏好（开启时禁用大幅缩放与白闪） */
   reducedMotion: boolean;
-  /** 播放完毕、跳过、按 Esc 或全部图片失效时回调直达正文 */
+  /** 正式播放看完/跳过后关闭；编辑器预览时用作关闭预览。 */
   onComplete: () => void;
+  /** 编辑器内嵌预览：显示调整控件，正式播放严格不显示。 */
+  editorMode?: boolean;
+  /** 编辑器调整当前帧的放大与取景；只应更新当前草稿，不写数据库。 */
+  onFramingChange?: (itemIndex: number, patch: Partial<FlashbackFraming>) => void;
+  /** 编辑器预览中切换节奏时同步回草稿的默认预设。 */
+  onPresetChange?: (preset: FlashbackPreset) => void;
 }
 
 const WHITE_FLASH_MS = 320;
 
 /**
- * 影院级 Special Journal 记忆闪回播放器
- * - 完整支持：播放/暂停、上一帧/下一帧、分段进度点击跳帧、三档节奏切换（慢镜/影院/快闪）、Esc 跳过、Space 暂停/继续
- * - 严格无阻塞兜底：空配置、单帧失败自动跳过、全部图片失败时立即结束并直达阅读页正文
- * - 完整清理全部 setTimeout，确保快速进入/退出与切页零泄漏
+ * Special Memory 全屏闪回。
+ * 正式模式只保留左上角记忆标题与右上角幕数/跳过，图像始终铺满整个屏幕。
+ * 放大和取景位置在编辑器中逐帧调整与预览，清晰度不足时由 cover 放大铺满。
  */
 export function FlashbackOverlay({
   title,
@@ -45,25 +51,26 @@ export function FlashbackOverlay({
   config,
   reducedMotion,
   onComplete,
+  editorMode = false,
+  onFramingChange,
+  onPresetChange,
 }: FlashbackOverlayProps) {
   const rawItems = useMemo(
     () => sanitizeFlashbackItems(config.items),
     [config.items]
   );
-
   const [preset, setPreset] = useState<FlashbackPreset>(() =>
     resolveFlashbackPreset(config.defaultPreset)
   );
   const [failedIndices, setFailedIndices] = useState<Set<number>>(() => new Set());
   const [activeIndex, setActiveIndex] = useState(0);
-  const [isPaused, setIsPaused] = useState(false);
+  const [isPaused, setIsPaused] = useState(editorMode);
   const [isFlashingOut, setIsFlashingOut] = useState(false);
   const [playNonce, setPlayNonce] = useState(0);
 
   const completedRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
-
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -79,28 +86,26 @@ export function FlashbackOverlay({
   }, []);
 
   const finishImmediately = useCallback(() => {
-    if (completedRef.current) {
-      return;
-    }
+    if (completedRef.current) return;
     completedRef.current = true;
     clearTimers();
     onCompleteRef.current();
   }, [clearTimers]);
 
   const finishWithTransition = useCallback(() => {
-    if (completedRef.current) {
-      return;
-    }
+    if (completedRef.current) return;
     clearTimers();
-    if (reducedMotion) {
+    if (editorMode || reducedMotion) {
+      if (editorMode) {
+        setIsPaused(true);
+        return;
+      }
       finishImmediately();
       return;
     }
     setIsFlashingOut(true);
-    exitTimerRef.current = setTimeout(() => {
-      finishImmediately();
-    }, WHITE_FLASH_MS);
-  }, [clearTimers, finishImmediately, reducedMotion]);
+    exitTimerRef.current = setTimeout(finishImmediately, WHITE_FLASH_MS);
+  }, [clearTimers, editorMode, finishImmediately, reducedMotion]);
 
   const validEntries = useMemo(
     () =>
@@ -110,27 +115,21 @@ export function FlashbackOverlay({
     [rawItems, failedIndices]
   );
 
-  // 空配置或全部图片加载失败：立即无阻塞直达正文
   useEffect(() => {
-    if (validEntries.length === 0) {
-      finishImmediately();
-    }
+    if (validEntries.length === 0) finishImmediately();
   }, [validEntries.length, finishImmediately]);
 
-  // 保证 activeIndex 始终落在有效帧范围内
   const safeIndex =
     validEntries.length > 0
       ? Math.min(Math.max(activeIndex, 0), validEntries.length - 1)
       : 0;
   const currentEntry = validEntries[safeIndex] ?? null;
-
   const durations = useMemo(
     () => computeFrameDurations(validEntries.length, preset),
     [validEntries.length, preset]
   );
   const currentDurationMs = durations[safeIndex] ?? 1200;
 
-  // 自动推进定时器
   useEffect(() => {
     if (
       completedRef.current ||
@@ -143,11 +142,12 @@ export function FlashbackOverlay({
     timerRef.current = setTimeout(() => {
       if (safeIndex + 1 < validEntries.length) {
         setActiveIndex(safeIndex + 1);
+      } else if (editorMode) {
+        setIsPaused(true);
       } else {
         finishWithTransition();
       }
     }, currentDurationMs);
-
     return () => {
       if (timerRef.current !== null) {
         clearTimeout(timerRef.current);
@@ -161,19 +161,21 @@ export function FlashbackOverlay({
     isPaused,
     isFlashingOut,
     playNonce,
+    editorMode,
     finishWithTransition,
   ]);
 
-  // 组件卸载时彻底清理全部定时器
   useEffect(() => clearTimers, [clearTimers]);
 
-  // 键盘快捷键：Esc 跳过、Space 暂停/继续、左右方向键切换帧
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         finishImmediately();
-      } else if (event.key === ' ') {
+        return;
+      }
+      if (!editorMode) return;
+      if (event.key === ' ') {
         event.preventDefault();
         setIsPaused((prev) => !prev);
       } else if (event.key === 'ArrowRight') {
@@ -189,16 +191,12 @@ export function FlashbackOverlay({
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [finishImmediately, validEntries.length]);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [editorMode, finishImmediately, validEntries.length]);
 
   const handleImageError = useCallback((originalIndex: number) => {
     setFailedIndices((prev) => {
-      if (prev.has(originalIndex)) {
-        return prev;
-      }
+      if (prev.has(originalIndex)) return prev;
       const next = new Set(prev);
       next.add(originalIndex);
       return next;
@@ -206,17 +204,30 @@ export function FlashbackOverlay({
     setPlayNonce((n) => n + 1);
   }, []);
 
-  if (!currentEntry) {
-    return null;
-  }
+  if (!currentEntry) return null;
 
   const counterText = `${String(safeIndex + 1).padStart(2, '0')} / ${String(
     validEntries.length
   ).padStart(2, '0')}`;
-
-  const durationStyle = {
-    '--fb-duration': `${currentDurationMs}ms`,
+  const framing = normalizeFlashbackFraming({
+    zoom: currentEntry.item.zoom,
+    focusX: currentEntry.item.focusX,
+    focusY: currentEntry.item.focusY,
+  });
+  const animateFrame = !reducedMotion && !isPaused;
+  const durationStyle = { '--fb-duration': `${currentDurationMs}ms` } as CSSProperties;
+  const imageStyle = {
+    ...durationStyle,
+    '--fb-zoom': framing.zoom,
+    '--fb-focus-x': `${framing.focusX}%`,
+    '--fb-focus-y': `${framing.focusY}%`,
+    objectPosition: `${framing.focusX}% ${framing.focusY}%`,
+    transformOrigin: `${framing.focusX}% ${framing.focusY}%`,
+    ...(animateFrame ? {} : { transform: `scale(${framing.zoom})` }),
   } as CSSProperties;
+  const updateFraming = (patch: Partial<FlashbackFraming>) => {
+    onFramingChange?.(currentEntry.originalIndex, patch);
+  };
 
   return (
     <div
@@ -225,18 +236,28 @@ export function FlashbackOverlay({
       aria-modal="true"
       aria-label={`${title} 回忆闪回`}
       data-testid="flashback-overlay"
+      data-mode={editorMode ? 'editor-preview' : 'public'}
     >
-      <div className={styles.backdropWrap} aria-hidden="true">
+      <div className={styles.fullscreenStage} aria-hidden="true">
         <img
-          key={`bg-${currentEntry.originalIndex}-${currentEntry.item.url}`}
-          className={styles.backdropImg}
+          key={`full-${currentEntry.originalIndex}-${playNonce}-${preset}`}
           src={currentEntry.item.url}
-          alt=""
+          alt={currentEntry.item.caption?.trim() || `${title} 第 ${safeIndex + 1} 幕`}
+          className={`${styles.frameImg} ${
+            animateFrame ? styles.frameImgAnimated : styles.frameImgStatic
+          }`}
+          style={imageStyle}
+          draggable={false}
+          onError={() => handleImageError(currentEntry.originalIndex)}
+          data-testid="flashback-fullscreen-image"
+          data-zoom={framing.zoom}
+          data-focus-x={framing.focusX}
+          data-focus-y={framing.focusY}
         />
-        <div className={styles.backdropVignette} />
+        <div className={styles.fullscreenScrim} />
       </div>
 
-      <header className={styles.topBar}>
+      <header className={styles.topBar} data-account-avoid data-testid="flashback-top-left">
         <div className={styles.metaCluster}>
           <span className={styles.eyebrow}>
             <span className={styles.vermilionDot} aria-hidden="true" />
@@ -252,147 +273,163 @@ export function FlashbackOverlay({
           </span>
           <h2 className={styles.journalTitle}>{title}</h2>
         </div>
-
-        <div className={styles.topActions}>
-          <span className={styles.counter} aria-live="polite">
-            {counterText}
-          </span>
-          <button
-            type="button"
-            className={styles.skipBtn}
-            onClick={finishImmediately}
-          >
-            跳过回忆 (Esc)
-          </button>
-        </div>
       </header>
 
-      <div className={styles.stage}>
-        <div className={styles.frameShell} style={durationStyle}>
-          <img
-            key={`fg-${currentEntry.originalIndex}-${playNonce}-${preset}`}
-            src={currentEntry.item.url}
-            alt={currentEntry.item.caption || `${title} 第 ${safeIndex + 1} 幕`}
-            className={`${styles.frameImg} ${
-              reducedMotion ? styles.frameImgStatic : styles.frameImgAnimated
-            }`}
-            style={{ animationPlayState: isPaused ? 'paused' : 'running' }}
-            onError={() => handleImageError(currentEntry.originalIndex)}
-          />
-        </div>
-
-        <div className={styles.captionWrap}>
-          {currentEntry.item.caption?.trim() ? (
-            <p className={styles.caption}>{currentEntry.item.caption.trim()}</p>
-          ) : (
-            <p className={styles.captionFallback}>
-              {locationLabel ? `${locationLabel} · ` : ''}MEMORY {counterText}
-            </p>
-          )}
-        </div>
+      <div className={styles.topActions} data-account-avoid data-testid="flashback-top-right">
+        {editorMode ? <span className={styles.editorPreviewTag}>编辑器预览</span> : null}
+        <span className={styles.counter} aria-live="polite">
+          {counterText}
+        </span>
+        <button type="button" className={styles.skipBtn} onClick={finishImmediately}>
+          {editorMode ? '退出预览 (Esc)' : '跳过回忆 (Esc)'}
+        </button>
       </div>
 
-      <footer className={styles.bottomBar}>
-        <div className={styles.progressTrack} aria-label="闪回进度">
-          {validEntries.map((entry, idx) => {
-            const done = idx < safeIndex;
-            const active = idx === safeIndex;
-            return (
+      {editorMode ? (
+        <div
+          className={styles.editorDock}
+          data-testid="flashback-editor-controls"
+          data-account-avoid
+        >
+          <div className={styles.editorDockTop}>
+            <span className={styles.editorDockHint}>
+              全屏预览 · 调整当前帧后保存手记生效
+            </span>
+            <div className={styles.transportGroup}>
               <button
-                key={`seg-${entry.originalIndex}`}
                 type="button"
-                className={styles.progressSegment}
-                aria-label={`跳至第 ${idx + 1} 幕`}
+                className={styles.iconBtn}
+                aria-label="上一幕"
+                disabled={safeIndex === 0}
                 onClick={() => {
-                  setActiveIndex(idx);
+                  setActiveIndex((prev) => Math.max(0, prev - 1));
                   setPlayNonce((n) => n + 1);
                 }}
               >
-                <span className={styles.progressRail} style={durationStyle}>
-                  <span
-                    key={active ? `fill-${idx}-${playNonce}-${preset}` : `fill-${idx}`}
-                    className={[
-                      styles.progressFill,
-                      done ? styles.progressFillDone : '',
-                      active ? styles.progressFillActive : '',
-                      active && isPaused ? styles.progressFillPaused : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                  />
-                </span>
+                ‹
               </button>
-            );
-          })}
-        </div>
-
-        <div className={styles.controlsRow}>
-          <div className={styles.transportGroup}>
-            <button
-              type="button"
-              className={styles.iconBtn}
-              aria-label="上一幕"
-              disabled={safeIndex === 0}
-              onClick={() => {
-                setActiveIndex((prev) => Math.max(0, prev - 1));
-                setPlayNonce((n) => n + 1);
-              }}
-            >
-              ‹
-            </button>
-            <button
-              type="button"
-              className={styles.playPauseBtn}
-              aria-label={isPaused ? '继续播放' : '暂停播放'}
-              onClick={() => setIsPaused((prev) => !prev)}
-            >
-              {isPaused ? '继续播放' : '暂停'}
-            </button>
-            <button
-              type="button"
-              className={styles.iconBtn}
-              aria-label={safeIndex + 1 < validEntries.length ? '下一幕' : '进入正文'}
-              onClick={() => {
-                if (safeIndex + 1 < validEntries.length) {
-                  setActiveIndex((prev) => prev + 1);
+              <button
+                type="button"
+                className={styles.playPauseBtn}
+                aria-label={isPaused ? '继续预览' : '暂停预览'}
+                onClick={() => setIsPaused((prev) => !prev)}
+                data-testid="flashback-preview-play-toggle"
+              >
+                {isPaused ? '播放预览' : '暂停预览'}
+              </button>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                aria-label="下一幕"
+                disabled={safeIndex + 1 >= validEntries.length}
+                onClick={() => {
+                  setActiveIndex((prev) => Math.min(validEntries.length - 1, prev + 1));
                   setPlayNonce((n) => n + 1);
-                } else {
-                  finishWithTransition();
-                }
-              }}
-            >
-              ›
-            </button>
+                }}
+              >
+                ›
+              </button>
+            </div>
           </div>
 
-          <div className={styles.presetGroup} role="group" aria-label="闪回节奏">
-            {FLASHBACK_PRESET_LIST.map((spec) => {
-              const active = spec.id === preset;
+          <div className={styles.progressTrack} aria-label="闪回进度">
+            {validEntries.map((entry, idx) => {
+              const active = idx === safeIndex;
               return (
                 <button
-                  key={spec.id}
+                  key={`preview-seg-${entry.originalIndex}`}
                   type="button"
-                  aria-pressed={active}
-                  className={`${styles.presetBtn} ${
-                    active ? styles.presetBtnActive : ''
-                  }`}
+                  className={styles.progressSegment}
+                  aria-label={`预览第 ${idx + 1} 幕`}
                   onClick={() => {
-                    setPreset(spec.id);
+                    setActiveIndex(idx);
                     setPlayNonce((n) => n + 1);
                   }}
                 >
-                  {spec.label}
+                  <span className={styles.progressRail} style={durationStyle}>
+                    <span
+                      className={`${styles.progressFill} ${
+                        active ? styles.progressFillDone : ''
+                      }`}
+                    />
+                  </span>
                 </button>
               );
             })}
           </div>
+
+          <div className={styles.editorFramingGrid}>
+            <label className={styles.editorRange}>
+              <span>放大</span>
+              <input
+                type="range"
+                min={MIN_FLASHBACK_ZOOM}
+                max={MAX_FLASHBACK_ZOOM}
+                step={0.05}
+                value={framing.zoom}
+                onChange={(event) => updateFraming({ zoom: Number(event.target.value) })}
+                data-testid="flashback-preview-zoom"
+              />
+              <output>{framing.zoom.toFixed(2)}×</output>
+            </label>
+            <label className={styles.editorRange}>
+              <span>横向取景</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={framing.focusX}
+                onChange={(event) => updateFraming({ focusX: Number(event.target.value) })}
+                data-testid="flashback-preview-focus-x"
+              />
+              <output>{framing.focusX}%</output>
+            </label>
+            <label className={styles.editorRange}>
+              <span>纵向取景</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={framing.focusY}
+                onChange={(event) => updateFraming({ focusY: Number(event.target.value) })}
+                data-testid="flashback-preview-focus-y"
+              />
+              <output>{framing.focusY}%</output>
+            </label>
+          </div>
+
+          <div className={styles.editorDockBottom}>
+            <div className={styles.presetGroup} role="group" aria-label="闪回节奏">
+              {FLASHBACK_PRESET_LIST.map((spec) => {
+                const active = spec.id === preset;
+                return (
+                  <button
+                    key={spec.id}
+                    type="button"
+                    aria-pressed={active}
+                    className={`${styles.presetBtn} ${active ? styles.presetBtnActive : ''}`}
+                    onClick={() => {
+                      setPreset(spec.id);
+                      onPresetChange?.(spec.id);
+                      setPlayNonce((n) => n + 1);
+                    }}
+                  >
+                    {spec.label}
+                  </button>
+                );
+              })}
+            </div>
+            <span className={styles.editorFrameMeta}>
+              第 {safeIndex + 1} 幕 · {Math.round(currentDurationMs / 100) / 10}s
+            </span>
+          </div>
         </div>
-      </footer>
+      ) : null}
 
       <div
-        className={`${styles.whiteFlash} ${
-          isFlashingOut ? styles.whiteFlashOn : ''
-        }`}
+        className={`${styles.whiteFlash} ${isFlashingOut ? styles.whiteFlashOn : ''}`}
         aria-hidden="true"
       />
     </div>

@@ -84,6 +84,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  gap: 8px;
   min-width: 88px;
   flex-shrink: 0;
 }
@@ -107,6 +108,34 @@
 .replayBtn:hover {
   background: rgba(227, 107, 85, 0.18);
   border-color: rgba(227, 107, 85, 0.65);
+}
+
+.likeNotice {
+  margin-top: 18px;
+  padding: 10px 12px;
+  border: 1px solid rgba(184, 84, 59, 0.2);
+  border-radius: 10px;
+  background: rgba(255, 241, 234, 0.72);
+  color: #8b4b37;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+@media (max-width: 560px) {
+  .topbar {
+    gap: 7px;
+    padding: 9px 10px;
+  }
+
+  .topbarRight {
+    min-width: 0;
+    gap: 5px;
+  }
+
+  .backBtn {
+    padding: 6px 9px;
+    font-size: 11.5px;
+  }
 }
 
 .scrollArea {

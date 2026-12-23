@@ -34,6 +34,20 @@ export interface AdminDashboardStats {
   journalPublishedCount: number;
   journalArchivedCount: number;
   pendingJournals: Array<Pick<JournalRow, 'id' | 'title' | 'slug' | 'travel_date' | 'status'>>;
+  recentJournals: Array<
+    Pick<
+      JournalRow,
+      | 'id'
+      | 'title'
+      | 'slug'
+      | 'travel_date'
+      | 'status'
+      | 'permission_status'
+      | 'author_name'
+      | 'author_display_mode'
+      | 'updated_at'
+    >
+  >;
 }
 
 export interface MediaReferenceSummary {
@@ -53,7 +67,9 @@ export async function fetchAdminDashboardStats(): Promise<AdminDashboardStats> {
     client.from('media').select('id', { count: 'exact', head: true }),
     client
       .from('journals')
-      .select('id, title, slug, travel_date, status, permission_status')
+      .select(
+        'id, title, slug, travel_date, status, permission_status, author_name, author_display_mode, updated_at'
+      )
       .order('travel_date', { ascending: false }),
   ]);
 
@@ -81,6 +97,10 @@ export async function fetchAdminDashboardStats(): Promise<AdminDashboardStats> {
     journalPublishedCount: journals.filter((j) => j.status === 'published').length,
     journalArchivedCount: journals.filter((j) => j.status === 'archived').length,
     pendingJournals,
+    recentJournals: journals
+      .slice()
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+      .slice(0, 5),
   };
 }
 

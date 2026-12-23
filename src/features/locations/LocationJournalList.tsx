@@ -1,6 +1,9 @@
+import { useMemo } from 'react';
 import type { PublicJournalDetail, PublicJournalSummary } from '../../types/domain';
 import type { JournalExpandSourceRect } from '../../stores/useTransitionStore';
 import { BlockRenderer } from '../journals/BlockRenderer';
+import { JournalCommentsSection } from '../engagement/JournalCommentsSection';
+import { useMediaLikes } from '../engagement/useMediaLikes';
 import styles from './LocationJournalList.module.css';
 
 export interface LocationJournalEntry {
@@ -30,6 +33,22 @@ export function LocationJournalList({
   loading,
   onOpenFullScreen,
 }: LocationJournalListProps) {
+  const imageIds = useMemo(
+    () =>
+      entries.flatMap((entry) => {
+        if (!entry.detail) return [];
+        return entry.detail.blocks.flatMap((block) => {
+          if (block.blockType === 'image') return [block.payload.mediaId];
+          if (block.blockType === 'dual_image') {
+            return block.payload.items.map((item) => item.mediaId);
+          }
+          return [];
+        });
+      }),
+    [entries]
+  );
+  const mediaLikes = useMediaLikes(imageIds);
+
   if (loading) {
     return (
       <div className={styles.empty} role="status">
@@ -135,7 +154,13 @@ export function LocationJournalList({
                   blocks={detail.blocks}
                   journalTitle={detail.title}
                   enableLightbox
+                  likeStates={mediaLikes.states}
+                  likePendingIds={mediaLikes.pendingIds}
+                  onToggleLike={(mediaId) => {
+                    void mediaLikes.toggleLike(mediaId);
+                  }}
                 />
+                <JournalCommentsSection journalId={detail.id} />
               </div>
             ) : (
               <div className={styles.detailError}>这篇手记暂无可展示的正文内容。</div>

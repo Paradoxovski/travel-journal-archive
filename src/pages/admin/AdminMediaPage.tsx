@@ -905,8 +905,12 @@ export function AdminMediaPage() {
         </div>
       ) : null}
 
+      <div className={mediaStyles.mediaWorkspace}>
       {/* 1. 精简批量上传面板（逐张进度已移至右侧可拉出橱窗，绝不遮挡照片网格） */}
-      <section className={styles.panel} data-tour="media-batch-upload">
+      <section
+        className={`${styles.panel} ${mediaStyles.mediaUploadPanel}`}
+        data-tour="media-batch-upload"
+      >
         <div className={styles.pageHeader} style={{ marginBottom: 10 }}>
           <h2 className={styles.panelTitle} style={{ margin: 0 }}>
             批量上传图片
@@ -968,11 +972,12 @@ export function AdminMediaPage() {
         </div>
       </section>
 
-      {/* 2. 清爽极简嵌套文件夹栏 + 原地点击小面板 */}
+      {/* 右侧竖向文件夹栏：与左侧照片区并排，充分利用宽屏空间 */}
       <section
         ref={folderSectionRef}
-        className={styles.panel}
+        className={`${styles.panel} ${mediaStyles.mediaFolderRail}`}
         data-tour="media-folders"
+        aria-label="照片文件夹管理栏"
       >
         <div className={styles.pageHeader} style={{ marginBottom: 10 }}>
           <h2 className={styles.panelTitle} style={{ margin: 0 }}>
@@ -1217,7 +1222,7 @@ export function AdminMediaPage() {
 
       {/* 3. 前置 IndexedDB 三态待清理恢复队列 */}
       {del.pendingTasks.length > 0 ? (
-        <section className={styles.panel}>
+        <section className={`${styles.panel} ${mediaStyles.mediaPendingPanel}`}>
           <h2 className={styles.panelTitle}>
             待恢复的媒体清理任务（IndexedDB · {del.pendingTasks.length}）
           </h2>
@@ -1249,7 +1254,10 @@ export function AdminMediaPage() {
       ) : null}
 
       {/* 4. 媒体网格 + 批量移动工具条 */}
-      <section className={styles.panel} data-tour="media-grid">
+      <section
+        className={`${styles.panel} ${mediaStyles.mediaGridPanel}`}
+        data-tour="media-grid"
+      >
         <div className={styles.pageHeader} style={{ marginBottom: 12 }}>
           <h2 className={styles.panelTitle} style={{ margin: 0 }}>
             当前视图照片（{visibleItems.length}）
@@ -1398,6 +1406,7 @@ export function AdminMediaPage() {
           </div>
         )}
       </section>
+      </div>
 
       {/* 右侧可拉出上传进度橱窗（收回态仍实时显示总进度与上传状况，不遮挡视野） */}
       <aside

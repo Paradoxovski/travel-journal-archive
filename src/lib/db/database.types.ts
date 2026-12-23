@@ -118,6 +118,21 @@ export type JournalBlockRow = {
   updated_at: string;
 };
 
+export type JournalCommentRow = {
+  id: string;
+  journal_id: string;
+  user_id: string;
+  author_name: string;
+  content: string;
+  created_at: string;
+};
+
+export type MediaLikeRow = {
+  media_id: string;
+  user_id: string;
+  created_at: string;
+};
+
 export type PublicJournalViewRow = {
   id: string;
   public_trip_id: string | null;
@@ -159,6 +174,19 @@ export type DeleteMediaCheckedResult = {
 export type Database = {
   public: {
     Tables: {
+      journal_comments: {
+        Row: JournalCommentRow;
+        Insert: Partial<JournalCommentRow> &
+          Pick<JournalCommentRow, 'journal_id' | 'user_id' | 'author_name' | 'content'>;
+        Update: Partial<JournalCommentRow>;
+        Relationships: [];
+      };
+      media_likes: {
+        Row: MediaLikeRow;
+        Insert: Partial<MediaLikeRow> & Pick<MediaLikeRow, 'media_id' | 'user_id'>;
+        Update: Partial<MediaLikeRow>;
+        Relationships: [];
+      };
       media_folders: {
         Row: MediaFolderRow;
         Insert: Partial<MediaFolderRow> & Pick<MediaFolderRow, 'name'>;

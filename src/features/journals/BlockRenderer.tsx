@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { JournalBlock } from '../../types/blocks';
+import { ImageLikeButton } from '../engagement/ImageLikeButton';
+import type { MediaLikeState } from '../../lib/supabase/engagementApi';
 import styles from './BlockRenderer.module.css';
 
 const FALLBACK_IMAGE_URL = '/fallback-cover.svg';
@@ -80,6 +82,10 @@ export interface BlockRendererProps {
   journalTitle: string;
   /** 是否启用点击图片放大灯箱（公开阅读页开启，编辑器实时预览默认关闭） */
   enableLightbox?: boolean;
+  /** 公开阅读页的真实图片点赞状态；编辑器预览不传时不显示点赞入口。 */
+  likeStates?: Readonly<Record<string, MediaLikeState>>;
+  likePendingIds?: ReadonlySet<string>;
+  onToggleLike?: (mediaId: string) => void;
 }
 
 /**
@@ -91,6 +97,9 @@ export function BlockRenderer({
   blocks,
   journalTitle,
   enableLightbox = false,
+  likeStates,
+  likePendingIds,
+  onToggleLike,
 }: BlockRendererProps) {
   const [lightboxImage, setLightboxImage] = useState<LightboxImage | null>(null);
 
@@ -115,6 +124,20 @@ export function BlockRenderer({
 
   const orderedBlocks = blocks.slice().sort((a, b) => a.sortOrder - b.sortOrder);
   const handleZoom = enableLightbox ? setLightboxImage : undefined;
+  const renderLikeButton = (mediaId: string | undefined) => {
+    if (!onToggleLike || !mediaId) return null;
+    const state = likeStates?.[mediaId] ?? { count: 0, likedByMe: false };
+    return (
+      <div className={styles.likeRow}>
+        <ImageLikeButton
+          count={state.count}
+          liked={state.likedByMe}
+          pending={Boolean(likePendingIds?.has(mediaId))}
+          onToggle={() => onToggleLike(mediaId)}
+        />
+      </div>
+    );
+  };
 
   return (
     <div className={styles.blocks}>
@@ -184,6 +207,7 @@ export function BlockRenderer({
                 {caption ? (
                   <figcaption className={styles.caption}>{caption}</figcaption>
                 ) : null}
+                {renderLikeButton(block.payload.mediaId)}
               </figure>
             );
           }
@@ -219,6 +243,7 @@ export function BlockRenderer({
                           {caption}
                         </figcaption>
                       ) : null}
+                      {renderLikeButton(item.mediaId)}
                     </figure>
                   );
                 })}

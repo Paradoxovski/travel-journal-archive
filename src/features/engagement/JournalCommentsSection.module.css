@@ -1,0 +1,266 @@
+.section {
+  margin-top: 46px;
+  padding-top: 28px;
+  border-top: 1px solid var(--paper-border);
+}
+
+.headingRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.eyebrow {
+  display: block;
+  margin-bottom: 4px;
+  color: #a35d42;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.18em;
+}
+
+.title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  color: var(--ink-main);
+  font-family: var(--font-serif);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.count {
+  color: #9b725b;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.headingLine {
+  flex: 1;
+  height: 1px;
+  margin-bottom: 5px;
+  background: linear-gradient(90deg, #dac9b4, transparent);
+}
+
+.composer {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 20px;
+  padding: 13px;
+  border: 1px solid #e4d7c5;
+  border-radius: 14px;
+  background: rgba(255, 252, 246, 0.72);
+}
+
+.composerBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.textarea {
+  display: block;
+  width: 100%;
+  min-height: 76px;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 9px 11px;
+  border: 1px solid #d8cbb7;
+  border-radius: 10px;
+  background: #fffefa;
+  color: var(--ink-main);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.textarea:focus {
+  outline: none;
+  border-color: var(--rust);
+  box-shadow: 0 0 0 3px rgba(184, 84, 59, 0.1);
+}
+
+.composerFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 7px;
+}
+
+.charCount {
+  color: #988775;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.submitBtn,
+.loginBtn,
+.retryBtn {
+  min-height: 32px;
+  padding: 5px 14px;
+  border: 1px solid var(--rust);
+  border-radius: 999px;
+  background: var(--rust);
+  color: #fffaf3;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.submitBtn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.loginPrompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border: 1px dashed #d6c7b2;
+  border-radius: 12px;
+  background: #fbf7ef;
+  color: #725e4d;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.loginBtn {
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 12px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: #fff1ec;
+  color: #8d3925;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.retryBtn {
+  min-height: 26px;
+  padding: 2px 10px;
+  background: transparent;
+  color: #8d3925;
+}
+
+.empty {
+  padding: 20px 4px 8px;
+  color: #8b7b6a;
+  font-size: 12.5px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 2px;
+  border-bottom: 1px solid #eee5d8;
+}
+
+.itemBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.itemMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  color: #86745f;
+  font-size: 11px;
+}
+
+.itemMeta strong {
+  color: #46392d;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.mine {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #f7e7da;
+  color: #9c543b;
+  font-size: 10px;
+}
+
+.itemMeta time {
+  font-variant-numeric: tabular-nums;
+}
+
+.deleteBtn {
+  margin-left: auto;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #9b7c6d;
+  font: inherit;
+  cursor: pointer;
+}
+
+.deleteBtn:hover:not(:disabled) {
+  background: #fff0e9;
+  color: #a34128;
+}
+
+.deleteBtn:disabled {
+  opacity: 0.5;
+}
+
+.itemText {
+  margin: 5px 0 0;
+  color: #40362d;
+  font-size: 13.5px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 640px) {
+  .section {
+    margin-top: 34px;
+    padding-top: 22px;
+  }
+
+  .title {
+    font-size: 18px;
+  }
+
+  .composer {
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .item {
+    gap: 8px;
+  }
+}

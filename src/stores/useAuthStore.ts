@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   checkIsCurrentUserAdmin,
+  getDisplayNameFromSession,
   getCurrentSession,
   signOutAuth,
   subscribeAuthStateChange,
@@ -17,12 +18,14 @@ interface AuthDerivedState {
   authStatus: AuthStatus;
   userId: string | null;
   email: string | null;
+  displayName: string | null;
   isAdmin: boolean;
   error: string | null;
   setDerivedFromSession: (
     userId: string | null,
     email: string | null,
-    isAdmin: boolean
+    isAdmin: boolean,
+    displayName?: string | null
   ) => void;
   setError: (error: string | null) => void;
   initAuth: () => () => void;
@@ -35,14 +38,18 @@ export const useAuthStore = create<AuthDerivedState>((set) => ({
   authStatus: 'loading',
   userId: null,
   email: null,
+  displayName: null,
   isAdmin: false,
   error: null,
 
-  setDerivedFromSession: (userId, email, isAdmin) =>
+  setDerivedFromSession: (userId, email, isAdmin, displayName) =>
     set({
       authStatus: userId ? 'signed_in' : 'signed_out',
       userId,
       email,
+      displayName: userId
+        ? (displayName?.trim() || email?.split('@')[0] || null)
+        : null,
       isAdmin: Boolean(userId && isAdmin),
       error: null,
     }),
@@ -55,6 +62,7 @@ export const useAuthStore = create<AuthDerivedState>((set) => ({
         authStatus: 'signed_out',
         userId: null,
         email: null,
+        displayName: null,
         isAdmin: false,
         error: '缺少 Supabase 公开环境变量配置',
       });
@@ -63,7 +71,11 @@ export const useAuthStore = create<AuthDerivedState>((set) => ({
 
     let disposed = false;
 
-    const applySession = (userId: string | null, email: string | null) => {
+    const applySession = (
+      userId: string | null,
+      email: string | null,
+      displayName: string | null
+    ) => {
       const seq = ++activeVerifySeq;
       if (!userId) {
         if (!disposed) {
@@ -71,6 +83,7 @@ export const useAuthStore = create<AuthDerivedState>((set) => ({
             authStatus: 'signed_out',
             userId: null,
             email: null,
+            displayName: null,
             isAdmin: false,
             error: null,
           });
@@ -88,6 +101,7 @@ export const useAuthStore = create<AuthDerivedState>((set) => ({
             authStatus: 'signed_in',
             userId,
             email,
+            displayName,
             isAdmin,
             error: null,
           });
@@ -100,6 +114,7 @@ export const useAuthStore = create<AuthDerivedState>((set) => ({
             authStatus: 'signed_in',
             userId,
             email,
+            displayName,
             isAdmin: false,
             error: '管理员权限探测失败',
           });
@@ -109,7 +124,11 @@ export const useAuthStore = create<AuthDerivedState>((set) => ({
     getCurrentSession()
       .then((session) => {
         if (!disposed) {
-          applySession(session?.user?.id ?? null, session?.user?.email ?? null);
+          applySession(
+            session?.user?.id ?? null,
+            session?.user?.email ?? null,
+            getDisplayNameFromSession(session)
+          );
         }
       })
       .catch(() => {
@@ -118,6 +137,7 @@ export const useAuthStore = create<AuthDerivedState>((set) => ({
             authStatus: 'signed_out',
             userId: null,
             email: null,
+            displayName: null,
             isAdmin: false,
             error: '读取登录状态失败',
           });
@@ -126,7 +146,11 @@ export const useAuthStore = create<AuthDerivedState>((set) => ({
 
     const unsubscribe = subscribeAuthStateChange((_event, session) => {
       if (!disposed) {
-        applySession(session?.user?.id ?? null, session?.user?.email ?? null);
+        applySession(
+          session?.user?.id ?? null,
+          session?.user?.email ?? null,
+          getDisplayNameFromSession(session)
+        );
       }
     });
 
@@ -143,6 +167,7 @@ export const useAuthStore = create<AuthDerivedState>((set) => ({
       authStatus: 'signed_out',
       userId: null,
       email: null,
+      displayName: null,
       isAdmin: false,
       error: null,
     });

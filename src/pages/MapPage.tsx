@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom';
 import { BrandMark } from '../components/BrandMark';
 import { GlassMenuButton } from '../components/GlassMenuButton';
+import { PublicAccountDock } from '../features/account/PublicAccountDock';
 import { ArchivalDirectory } from '../features/archive/ArchivalDirectory';
 import { GlobeCoverOverlay } from '../features/cover/GlobeCoverOverlay';
 import { IntroPreloader } from '../features/cover/IntroPreloader';
@@ -886,6 +887,9 @@ export function MapPage() {
         onOpenJournal={handleOpenJournal}
         onClose={handleCloseDrawer}
       />
+
+      {/* 封面阶段完全不渲染用户栏，也不占用或预留右上角空间；进入档案地图后才显示。 */}
+      {!isCoverVisible ? <PublicAccountDock variant="map" /> : null}
     </main>
   );
 }

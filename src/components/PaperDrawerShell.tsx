@@ -74,6 +74,7 @@ export function PaperDrawerShell({
       style={!isMobile ? resizeCtrl.containerStyle : undefined}
       aria-label={ariaLabel}
       aria-hidden={!open}
+      data-account-avoid
       data-testid="location-drawer-shell"
       data-expanded={resizeCtrl.isPseudoFullscreen || expanded ? 'true' : 'false'}
       data-pseudo-fullscreen={resizeCtrl.isPseudoFullscreen ? 'true' : 'false'}

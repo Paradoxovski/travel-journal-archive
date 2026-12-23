@@ -101,6 +101,12 @@
   text-align: center;
 }
 
+.likeRow {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 7px;
+}
+
 .emptyNotice {
   margin: 12px 0;
   padding: 24px;

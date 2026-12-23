@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { FlashbackOverlay } from '../features/flashback/FlashbackOverlay';
 import { hasPlayableFlashback } from '../features/flashback/flashbackTiming';
+import { PublicAccountDock } from '../features/account/PublicAccountDock';
+import { JournalCommentsSection } from '../features/engagement/JournalCommentsSection';
+import { useMediaLikes } from '../features/engagement/useMediaLikes';
 import { BlockRenderer } from '../features/journals/BlockRenderer';
 import { JournalMetaHeader } from '../features/journals/JournalMetaHeader';
 import { useReducedMotion } from '../hooks/useReducedMotion';
@@ -32,6 +35,18 @@ export function JournalReaderPage() {
   const [flashbackKey, setFlashbackKey] = useState(0);
   const [readProgress, setReadProgress] = useState(0);
   const [showTopbarTitle, setShowTopbarTitle] = useState(false);
+  const journalImageIds = useMemo(() => {
+    if (!journal) return [];
+    const ids: string[] = [];
+    for (const block of journal.blocks) {
+      if (block.blockType === 'image') ids.push(block.payload.mediaId);
+      else if (block.blockType === 'dual_image') {
+        ids.push(...block.payload.items.map((item) => item.mediaId));
+      }
+    }
+    return ids.filter(Boolean);
+  }, [journal]);
+  const mediaLikes = useMediaLikes(journalImageIds);
 
   const isGlobe = useBrowsingStore((s) => s.isGlobe);
   const peekValidSnapshot = useBrowsingStore((s) => s.peekValidSnapshot);
@@ -176,6 +191,7 @@ export function JournalReaderPage() {
               ✦ 重播闪回
             </button>
           ) : null}
+          <PublicAccountDock variant="inline" />
         </div>
         <div
           className={styles.progressBar}
@@ -221,7 +237,18 @@ export function JournalReaderPage() {
               blocks={journal.blocks}
               journalTitle={journal.title}
               enableLightbox
+              likeStates={mediaLikes.states}
+              likePendingIds={mediaLikes.pendingIds}
+              onToggleLike={(mediaId) => {
+                void mediaLikes.toggleLike(mediaId);
+              }}
             />
+            {mediaLikes.error ? (
+              <div className={styles.likeNotice} role="status">
+                {mediaLikes.error}
+              </div>
+            ) : null}
+            <JournalCommentsSection journalId={journal.id} />
           </article>
         )}
       </div>

@@ -58,6 +58,11 @@ export interface FlashbackMediaItem {
   mediaId: string;
   url: string;
   caption?: string;
+  /** 全屏 cover 基础上的额外放大倍率（1–3），用于调整取景紧致度。 */
+  zoom?: number;
+  /** 放大后的取景中心，0–100 百分比，默认 50/50。 */
+  focusX?: number;
+  focusY?: number;
 }
 
 export interface FlashbackConfig {

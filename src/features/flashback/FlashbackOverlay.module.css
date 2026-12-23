@@ -4,9 +4,7 @@
   position: fixed;
   inset: 0;
   z-index: 1000;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
+  display: block;
   overflow: hidden;
   background: #05070c;
   color: #f3f5f9;
@@ -47,7 +45,10 @@
 
 /* 顶部信息栏 */
 .topBar {
-  position: relative;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
   z-index: 10;
   display: flex;
   align-items: center;
@@ -98,6 +99,10 @@
 }
 
 .topActions {
+  position: absolute;
+  top: 20px;
+  right: 26px;
+  z-index: 11;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -164,11 +169,14 @@
 }
 
 .frameImg {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
   transform-origin: center center;
+  will-change: transform;
 }
 
 .frameImgAnimated {
@@ -182,14 +190,14 @@
 @keyframes flashbackKenBurns {
   0% {
     opacity: 0.7;
-    transform: scale(1.06);
+    transform: scale(calc(var(--fb-zoom, 1) * 1.04));
   }
   12% {
     opacity: 1;
   }
   100% {
     opacity: 1;
-    transform: scale(1);
+    transform: scale(var(--fb-zoom, 1));
   }
 }
 
@@ -409,10 +417,156 @@
   opacity: 0.92;
 }
 
+/* 正式闪回：图像始终铺满整个视口，不再有相框、字幕、底栏或节奏选项。 */
+.fullscreenStage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #03050a;
+  pointer-events: none;
+}
+
+.fullscreenScrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      180deg,
+      rgba(4, 6, 11, 0.7) 0%,
+      rgba(4, 6, 11, 0.24) 13%,
+      rgba(4, 6, 11, 0) 27%,
+      rgba(4, 6, 11, 0) 80%,
+      rgba(4, 6, 11, 0.16) 100%
+    );
+}
+
+.topBar {
+  padding-right: 228px;
+}
+
+.editorPreviewTag {
+  padding: 4px 9px;
+  border: 1px solid rgba(255, 203, 154, 0.34);
+  border-radius: 999px;
+  background: rgba(124, 66, 42, 0.42);
+  color: #ffe0c0;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* 以下控件只在管理员编辑器的闪回预览中出现。 */
+.editorDock {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  z-index: 12;
+  transform: translateX(-50%);
+  width: min(780px, calc(100vw - 28px));
+  box-sizing: border-box;
+  padding: 13px 16px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  border-radius: 18px;
+  background:
+    radial-gradient(ellipse 70% 100% at 50% 0%, rgba(73, 94, 132, 0.18), transparent 80%),
+    rgba(8, 12, 20, 0.88);
+  color: #f2f5fa;
+  box-shadow:
+    0 22px 54px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+}
+
+.editorDockTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.editorDockHint {
+  color: rgba(233, 239, 248, 0.68);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.editorDock .progressTrack {
+  width: 100%;
+  margin: 9px 0 11px;
+}
+
+.editorFramingGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 11px;
+}
+
+.editorRange {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  color: rgba(234, 240, 250, 0.76);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.editorRange input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  accent-color: #e17b5d;
+  cursor: pointer;
+}
+
+.editorRange output {
+  min-width: 38px;
+  color: #ffd7b6;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.editorDockBottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.editorFrameMeta {
+  color: rgba(220, 228, 241, 0.54);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
 @media (max-width: 640px) {
   .topBar {
-    padding: 14px 16px 0;
+    padding: 13px 156px 0 14px;
     gap: 10px;
+  }
+
+  .topActions {
+    top: 13px;
+    right: 12px;
+    gap: 7px;
+  }
+
+  .eyebrow {
+    font-size: 9px;
+    letter-spacing: 0.1em;
+    gap: 5px;
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow: visible;
+    line-height: 1.45;
   }
 
   .journalTitle {
@@ -422,6 +576,29 @@
   .skipBtn {
     padding: 6px 11px;
     font-size: 11px;
+  }
+
+  .editorPreviewTag {
+    display: none;
+  }
+
+  .editorDock {
+    left: 10px;
+    right: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    width: auto;
+    padding: 10px 11px;
+    transform: none;
+  }
+
+  .editorDockHint {
+    font-size: 10px;
+  }
+
+  .editorFramingGrid {
+    grid-template-columns: 1fr;
+    gap: 7px;
+    margin: 8px 0 9px;
   }
 
   .stage {

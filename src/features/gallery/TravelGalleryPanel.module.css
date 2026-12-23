@@ -556,6 +556,30 @@
 }
 
 /* 纯净无地点文字照片卡 */
+.photoCardShell {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.gridItem .photoCardShell {
+  height: 100%;
+}
+
+.photoCardShell > .photoCard {
+  height: 100%;
+}
+
+.galleryLikeOverlay {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  pointer-events: auto;
+}
+
 .photoCard {
   position: relative;
   display: block;
@@ -726,6 +750,13 @@
   gap: 12px;
   color: rgba(226, 234, 246, 0.78);
   font-size: 12px;
+}
+
+.inspectActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .inspectCloseBtn {

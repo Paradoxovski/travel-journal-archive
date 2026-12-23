@@ -4,6 +4,11 @@ import type { JournalBlockRow, Json, MediaRow } from '../../lib/db/database.type
 import { FALLBACK_COVER_URL, resolveMediaUrl } from '../../lib/storage/mediaStorage';
 import type { SaveJournalBlockInput } from '../../lib/supabase/adminApi';
 import type { FlashbackPreset, JournalBlock } from '../../types/blocks';
+import {
+  DEFAULT_FLASHBACK_FOCUS,
+  DEFAULT_FLASHBACK_ZOOM,
+  normalizeFlashbackFraming,
+} from '../flashback/flashbackFraming';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -62,6 +67,9 @@ export interface EditableFlashbackItem {
   _clientKey: string;
   mediaId: string;
   caption: string;
+  zoom: number;
+  focusX: number;
+  focusY: number;
 }
 
 export interface EditableFlashbackConfig {
@@ -384,10 +392,18 @@ export function fromDbFlashbackConfig(raw: Json | null | undefined): EditableFla
   if (Array.isArray(raw.items)) {
     for (const item of raw.items) {
       if (!isRecord(item)) continue;
+      const framing = normalizeFlashbackFraming({
+        zoom: item.zoom,
+        focusX: item.focus_x,
+        focusY: item.focus_y,
+      });
       items.push({
         _clientKey: createClientKey('fb'),
         mediaId: typeof item.media_id === 'string' ? item.media_id : '',
         caption: typeof item.caption === 'string' ? item.caption : '',
+        zoom: framing.zoom,
+        focusX: framing.focusX,
+        focusY: framing.focusY,
       });
     }
   }
@@ -422,6 +438,15 @@ export function toDbFlashbackConfig(config: EditableFlashbackConfig): {
         const entry: { [key: string]: Json | undefined } = { media_id: item.mediaId };
         if (item.caption.trim()) {
           entry.caption = item.caption.trim();
+        }
+        if (item.zoom !== DEFAULT_FLASHBACK_ZOOM) {
+          entry.zoom = item.zoom;
+        }
+        if (item.focusX !== DEFAULT_FLASHBACK_FOCUS) {
+          entry.focus_x = item.focusX;
+        }
+        if (item.focusY !== DEFAULT_FLASHBACK_FOCUS) {
+          entry.focus_y = item.focusY;
         }
         return entry;
       }),

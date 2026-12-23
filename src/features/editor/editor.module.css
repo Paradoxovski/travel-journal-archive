@@ -71,7 +71,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
   gap: 18px;
-  align-items: start;
+  /* 两列都撑满同一行高：右侧预览栏才有完整的 sticky 轨道可跟随长手记。
+     旧值 start 会让预览栏高度仅有自身高度，主栏下滚后整栏一起滚出视口。 */
+  align-items: stretch;
 }
 
 .workbenchEditOnly {
@@ -234,6 +236,97 @@
   color: #8b3119;
 }
 
+.flashbackPanelHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.flashbackPresetRow {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.flashbackPresetRow > div {
+  min-width: 190px;
+}
+
+.flashbackPresetHint {
+  flex: 1;
+  min-width: 220px;
+  max-width: 560px;
+  margin: 0 0 3px;
+  color: #81705f;
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+
+.flashbackItemCard {
+  align-items: flex-start;
+}
+
+.flashbackThumb {
+  width: 92px;
+  height: 66px;
+  object-fit: cover;
+  border: 1px solid #e4dac9;
+  border-radius: 8px;
+  background: #eee4d4;
+  flex: none;
+}
+
+.flashbackItemTitle {
+  margin-bottom: 5px;
+  color: #6b5744;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.flashbackFramingGrid {
+  flex-basis: 100%;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed #d9cebd;
+}
+
+.flashbackRange {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  color: #786553;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.flashbackRange input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--rust);
+  cursor: pointer;
+}
+
+.flashbackRange output {
+  min-width: 42px;
+  color: #8e4e35;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 1024px) {
   .mobileTabs {
     display: flex;
@@ -269,5 +362,15 @@
 
   .previewPaper {
     padding: 18px 14px 26px;
+  }
+
+  .flashbackFramingGrid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .flashbackThumb {
+    width: 72px;
+    height: 56px;
   }
 }

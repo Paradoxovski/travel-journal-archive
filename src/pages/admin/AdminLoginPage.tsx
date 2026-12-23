@@ -1,7 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import styles from '../../features/admin/admin.module.css';
-import { signInWithEmailPassword, signOutAuth } from '../../lib/supabase/authApi';
+import {
+  getDisplayNameFromSession,
+  signInWithEmailPassword,
+  signOutAuth,
+} from '../../lib/supabase/authApi';
 import { isSupabaseConfigured } from '../../lib/supabase/client';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { formatAuthError } from '../../utils/errorFormat';
@@ -55,7 +59,12 @@ export function AdminLoginPage() {
         return;
       }
 
-      setDerivedFromSession(session.user.id, session.user.email ?? trimmedEmail, true);
+      setDerivedFromSession(
+        session.user.id,
+        session.user.email ?? trimmedEmail,
+        true,
+        getDisplayNameFromSession(session)
+      );
       navigate('/admin', { replace: true });
     } catch (error) {
       setErrorMsg(formatAuthError(error));

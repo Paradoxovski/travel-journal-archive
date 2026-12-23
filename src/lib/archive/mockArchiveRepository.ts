@@ -102,7 +102,13 @@ interface RawMockJournal {
   authorDisplayMode: AuthorDisplayMode;
   flashbackConfig: {
     defaultPreset?: 'slow' | 'cinema' | 'fast';
-    items?: Array<{ mediaId: string; caption?: string }>;
+    items?: Array<{
+      mediaId: string;
+      caption?: string;
+      zoom?: number;
+      focusX?: number;
+      focusY?: number;
+    }>;
   };
   blocks: RawMockBlockInput[];
 }
@@ -934,6 +940,9 @@ export class MockArchiveRepository implements PublicArchiveRepository {
         mediaId: item.mediaId,
         url: mediaMap.get(item.mediaId)?.storageUrl ?? FALLBACK_COVER_URL,
         caption: item.caption,
+        zoom: item.zoom,
+        focusX: item.focusX,
+        focusY: item.focusY,
       })),
     };
 

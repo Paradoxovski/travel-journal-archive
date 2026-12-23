@@ -11,6 +11,8 @@ import {
 } from 'react';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { useResizableWindow } from '../../hooks/useResizableWindow';
+import { ImageLikeButton } from '../engagement/ImageLikeButton';
+import { useMediaLikes } from '../engagement/useMediaLikes';
 import type { PublicGalleryPhoto } from '../../types/domain';
 import styles from './TravelGalleryPanel.module.css';
 
@@ -155,6 +157,8 @@ export function TravelGalleryPanel({
   onRevealPhoto,
 }: TravelGalleryPanelProps) {
   const reducedMotion = useReducedMotion();
+  const galleryPhotoIds = useMemo(() => photos.map((photo) => photo.id), [photos]);
+  const mediaLikes = useMediaLikes(galleryPhotoIds);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const firstSegmentRef = useRef<HTMLDivElement | null>(null);
 
@@ -756,6 +760,7 @@ export function TravelGalleryPanel({
         }`}
         aria-hidden={!isVisible}
         data-testid="travel-gallery-collapsed-group"
+        data-account-avoid
       >
         {/* 按钮旁轮播照片：上下滑动/滚轮换图，新照片原地播放与 Special 手记闪回帧完全同款的淡入 + 缓慢缩放动画；单击立即居中打开橱窗，同位置再点一次飞往地图 */}
         {activeTeaserUrl ? (
@@ -837,54 +842,74 @@ export function TravelGalleryPanel({
   ) => {
     const isRevealing = revealingId === photo.id;
     const isLocatable = Boolean(photo.locationId);
+    const likeState = mediaLikes.states[photo.id] ?? {
+      count: 0,
+      likedByMe: false,
+    };
     return (
-      <button
+      <div
         key={`${photo.id}-${keySuffix}`}
-        type="button"
-        className={`${styles.photoCard} ${aspectClass} ${
-          isRevealing ? styles.photoCardRevealing : ''
-        }`}
-        aria-label={
-          isLocatable
-            ? `查看馆藏旅行照片 ${index + 1}，点击揭晓拍摄地`
-            : `静赏馆藏旅行照片 ${index + 1}`
-        }
-        onClick={() => handlePhotoActivate(photo, index)}
-        data-testid="gallery-photo-card"
-        data-photo-index={index}
-        data-photo-id={photo.id}
-        data-has-location={isLocatable ? 'true' : 'false'}
+        className={`${styles.photoCardShell} ${aspectClass}`}
       >
-        <img
-          className={styles.photoImg}
-          src={photo.storageUrl || photo.thumbUrl || '/fallback-cover.svg'}
-          alt={`馆藏旅行摄影 ${index + 1}`}
-          loading={index < 4 ? 'eager' : 'lazy'}
-          decoding="async"
-          draggable={false}
-          onError={(e) => {
-            const img = e.currentTarget;
-            if (photo.thumbUrl && img.src !== photo.thumbUrl) {
-              img.src = photo.thumbUrl;
-              return;
-            }
-            if (!img.src.endsWith('/fallback-cover.svg')) {
-              img.src = '/fallback-cover.svg';
-            }
-          }}
-        />
-        <div className={styles.photoVeil} aria-hidden="true" />
-        {photo.isSpecial ? (
-          <span className={styles.specialSpark} aria-hidden="true" title="特别馆藏" />
-        ) : null}
-        <span className={styles.revealChip} aria-hidden="true">
-          {isRevealing
-            ? '飞往拍摄坐标…'
-            : isLocatable
-              ? '揭晓拍摄地 →'
-              : '静谧馆藏'}
-        </span>
-      </button>
+        <button
+          type="button"
+          className={`${styles.photoCard} ${
+            isRevealing ? styles.photoCardRevealing : ''
+          }`}
+          aria-label={
+            isLocatable
+              ? `查看馆藏旅行照片 ${index + 1}，点击揭晓拍摄地`
+              : `静赏馆藏旅行照片 ${index + 1}`
+          }
+          onClick={() => handlePhotoActivate(photo, index)}
+          data-testid="gallery-photo-card"
+          data-photo-index={index}
+          data-photo-id={photo.id}
+          data-has-location={isLocatable ? 'true' : 'false'}
+        >
+          <img
+            className={styles.photoImg}
+            src={photo.storageUrl || photo.thumbUrl || '/fallback-cover.svg'}
+            alt={`馆藏旅行摄影 ${index + 1}`}
+            loading={index < 4 ? 'eager' : 'lazy'}
+            decoding="async"
+            draggable={false}
+            onError={(e) => {
+              const img = e.currentTarget;
+              if (photo.thumbUrl && img.src !== photo.thumbUrl) {
+                img.src = photo.thumbUrl;
+                return;
+              }
+              if (!img.src.endsWith('/fallback-cover.svg')) {
+                img.src = '/fallback-cover.svg';
+              }
+            }}
+          />
+          <div className={styles.photoVeil} aria-hidden="true" />
+          {photo.isSpecial ? (
+            <span className={styles.specialSpark} aria-hidden="true" title="特别馆藏" />
+          ) : null}
+          <span className={styles.revealChip} aria-hidden="true">
+            {isRevealing
+              ? '飞往拍摄坐标…'
+              : isLocatable
+                ? '揭晓拍摄地 →'
+                : '静谧馆藏'}
+          </span>
+        </button>
+        <div className={styles.galleryLikeOverlay}>
+          <ImageLikeButton
+            variant="gallery"
+            isolatePointer
+            count={likeState.count}
+            liked={likeState.likedByMe}
+            pending={mediaLikes.pendingIds.has(photo.id)}
+            onToggle={() => {
+              void mediaLikes.toggleLike(photo.id);
+            }}
+          />
+        </div>
+      </div>
     );
   };
 
@@ -992,6 +1017,7 @@ export function TravelGalleryPanel({
         aria-label="动态旅行画廊"
         aria-hidden={!isVisible}
         data-testid="travel-gallery-panel"
+        data-account-avoid
         data-layout-mode={layoutMode}
         data-pseudo-fullscreen={resizeCtrl.isPseudoFullscreen ? 'true' : 'false'}
       >
@@ -1108,13 +1134,26 @@ export function TravelGalleryPanel({
             />
             <div className={styles.inspectFooter}>
               <span>静谧馆藏 · 暂未关联拍摄坐标</span>
-              <button
-                type="button"
-                className={styles.inspectCloseBtn}
-                onClick={() => setInspectPhoto(null)}
-              >
-                返回画廊
-              </button>
+              <div className={styles.inspectActions}>
+                <ImageLikeButton
+                  variant="dark"
+                  count={mediaLikes.states[inspectPhoto.id]?.count ?? 0}
+                  liked={
+                    mediaLikes.states[inspectPhoto.id]?.likedByMe ?? false
+                  }
+                  pending={mediaLikes.pendingIds.has(inspectPhoto.id)}
+                  onToggle={() => {
+                    void mediaLikes.toggleLike(inspectPhoto.id);
+                  }}
+                />
+                <button
+                  type="button"
+                  className={styles.inspectCloseBtn}
+                  onClick={() => setInspectPhoto(null)}
+                >
+                  返回画廊
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -1,5 +1,47 @@
 /* 媒体库清爽嵌套文件夹栏 + 原地小操作面板 + 右侧可拉出上传进度橱窗 */
 
+.mediaWorkspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 316px;
+  grid-template-areas:
+    "upload folders"
+    "pending folders"
+    "grid folders";
+  column-gap: 16px;
+  align-items: start;
+}
+
+.mediaUploadPanel {
+  grid-area: upload;
+  min-width: 0;
+}
+
+.mediaFolderRail {
+  grid-area: folders;
+  min-width: 0;
+  padding: 16px 15px 15px;
+}
+
+.mediaPendingPanel {
+  grid-area: pending;
+}
+
+.mediaGridPanel {
+  grid-area: grid;
+  min-width: 0;
+}
+
+@media (max-width: 1150px) {
+  .mediaWorkspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "folders"
+      "upload"
+      "pending"
+      "grid";
+  }
+}
+
 .breadcrumbRow {
   display: flex;
   flex-wrap: wrap;
@@ -740,6 +782,7 @@
 
   .uploadDockRoot {
     top: auto;
+    right: 0;
     bottom: 16px;
     transform: none;
   }
@@ -753,5 +796,12 @@
 
   .uploadDockPanel {
     max-height: 60dvh;
+  }
+}
+
+/* 桌面端把上传进度入口停在左侧照片区的右边缘，不再压住右侧文件夹栏。 */
+@media (min-width: 1151px) {
+  .uploadDockRoot {
+    right: 352px;
   }
 }
