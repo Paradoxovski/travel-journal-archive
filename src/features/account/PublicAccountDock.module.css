@@ -32,6 +32,10 @@
   z-index: 520;
 }
 
+.dockOpen:not(.inline) {
+  z-index: calc(var(--z-menu-left) + 1);
+}
+
 .accountTrigger {
   display: inline-flex;
   align-items: center;

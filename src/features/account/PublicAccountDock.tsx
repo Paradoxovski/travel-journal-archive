@@ -48,6 +48,8 @@ export function PublicAccountDock({ variant = 'map' }: PublicAccountDockProps) {
   const [nameInput, setNameInput] = useState('');
 
   const visibleName = displayName?.trim() || email?.split('@')[0] || '旅人';
+  // 主动打开账户面板时暂时显示入口，关闭后恢复地图上的碰撞避让。
+  const isAvoiding = avoiding && !open;
 
   useEffect(() => {
     const handleOpen = (event: Event) => {
@@ -252,8 +254,8 @@ export function PublicAccountDock({ variant = 'map' }: PublicAccountDockProps) {
       ref={rootRef}
       className={`${styles.dock} ${variant === 'inline' ? styles.inline : ''} ${
         open ? styles.dockOpen : ''
-      } ${avoiding ? styles.avoiding : ''}`}
-      aria-hidden={avoiding || undefined}
+      } ${isAvoiding ? styles.avoiding : ''}`}
+      aria-hidden={isAvoiding || undefined}
       data-testid={`public-account-dock-${variant}`}
     >
       <button
@@ -264,7 +266,7 @@ export function PublicAccountDock({ variant = 'map' }: PublicAccountDockProps) {
         aria-haspopup={userId ? 'menu' : 'dialog'}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
-        tabIndex={avoiding ? -1 : 0}
+        tabIndex={isAvoiding ? -1 : 0}
         onClick={() => {
           setErrorMsg(null);
           if (!open) setNotice(null);

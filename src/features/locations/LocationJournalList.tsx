@@ -67,6 +67,9 @@ export function LocationJournalList({
       data-testid="location-journal-list"
       data-layout="inline-fulltext"
     >
+      {mediaLikes.error ? (
+        <div className={styles.detailError} role="alert">{mediaLikes.error}</div>
+      ) : null}
       {entries.map(({ summary, detail, pending, error }) => {
         const isSpecial = summary.nodeType === 'special';
         const title = detail?.title ?? summary.title;
