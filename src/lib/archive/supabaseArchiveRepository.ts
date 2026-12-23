@@ -24,6 +24,7 @@ import type {
 } from '../db/database.types';
 import { FALLBACK_COVER_URL, resolveMediaUrl } from '../storage/mediaStorage';
 import { normalizeFlashbackFraming } from '../../features/flashback/flashbackFraming';
+import { isValidUuid } from '../../utils/uuid';
 import {
   getMediaBucketName,
   getSupabaseClient,
@@ -31,14 +32,8 @@ import {
 } from '../supabase/client';
 import type { PublicArchiveRepository } from './publicArchiveRepository';
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 function isRecord(value: Json | null | undefined): value is Record<string, Json | undefined> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isValidUuid(value: unknown): value is string {
-  return typeof value === 'string' && UUID_REGEX.test(value);
 }
 
 function normalizeFlashbackPreset(value: unknown): FlashbackPreset | undefined {
@@ -940,6 +935,25 @@ export class SupabaseArchiveRepository implements PublicArchiveRepository {
     }
     const mediaMap = await this.loadMediaMap(client, mediaIds);
 
+    // 地点封面通过视图返回存储路径，按唯一路径找到真实媒体 UUID 供点赞使用。
+    const coverPaths = Array.from(new Set(publicCards.flatMap((card) =>
+      card.resolved_storage_path ? [card.resolved_storage_path] : []
+    )));
+    const mediaIdByStoragePath = new Map<string, string>();
+    if (coverPaths.length > 0) {
+      const coverMediaResp = await client
+        .from('media')
+        .select('id, storage_path')
+        .in('storage_path', coverPaths);
+      if (coverMediaResp.error) {
+        console.warn('读取地点封面媒体标识失败，保留照片展示:', coverMediaResp.error.message);
+      } else {
+        for (const row of coverMediaResp.data ?? []) {
+          if (isValidUuid(row.id)) mediaIdByStoragePath.set(row.storage_path, row.id);
+        }
+      }
+    }
+
     const blocksByJournal = new Map<string, typeof imageBlocks>();
     for (const b of imageBlocks) {
       const list = blocksByJournal.get(b.journal_id) ?? [];
@@ -960,6 +974,7 @@ export class SupabaseArchiveRepository implements PublicArchiveRepository {
 
     const pushPhoto = (candidate: {
       id: string;
+      mediaId: string | null;
       storageUrl: string;
       thumbUrl: string;
       locationId: string | null;
@@ -992,6 +1007,7 @@ export class SupabaseArchiveRepository implements PublicArchiveRepository {
           if (media) {
             pushPhoto({
               id: b.payload.media_id,
+              mediaId: b.payload.media_id,
               storageUrl: media.storageUrl,
               thumbUrl: media.thumbUrl,
               locationId,
@@ -1007,6 +1023,7 @@ export class SupabaseArchiveRepository implements PublicArchiveRepository {
               if (media) {
                 pushPhoto({
                   id: item.media_id,
+                mediaId: item.media_id,
                   storageUrl: media.storageUrl,
                   thumbUrl: media.thumbUrl,
                   locationId,
@@ -1032,6 +1049,7 @@ export class SupabaseArchiveRepository implements PublicArchiveRepository {
           if (media) {
             pushPhoto({
               id: item.media_id,
+              mediaId: item.media_id,
               storageUrl: media.storageUrl,
               thumbUrl: media.thumbUrl,
               locationId,
@@ -1051,6 +1069,7 @@ export class SupabaseArchiveRepository implements PublicArchiveRepository {
       if (!media) continue;
       pushPhoto({
         id: j.cover_media_id,
+        mediaId: j.cover_media_id,
         storageUrl: media.storageUrl,
         thumbUrl: media.thumbUrl,
         locationId: primaryLocationByJournal.get(j.id) ?? null,
@@ -1066,6 +1085,9 @@ export class SupabaseArchiveRepository implements PublicArchiveRepository {
       const thumbUrl = this.resolvePath(card.resolved_thumb_path, client);
       pushPhoto({
         id: `loc-cover:${card.id}`,
+        mediaId: card.resolved_storage_path
+          ? mediaIdByStoragePath.get(card.resolved_storage_path) ?? null
+          : null,
         storageUrl,
         thumbUrl,
         locationId: card.id,

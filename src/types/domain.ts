@@ -121,7 +121,10 @@ export interface PublicJournalQuote {
 
 /** 动态旅行画廊公开照片项（严格关联真实公开媒体与主地点，绝不伪造坐标） */
 export interface PublicGalleryPhoto {
+  /** 画廊展示标识，部分回退照片使用带前缀的标识。 */
   id: string;
+  /** 对应媒体记录的 UUID；无法确认媒体记录时为 null。 */
+  mediaId: string | null;
   storageUrl: string;
   thumbUrl: string;
   /** 真实关联的公开主地点 UUID；无法确认时为 null（仅静赏展示，不触发伪造飞行） */

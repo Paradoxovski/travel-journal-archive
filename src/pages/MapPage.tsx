@@ -197,6 +197,7 @@ export function MapPage() {
                 )
                 .map((loc) => ({
                   id: `loc-fallback:${loc.id}`,
+                  mediaId: null,
                   storageUrl: loc.resolvedStorageUrl,
                   thumbUrl: loc.resolvedThumbUrl,
                   locationId: loc.id,

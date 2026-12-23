@@ -157,7 +157,10 @@ export function TravelGalleryPanel({
   onRevealPhoto,
 }: TravelGalleryPanelProps) {
   const reducedMotion = useReducedMotion();
-  const galleryPhotoIds = useMemo(() => photos.map((photo) => photo.id), [photos]);
+  const galleryPhotoIds = useMemo(
+    () => photos.flatMap((photo) => photo.mediaId ? [photo.mediaId] : []),
+    [photos]
+  );
   const mediaLikes = useMediaLikes(galleryPhotoIds);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const firstSegmentRef = useRef<HTMLDivElement | null>(null);
@@ -842,7 +845,7 @@ export function TravelGalleryPanel({
   ) => {
     const isRevealing = revealingId === photo.id;
     const isLocatable = Boolean(photo.locationId);
-    const likeState = mediaLikes.states[photo.id] ?? {
+    const likeState = (photo.mediaId ? mediaLikes.states[photo.mediaId] : undefined) ?? {
       count: 0,
       likedByMe: false,
     };
@@ -897,18 +900,20 @@ export function TravelGalleryPanel({
                 : '静谧馆藏'}
           </span>
         </button>
-        <div className={styles.galleryLikeOverlay}>
-          <ImageLikeButton
-            variant="gallery"
-            isolatePointer
-            count={likeState.count}
-            liked={likeState.likedByMe}
-            pending={mediaLikes.pendingIds.has(photo.id)}
-            onToggle={() => {
-              void mediaLikes.toggleLike(photo.id);
-            }}
-          />
-        </div>
+        {photo.mediaId ? (
+          <div className={styles.galleryLikeOverlay}>
+            <ImageLikeButton
+              variant="gallery"
+              isolatePointer
+              count={likeState.count}
+              liked={likeState.likedByMe}
+              pending={mediaLikes.pendingIds.has(photo.mediaId)}
+              onToggle={() => {
+                if (photo.mediaId) void mediaLikes.toggleLike(photo.mediaId);
+              }}
+            />
+          </div>
+        ) : null}
       </div>
     );
   };
@@ -1141,17 +1146,17 @@ export function TravelGalleryPanel({
             <div className={styles.inspectFooter}>
               <span>静谧馆藏 · 暂未关联拍摄坐标</span>
               <div className={styles.inspectActions}>
-                <ImageLikeButton
-                  variant="dark"
-                  count={mediaLikes.states[inspectPhoto.id]?.count ?? 0}
-                  liked={
-                    mediaLikes.states[inspectPhoto.id]?.likedByMe ?? false
-                  }
-                  pending={mediaLikes.pendingIds.has(inspectPhoto.id)}
-                  onToggle={() => {
-                    void mediaLikes.toggleLike(inspectPhoto.id);
-                  }}
-                />
+                {inspectPhoto.mediaId ? (
+                  <ImageLikeButton
+                    variant="dark"
+                    count={mediaLikes.states[inspectPhoto.mediaId]?.count ?? 0}
+                    liked={mediaLikes.states[inspectPhoto.mediaId]?.likedByMe ?? false}
+                    pending={mediaLikes.pendingIds.has(inspectPhoto.mediaId)}
+                    onToggle={() => {
+                      if (inspectPhoto.mediaId) void mediaLikes.toggleLike(inspectPhoto.mediaId);
+                    }}
+                  />
+                ) : null}
                 <button
                   type="button"
                   className={styles.inspectCloseBtn}

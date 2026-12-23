@@ -1,5 +1,6 @@
 import { getSupabaseClient } from './client';
 import { formatDbError } from '../../utils/errorFormat';
+import { isValidUuid } from '../../utils/uuid';
 
 export interface JournalComment {
   id: string;
@@ -122,7 +123,7 @@ export async function listMediaLikeStates(
   mediaIds: readonly string[],
   userId: string | null
 ): Promise<Record<string, MediaLikeState>> {
-  const uniqueIds = Array.from(new Set(mediaIds.filter(Boolean)));
+  const uniqueIds = Array.from(new Set(mediaIds.filter(isValidUuid)));
   const result: Record<string, MediaLikeState> = {};
   for (const id of uniqueIds) {
     result[id] = { count: 0, likedByMe: false };
@@ -145,6 +146,7 @@ export async function listMediaLikeStates(
 }
 
 export async function likeMedia(mediaId: string, userId: string): Promise<void> {
+  if (!isValidUuid(mediaId)) throw new Error('无法点赞，照片缺少有效的媒体标识。');
   const client = getSupabaseClient();
   const { error } = await client
     .from('media_likes')
@@ -156,6 +158,7 @@ export async function likeMedia(mediaId: string, userId: string): Promise<void> 
 }
 
 export async function unlikeMedia(mediaId: string, userId: string): Promise<void> {
+  if (!isValidUuid(mediaId)) throw new Error('无法取消点赞，照片缺少有效的媒体标识。');
   const client = getSupabaseClient();
   const { error } = await client
     .from('media_likes')

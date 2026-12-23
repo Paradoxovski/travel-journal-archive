@@ -982,6 +982,7 @@ export class MockArchiveRepository implements PublicArchiveRepository {
         if (media) {
           push({
             id: media.id,
+            mediaId: media.id,
             storageUrl: media.storageUrl,
             thumbUrl: media.thumbUrl,
             locationId,
@@ -997,6 +998,7 @@ export class MockArchiveRepository implements PublicArchiveRepository {
           if (media) {
             push({
               id: media.id,
+              mediaId: media.id,
               storageUrl: media.storageUrl,
               thumbUrl: media.thumbUrl,
               locationId,
@@ -1011,6 +1013,7 @@ export class MockArchiveRepository implements PublicArchiveRepository {
             if (media) {
               push({
                 id: media.id,
+                mediaId: media.id,
                 storageUrl: media.storageUrl,
                 thumbUrl: media.thumbUrl,
                 locationId,
