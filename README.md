@@ -96,7 +96,9 @@ docs/
 7. `20260101000700_storage_policies.sql`：`journal-media` 桶公开读与仅管理员写/删策略。
 8. `20260101000800_media_folders.sql`：新增媒体文件夹表及 `media.folder_id`。
 9. `20260101000900_media_folders_nesting.sql`：文件夹嵌套层级、层级约束与安全移动支持。
-10. `20260101001000_public_engagement.sql`：新增 `journal_comments`、`media_likes` 及公开读取 / 本人写入删除 / 管理员删除的 RLS；**评论与点赞上线前须在目标 Supabase 项目应用此迁移**。
+10. `20260101001000_public_engagement.sql`：新增 `journal_comments`、`media_likes` 及公开读取 / 本人写入删除 / 管理员删除的 RLS；**已应用于目标 Supabase 生产项目（详见下方迁移状态）**。
+
+**已应用迁移状态（2026-12-24 核对）：** 目标 Supabase 项目 `hmtqagnzubtxyebbzfnn` 的远程迁移记录包含 `0001` 至 `0010`；`20260101001000_public_engagement.sql` 已应用，生产库中 `public.journal_comments` 与 `public.media_likes` 已创建，两表的字段、约束、索引、RLS、策略与授权均已直接查询验证，且本次迁移未修改此前数据库对象。**这里仅记录数据库迁移状态：迁移已完成不等于前端访客账户、评论或点赞功能已经实现或已启用；相关前端能力以代码与发布状态为准，不应因该迁移擅自开启功能。**
 
 ---
 
