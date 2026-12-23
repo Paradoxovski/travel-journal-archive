@@ -71,6 +71,7 @@ export interface ReadinessConditionReport {
   readonly c6L1BasePinPass: boolean;
   readonly c7CountCoverage75Pass: boolean;
   readonly c8SpatialCoverage85Pass: boolean;
+  readonly c9HasRelevantSourceTile: boolean;
 }
 
 export interface CoverReadinessSnapshot {
@@ -79,6 +80,7 @@ export interface CoverReadinessSnapshot {
   readonly terminalReason: CoverReadinessTerminalReason | null;
   readonly coreTargetCount: number;
   readonly strictValidTileCount: number;
+  readonly preloadedCoreTileCount: number;
   readonly exactCoveredCoreCount: number;
   readonly descendantCoveredCoreCount: number;
   readonly strictCoveredCoreCount: number;
@@ -729,6 +731,7 @@ export function extractCanonicalTileId(
 export interface CoverReadinessCoordinatorOptions {
   readonly satelliteSourceId: string;
   readonly isBasePinTileCached: (coord: SatTileCoord) => boolean;
+  readonly isPreloadedTileCached?: (coord: SatTileCoord) => boolean;
   readonly onTerminal?: (
     reason: CoverReadinessTerminalReason,
     snapshot: CoverReadinessSnapshot,
@@ -744,6 +747,7 @@ interface TrackedTileRecord {
 export class CoverReadinessCoordinator {
   private readonly satelliteSourceId: string;
   private readonly isBasePinTileCached: (coord: SatTileCoord) => boolean;
+  private readonly isPreloadedTileCached?: (coord: SatTileCoord) => boolean;
   private readonly onTerminal?: (
     reason: CoverReadinessTerminalReason,
     snapshot: CoverReadinessSnapshot,
@@ -769,6 +773,7 @@ export class CoverReadinessCoordinator {
   constructor(options: CoverReadinessCoordinatorOptions) {
     this.satelliteSourceId = options.satelliteSourceId;
     this.isBasePinTileCached = options.isBasePinTileCached;
+    this.isPreloadedTileCached = options.isPreloadedTileCached;
     this.onTerminal = options.onTerminal;
   }
 
@@ -800,10 +805,57 @@ export class CoverReadinessCoordinator {
     if (this.state !== 'PRELOADING') {
       return this.generation;
     }
-    this.supersedeActiveTileRefs();
+
+    // resize 和 moveend 可能重复报告相同目标，保留当前代的在途瓦片。
+    const currentKeys = this.coreTargets.map((tile) =>
+      isValidTileId(tile) === null ? formatCanonicalTileKey(tile) : null
+    );
+    const nextKeys = newCoreTargets.map((tile) =>
+      isValidTileId(tile) === null ? formatCanonicalTileKey(tile) : null
+    );
+    if (
+      currentKeys.length === nextKeys.length &&
+      !currentKeys.includes(null) &&
+      !nextKeys.includes(null) &&
+      currentKeys.sort().join(',') === nextKeys.sort().join(',')
+    ) {
+      this.evaluateReadiness();
+      return this.generation;
+    }
+
+    // MapLibre 会跨视口复用瓦片对象，保留仍能覆盖新目标的结果和在途请求。
+    const validTargets = newCoreTargets.filter((tile) => isValidTileId(tile) === null);
+    const retained = new Map<ResourceKey, TrackedTileRecord>();
+    const retainedRefs = new Set<object>();
+    for (const [key, record] of this.trackedTiles) {
+      if (
+        !record.tileRef ||
+        !validTargets.some((target) => isSameOrDescendantOf(record.id, target))
+      ) {
+        continue;
+      }
+      const tileState = (record.tileRef as MapLibreTileLike).state;
+      if (
+        record.status === 'aborted' ||
+        record.status === 'errored' ||
+        tileState === 'unloaded' ||
+        tileState === 'errored' ||
+        (record.status === 'loaded' && (tileState === 'loading' || tileState === 'reloading'))
+      ) {
+        continue;
+      }
+      retained.set(key, record);
+      retainedRefs.add(record.tileRef);
+    }
+    this.supersedeActiveTileRefs(retainedRefs);
     this.generation += 1;
     this.coreTargets = newCoreTargets.slice();
     this.resetGenerationTracking();
+    for (const [key, record] of retained) {
+      this.trackedTiles.set(key, record);
+      if (record.tileRef) this.activeTileRefs.add(record.tileRef);
+      if (record.status === 'ambiguous-attempt') this.ambiguousAttemptCount += 1;
+    }
     this.evaluateReadiness();
     return this.generation;
   }
@@ -1000,21 +1052,22 @@ export class CoverReadinessCoordinator {
 
   getSnapshot(): CoverReadinessSnapshot {
     const strictValidTiles = this.getStrictValidTiles();
-    const strictValidKeys = new Set(strictValidTiles.map(formatCanonicalTileKey));
-
-    let strictCoveredCoreCount = 0;
-    for (const target of this.coreTargets) {
-      if (strictValidKeys.has(formatCanonicalTileKey(target))) {
-        strictCoveredCoreCount += 1;
-      }
-    }
+    // 预热缓存保存的是实际下载完成的 Z3 瓦片。MapLibre 的封面视口可能直接请求 Z4/Z5。
+    const preloadedCoreTiles = this.isPreloadedTileCached
+      ? this.coreTargets.filter(
+          (tile) => isValidTileId(tile) === null && this.isPreloadedTileCached?.(tile)
+        )
+      : [];
+    const spatial = computeCoreExactSpatialCoverage(this.coreTargets, [
+      ...strictValidTiles,
+      ...preloadedCoreTiles,
+    ]);
+    const strictCoveredCoreCount = spatial.coveredTargetCount;
 
     const l1BasePinCachedCount = L1_BASE_PIN_TILES.reduce(
       (acc, coord) => acc + (this.isBasePinTileCached(coord) ? 1 : 0),
       0,
     );
-
-    const spatial = computeCoreExactSpatialCoverage(this.coreTargets, strictValidTiles);
 
     const c1ActivePreloading = this.state === 'PRELOADING';
     const c2StyleLoaded = this.styleLoaded;
@@ -1026,6 +1079,12 @@ export class CoverReadinessCoordinator {
       this.coreTargets.length > 0 &&
       strictCoveredCoreCount * 100 >= this.coreTargets.length * 75;
     const c8SpatialCoverage85Pass = spatial.validInput && spatial.meets85Percent;
+    // 缓存预热完成后仍需确认地图源已收到与目标相关的卫星瓦片。
+    const c9HasRelevantSourceTile = strictValidTiles.some((tile) =>
+      this.coreTargets.some(
+        (target) => isValidTileId(target) === null && isSameOrDescendantOf(tile, target)
+      )
+    );
 
     return {
       state: this.state,
@@ -1033,6 +1092,7 @@ export class CoverReadinessCoordinator {
       terminalReason: this.terminalReason,
       coreTargetCount: this.coreTargets.length,
       strictValidTileCount: strictValidTiles.length,
+      preloadedCoreTileCount: preloadedCoreTiles.length,
       exactCoveredCoreCount: spatial.exactCoveredTargetCount,
       descendantCoveredCoreCount: spatial.descendantCoveredTargetCount,
       strictCoveredCoreCount,
@@ -1052,6 +1112,7 @@ export class CoverReadinessCoordinator {
         c6L1BasePinPass,
         c7CountCoverage75Pass,
         c8SpatialCoverage85Pass,
+        c9HasRelevantSourceTile,
       },
     };
   }
@@ -1068,7 +1129,8 @@ export class CoverReadinessCoordinator {
       c.c5SatelliteSourcePresent &&
       c.c6L1BasePinPass &&
       c.c7CountCoverage75Pass &&
-      c.c8SpatialCoverage85Pass;
+      c.c8SpatialCoverage85Pass &&
+      c.c9HasRelevantSourceTile;
 
     if (!allPass) return false;
 
@@ -1079,9 +1141,9 @@ export class CoverReadinessCoordinator {
     return true;
   }
 
-  private supersedeActiveTileRefs(): void {
+  private supersedeActiveTileRefs(retainedRefs?: ReadonlySet<object>): void {
     for (const ref of this.activeTileRefs) {
-      this.supersededTileRefs.add(ref);
+      if (!retainedRefs?.has(ref)) this.supersededTileRefs.add(ref);
     }
     this.activeTileRefs.clear();
   }

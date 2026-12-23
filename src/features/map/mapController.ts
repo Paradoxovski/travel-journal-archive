@@ -318,6 +318,7 @@ export class MapController {
     this.coverReadinessCoordinator = new CoverReadinessCoordinator({
       satelliteSourceId: MAP_SOURCE_IDS.satellite,
       isBasePinTileCached: (coord) => isInstantSatTileCached(coord),
+      isPreloadedTileCached: (coord) => isInstantSatTileCached(coord),
       onTerminal: (reason, snapshot) => {
         this.handleCoverReadinessTerminal(reason, snapshot);
       },
