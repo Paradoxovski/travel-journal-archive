@@ -1,7 +1,7 @@
 .dock {
   position: fixed;
-  top: 72px;
-  right: 22px;
+  top: calc(18px + env(safe-area-inset-top));
+  right: calc(18px + env(safe-area-inset-right));
   z-index: 500;
   display: flex;
   justify-content: flex-end;
@@ -151,6 +151,13 @@
     opacity: 1;
     transform: translateY(0) scale(1);
   }
+}
+
+.dock:not(.inline) .panel {
+  width: min(344px, calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-height: calc(100dvh - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .inline .panel {
@@ -389,17 +396,27 @@
 
 @media (max-width: 768px) {
   .dock:not(.inline) {
-    top: 66px;
-    right: 12px;
+    top: calc(12px + env(safe-area-inset-top));
+    right: calc(12px + env(safe-area-inset-right));
+  }
+
+  .dock:not(.inline) .accountTrigger {
+    min-height: 40px;
   }
 
   .dock:not(.inline) .name {
-    max-width: 118px;
+    max-width: 108px;
     font-size: 12px;
   }
 
   .panel {
     padding: 14px;
+  }
+}
+
+@media (max-width: 420px) {
+  .dock:not(.inline) .name {
+    max-width: 84px;
   }
 }
 
