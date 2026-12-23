@@ -86,7 +86,7 @@ export function AdminDashboardPage() {
 
           <section className={styles.panel}>
             <h2 className={styles.panelTitle}>
-              待确认授权手记（permission_status = pending · {stats.pendingJournals.length}）
+              待确认授权手记（{stats.pendingJournals.length} 篇）
             </h2>
             {stats.pendingJournals.length === 0 ? (
               <div className={styles.emptyText}>当前没有待确认授权的手记。</div>

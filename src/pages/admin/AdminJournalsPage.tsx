@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import styles from '../../features/admin/admin.module.css';
@@ -7,6 +15,11 @@ import {
   type SelectedLocationLink,
 } from '../../features/admin/JournalLocationsPicker';
 import { groupAdminJournalsByRegion } from '../../features/admin/adminGroupings';
+import {
+  buildAuthorSuggestions,
+  filterAuthorSuggestions,
+  type AuthorSuggestion,
+} from '../../features/admin/authorSuggestions';
 import { MediaPickerModal } from '../../features/media/MediaPickerModal';
 import type {
   JournalNodeType,
@@ -52,6 +65,9 @@ export function AdminJournalsPage() {
   const [permissionNote, setPermissionNote] = useState('');
   const [authorName, setAuthorName] = useState('');
   const [authorNickname, setAuthorNickname] = useState('');
+  const [authorSuggestionsOpen, setAuthorSuggestionsOpen] = useState(false);
+  const [activeAuthorSuggestionIndex, setActiveAuthorSuggestionIndex] = useState(-1);
+  const authorComboboxRef = useRef<HTMLDivElement>(null);
   const [authorDisplayMode, setAuthorDisplayMode] = useState<AuthorDisplayMode>('name');
   const [contributorNote, setContributorNote] = useState('');
   const [coverMediaId, setCoverMediaId] = useState<string | null>(null);
@@ -86,6 +102,73 @@ export function AdminJournalsPage() {
     () => groupAdminJournalsByRegion(journals, locations),
     [journals, locations]
   );
+  const authorSuggestions = useMemo(
+    () => buildAuthorSuggestions(journals),
+    [journals]
+  );
+  const visibleAuthorSuggestions = useMemo(
+    () => filterAuthorSuggestions(authorSuggestions, authorName),
+    [authorSuggestions, authorName]
+  );
+  const showAuthorSuggestions =
+    authorSuggestionsOpen && visibleAuthorSuggestions.length > 0;
+
+  const closeAuthorSuggestions = () => {
+    setAuthorSuggestionsOpen(false);
+    setActiveAuthorSuggestionIndex(-1);
+  };
+
+  const applyAuthorSuggestion = (suggestion: AuthorSuggestion) => {
+    setAuthorName(suggestion.name);
+    setAuthorNickname(suggestion.nickname);
+    closeAuthorSuggestions();
+  };
+
+  const handleAuthorInputKeyDown = (
+    event: ReactKeyboardEvent<HTMLInputElement>
+  ) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setAuthorSuggestionsOpen(true);
+      if (visibleAuthorSuggestions.length === 0) {
+        return;
+      }
+      setActiveAuthorSuggestionIndex((previous) =>
+        previous < 0 || previous >= visibleAuthorSuggestions.length - 1
+          ? 0
+          : previous + 1
+      );
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setAuthorSuggestionsOpen(true);
+      if (visibleAuthorSuggestions.length === 0) {
+        return;
+      }
+      setActiveAuthorSuggestionIndex((previous) =>
+        previous <= 0 || previous > visibleAuthorSuggestions.length - 1
+          ? visibleAuthorSuggestions.length - 1
+          : previous - 1
+      );
+      return;
+    }
+    if (event.key === 'Escape') {
+      closeAuthorSuggestions();
+      return;
+    }
+    if (
+      event.key === 'Enter' &&
+      showAuthorSuggestions &&
+      activeAuthorSuggestionIndex >= 0
+    ) {
+      const suggestion = visibleAuthorSuggestions[activeAuthorSuggestionIndex];
+      if (suggestion) {
+        event.preventDefault();
+        applyAuthorSuggestion(suggestion);
+      }
+    }
+  };
 
   const resetForm = () => {
     setEditing(null);
@@ -101,6 +184,7 @@ export function AdminJournalsPage() {
     setPermissionNote('');
     setAuthorName('');
     setAuthorNickname('');
+    closeAuthorSuggestions();
     setAuthorDisplayMode('name');
     setContributorNote('');
     setCoverMediaId(null);
@@ -121,6 +205,7 @@ export function AdminJournalsPage() {
     setPermissionNote(j.permission_note ?? '');
     setAuthorName(j.author_name ?? '');
     setAuthorNickname(j.author_nickname ?? '');
+    closeAuthorSuggestions();
     setAuthorDisplayMode(j.author_display_mode);
     setContributorNote(j.contributor_note ?? '');
     setCoverMediaId(j.cover_media_id);
@@ -372,12 +457,96 @@ export function AdminJournalsPage() {
                 <label className={styles.label} htmlFor="j-author-name">
                   作者姓名
                 </label>
-                <input
-                  id="j-author-name"
-                  className={styles.input}
-                  value={authorName}
-                  onChange={(e) => setAuthorName(e.target.value)}
-                />
+                <div
+                  ref={authorComboboxRef}
+                  className={styles.authorCombobox}
+                  onBlur={(event) => {
+                    if (
+                      !event.currentTarget.contains(
+                        event.relatedTarget as Node | null
+                      )
+                    ) {
+                      closeAuthorSuggestions();
+                    }
+                  }}
+                >
+                  <input
+                    id="j-author-name"
+                    className={styles.input}
+                    value={authorName}
+                    role="combobox"
+                    aria-autocomplete="list"
+                    aria-expanded={showAuthorSuggestions}
+                    aria-controls="j-author-suggestions"
+                    aria-activedescendant={
+                      showAuthorSuggestions && activeAuthorSuggestionIndex >= 0
+                        ? `j-author-option-${activeAuthorSuggestionIndex}`
+                        : undefined
+                    }
+                    autoComplete="off"
+                    onFocus={() => setAuthorSuggestionsOpen(true)}
+                    onChange={(e) => {
+                      setAuthorName(e.target.value);
+                      setAuthorSuggestionsOpen(true);
+                      setActiveAuthorSuggestionIndex(-1);
+                    }}
+                    onKeyDown={handleAuthorInputKeyDown}
+                  />
+                  {showAuthorSuggestions ? (
+                    <div
+                      id="j-author-suggestions"
+                      className={styles.authorSuggestions}
+                      role="listbox"
+                      aria-label="已有作者建议"
+                    >
+                      <div className={styles.authorSuggestionsHeader}>
+                        <span>已有作者</span>
+                        <span>点选可同时填入姓名与昵称</span>
+                      </div>
+                      {visibleAuthorSuggestions.map((suggestion, index) => (
+                        <button
+                          key={suggestion.name}
+                          id={`j-author-option-${index}`}
+                          type="button"
+                          role="option"
+                          aria-selected={index === activeAuthorSuggestionIndex}
+                          className={`${styles.authorSuggestionOption} ${
+                            index === activeAuthorSuggestionIndex
+                              ? styles.authorSuggestionOptionActive
+                              : ''
+                          }`}
+                          onPointerDown={(event) => {
+                            if (event.pointerType !== 'mouse') {
+                              event.preventDefault();
+                              applyAuthorSuggestion(suggestion);
+                            }
+                          }}
+                          onClick={() => applyAuthorSuggestion(suggestion)}
+                        >
+                          <span className={styles.authorSuggestionMain}>
+                            <span className={styles.authorSuggestionName}>
+                              {suggestion.name}
+                            </span>
+                            <span
+                              className={
+                                suggestion.nickname
+                                  ? styles.authorSuggestionNick
+                                  : styles.authorSuggestionNickEmpty
+                              }
+                            >
+                              {suggestion.nickname
+                                ? `昵称 · ${suggestion.nickname}`
+                                : '未记录昵称'}
+                            </span>
+                          </span>
+                          <span className={styles.authorSuggestionAction}>
+                            {suggestion.nickname ? '一键填入' : '填入姓名'}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
               </div>
               <div className={styles.field}>
                 <label className={styles.label} htmlFor="j-author-nick">

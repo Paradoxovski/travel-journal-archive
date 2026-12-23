@@ -226,6 +226,113 @@
   border-color: var(--rust);
 }
 
+.authorCombobox {
+  position: relative;
+}
+
+.authorSuggestions {
+  position: absolute;
+  z-index: 35;
+  top: calc(100% + 6px);
+  left: 0;
+  box-sizing: border-box;
+  width: min(300px, calc(100vw - 48px));
+  min-width: 100%;
+  max-height: min(310px, 48dvh);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid #d5cab6;
+  border-radius: 12px;
+  background: #fffdf8;
+  box-shadow: 0 14px 32px rgba(47, 40, 34, 0.18);
+  overscroll-behavior: contain;
+}
+
+.authorSuggestionsHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px 7px;
+  color: var(--ink-muted);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.authorSuggestionsHeader span:first-child {
+  color: #6f5440;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.authorSuggestionOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-main);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.authorSuggestionOption:hover,
+.authorSuggestionOption:focus-visible,
+.authorSuggestionOptionActive {
+  outline: none;
+  background: #f6eddf;
+}
+
+.authorSuggestionMain {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.authorSuggestionName {
+  overflow-wrap: anywhere;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.authorSuggestionNick,
+.authorSuggestionNickEmpty {
+  overflow-wrap: anywhere;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.authorSuggestionNick {
+  color: #78583f;
+}
+
+.authorSuggestionNickEmpty {
+  color: var(--ink-muted);
+}
+
+.authorSuggestionAction {
+  flex: none;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: #f7eee1;
+  color: #8b4c32;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
 .btnRow {
   display: flex;
   flex-wrap: wrap;
