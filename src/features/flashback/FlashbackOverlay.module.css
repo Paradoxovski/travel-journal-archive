@@ -17,32 +17,6 @@
   pointer-events: none;
 }
 
-.backdropWrap {
-  position: absolute;
-  inset: -12%;
-  pointer-events: none;
-  overflow: hidden;
-}
-
-.backdropImg {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  filter: blur(44px) saturate(1.25) brightness(0.44);
-  transform: scale(1.12);
-  opacity: 0.78;
-  transition: opacity 0.55s ease;
-}
-
-.backdropVignette {
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(ellipse 75% 65% at 50% 48%, rgba(5, 7, 12, 0.25) 0%, rgba(5, 7, 12, 0.88) 100%),
-    linear-gradient(180deg, rgba(5, 7, 12, 0.72) 0%, rgba(5, 7, 12, 0.14) 24%, rgba(5, 7, 12, 0.16) 76%, rgba(5, 7, 12, 0.86) 100%);
-  pointer-events: none;
-}
-
 /* 顶部信息栏 */
 .topBar {
   position: absolute;
@@ -140,34 +114,6 @@
   border-color: rgba(255, 255, 255, 0.34);
 }
 
-/* 中央暗室画框舞台 */
-.stage {
-  position: relative;
-  z-index: 5;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 18px;
-  padding: 16px 24px;
-  min-height: 0;
-}
-
-.frameShell {
-  position: relative;
-  width: min(86vw, 760px);
-  max-height: 62dvh;
-  aspect-ratio: 4 / 3;
-  border-radius: 18px;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(10, 14, 22, 0.9);
-  box-shadow:
-    0 34px 96px rgba(0, 0, 0, 0.78),
-    0 0 0 1px rgba(255, 255, 255, 0.05) inset;
-}
-
 .frameImg {
   position: absolute;
   inset: 0;
@@ -210,42 +156,6 @@
   }
 }
 
-.captionWrap {
-  min-height: 30px;
-  max-width: min(84vw, 680px);
-  text-align: center;
-  padding: 0 12px;
-}
-
-.caption {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-size: clamp(14px, 2vw, 18px);
-  line-height: 1.5;
-  letter-spacing: 0.06em;
-  color: rgba(248, 250, 252, 0.92);
-  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.65);
-}
-
-.captionFallback {
-  color: rgba(226, 232, 240, 0.56);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-
-/* 底部控制与分段进度条 */
-.bottomBar {
-  position: relative;
-  z-index: 10;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-  padding: 0 24px max(22px, env(safe-area-inset-bottom));
-}
-
 .progressTrack {
   display: flex;
   align-items: center;
@@ -285,34 +195,6 @@
 .progressFillDone {
   width: 100%;
   background: rgba(243, 245, 249, 0.85);
-}
-
-.progressFillActive {
-  width: 100%;
-  background: var(--vermilion);
-  transform-origin: left center;
-  animation: flashbackProgress var(--fb-duration, 1300ms) linear forwards;
-}
-
-.progressFillPaused {
-  animation-play-state: paused;
-}
-
-@keyframes flashbackProgress {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
-  }
-}
-
-.controlsRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
 }
 
 .transportGroup {
@@ -599,22 +481,6 @@
     grid-template-columns: 1fr;
     gap: 7px;
     margin: 8px 0 9px;
-  }
-
-  .stage {
-    padding: 12px 14px;
-    gap: 14px;
-  }
-
-  .frameShell {
-    width: 100%;
-    max-height: 54dvh;
-    border-radius: 14px;
-  }
-
-  .bottomBar {
-    padding: 0 14px max(18px, env(safe-area-inset-bottom));
-    gap: 12px;
   }
 
   .progressTrack {

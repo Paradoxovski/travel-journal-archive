@@ -50,7 +50,7 @@ npm.cmd run preview -- --host 127.0.0.1 --port 4173
 1. **当前事实：** 最新实际 `src/`、`supabase/migrations/*.sql`、配置、锁文件、Git 提交与运行结果。若新提交与本文速览不同，以新提交的实际代码为准，并同步修正规范中的稳定事实（先获文档修改授权）。
 2. **`docs/baseline/v1.1.1/`：** V1.1.1 设计基准的历史快照，保留设计理由、数据契约和坑点，但其中“待实施/待测试/未来阶段”的状态、旧版本号（如 MapLibre 5.16.0、PG 15+、仅 7 公开表等）不能当作当前进度或版本。README 称其为只读正式基准；**不得擅自修改或删除**。需要澄清时在任务允许的文档中添加说明，不改历史原文。
 3. **旧串行约定已被本次授权更新：** baseline 的 `ENGINEERING_BREAKDOWN` §8.1/§9.1 曾限定单 Agent 串行、仅 `dev` 直接开发。项目所有者在本阶段明确允许两个 Agent 在不同模块并行，并采用 `feature/*`、`fix/*`；并行必须遵守 §6 的协调规则。该历史文本不删除，但协作行为以本文件为准。
-4. **README 与 `docs/delivery/`：** 适合了解产品、命令与既往交付，但已有漂移，例如仍称“7 份迁移”，实际已是 **8 份**（第 8 份新增 `media_folders`）；README 的功能/像素比/菜单描述也未必覆盖 `dev` 最新提交。备份脚本的固定列清单尚未覆盖所有新列，不能把旧“全量恢复已实测”外推到新结构。
+4. **README 与 `docs/delivery/`：** 适合了解产品、命令与既往交付。README 的功能概览、依赖版本与迁移清单已同步到当前 `dev`（10 份迁移、公开互动、账号与闪回重设计）；`docs/delivery/` 的旧阶段交付细节仍可能滞后。备份脚本的固定列清单尚未覆盖所有新列，不能把旧“全量恢复已实测”外推到新结构。
 5. **`docs/reference/prototypes/`：** 所有 HTML 样板仅用于体验/视觉参考，只增不覆，绝不直接进入 Vite 生产构建，不照搬 CDN、内嵌 Base64 瓦片、硬编码旅程或旧 API 写法。
 6. **仓库不能证明线上状态：** 迁移/工作流写入 Git 不代表已应用到现有 Supabase/Netlify；线上配置、密钥、RLS 实际状态须由用户授权后用合适工具只读核对。不要用本地源码推断或重放线上管理操作。
 
@@ -124,7 +124,7 @@ npm.cmd run preview -- --host 127.0.0.1 --port 4173
 ### Supabase：结构、数据与密钥
 
 - 用户是 Supabase 项目所有者。**默认只读与本地公开客户端使用**。未经明确授权，不修改生产数据库结构、不执行 Migration/重置/清库/写入、不改 RLS/GRANT/Storage 权限、不删/覆盖数据、不操作服务端密钥、不重建项目。授权只覆盖当次明确对象/环境；不能把“可本地改代码”推定为可写云库。
-- 实际结构以 `supabase/migrations/` 为准，当前 **8 份有序迁移**（0001 schema/default privileges → 0002 admin/helpers → 0003 核心表/CHECK/索引 → 0004 JSONB 媒体/路径不可变触发器 → 0005 GRANT/RLS → 0006 公开视图/受控删图/重排 RPC → 0007 Storage policies → 0008 `media_folders`/`media.folder_id`）。已共享/应用的迁移不重写，需要变更时追加新时间戳迁移并在授权范围/隔离环境验证；`supabase/seed.sql` 仅本地。仓库里有迁移不代表云端已应用，未经授权只报告差异。
+- 实际结构以 `supabase/migrations/` 为准，当前 **10 份有序迁移**（0001 schema/default privileges → 0002 admin/helpers → 0003 核心表/CHECK/索引 → 0004 JSONB 媒体/路径不可变触发器 → 0005 GRANT/RLS → 0006 公开视图/受控删图/重排 RPC → 0007 Storage policies → 0008 `media_folders`/`media.folder_id` → 0009 `media_folders.parent_id` 嵌套树 → 0010 `journal_comments`/`media_likes` 公开互动）。**0010 的评论与点赞迁移尚未应用到远程项目，上线前需由项目所有者执行。** 已共享/应用的迁移不重写，需要变更时追加新时间戳迁移并在授权范围/隔离环境验证；`supabase/seed.sql` 仅本地。仓库里有迁移不代表云端已应用，未经授权只报告差异。
 - 当前数据库：7 张原公开业务表 `media/trips/locations/trip_stops/journals/journal_locations/journal_blocks` + `media_folders`，加私有 `private.admin_users`；2 个公开视图 `public_journals/location_map_cards` 均为 `security_invoker=true`。状态用 text+CHECK，无 Postgres enum。公开端只读已发布内容；匿名/普通登录对后台表写被 RLS 拒绝（UPDATE 可能表现 0 行）；管理员写策略走 `private.is_admin()` 白名单。浏览器只调公开包装 `public.is_current_user_admin()`，不暴露/直调 `private` 对象。
 - 现有自建 `SECURITY DEFINER` 业务函数仅 `private.is_admin()` 与删图内层函数。未经用户明确授权，不新增/修改特权函数或放宽其 EXECUTE/GRANT/owner/search_path；如经授权新增或调整，必须固定 `search_path`、最小化 EXECUTE、保留管理员校验，不得用来绕过 RLS/GRANT。不要禁用 RLS、放宽 GRANT 或以 service_role/postgres 客户机直连来“暂时让功能跑通”。安全由数据库/RLS/Storage policy/RPC 强制，`AdminRouteGuard` 只是体验守卫，不是授权边界。
 - **媒体不变量：** 引入新图片走浏览器去 EXIF/双规格处理 → 先上传两个不可变对象 → 写 `public.media`；`media.storage_path`/`thumb_path` 创建后不可改，要换图就新建媒体。`journal-media` 为公开读桶，写/删仅管理员策略。**不得直接 `DELETE FROM public.media` 或绕过 RPC 删 Storage**：删图必须先持久化 IndexedDB 清理状态（`prepared`/`db_deleted`/`unknown`）→ 调 `public.admin_delete_media_checked(uuid)`（数据库再查封面、正文块、闪回的全部引用，引用则 23503）→ 只有 DB 确认/正确恢复路径后才删 Storage，剩余路径保留重试；超时/不确定不盲删。删除 `media_folders` 只把 `media.folder_id` 置空，不等于删图。

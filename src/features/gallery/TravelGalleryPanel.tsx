@@ -1080,6 +1080,12 @@ export function TravelGalleryPanel({
           </div>
         </header>
 
+        {mediaLikes.error ? (
+          <div className={styles.likeError} role="alert">
+            {mediaLikes.error}
+          </div>
+        ) : null}
+
         {/* 纯 GPU translate3d 无缝流动轨道：hover 不停播，仅按住拖动时暂停、松开即恢复 */}
         <div
           className={isMobile ? styles.mobileViewport : styles.desktopViewport}

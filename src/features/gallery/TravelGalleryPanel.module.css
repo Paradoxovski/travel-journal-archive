@@ -580,6 +580,17 @@
   pointer-events: auto;
 }
 
+.likeError {
+  margin: 0 14px 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(220, 120, 105, 0.35);
+  border-radius: 9px;
+  background: rgba(130, 42, 34, 0.32);
+  color: #ffd3cb;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
 .photoCard {
   position: relative;
   display: block;

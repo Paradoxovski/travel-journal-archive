@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
 import { createJournalComment, deleteJournalComment, listJournalComments, type JournalComment } from '../../lib/supabase/engagementApi';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { requestPublicAuth } from '../account/accountEvents';
@@ -22,6 +22,8 @@ function formatCommentTime(value: string): string {
 
 /** 正式阅读页底部的手记评论区；真实读写由 Supabase RLS 约束。 */
 export function JournalCommentsSection({ journalId }: JournalCommentsSectionProps) {
+  // 地点档案会同时渲染多篇全文手记，每篇评论区必须有独立的标题 id。
+  const headingId = `journal-comments-title-${useId().replace(/:/g, '')}`;
   const userId = useAuthStore((state) => state.userId);
   const displayName = useAuthStore((state) => state.displayName);
   const email = useAuthStore((state) => state.email);
@@ -96,11 +98,11 @@ export function JournalCommentsSection({ journalId }: JournalCommentsSectionProp
   };
 
   return (
-    <section className={styles.section} aria-labelledby="journal-comments-title" data-testid="journal-comments-section">
+    <section className={styles.section} aria-labelledby={headingId} data-testid="journal-comments-section">
       <div className={styles.headingRow}>
         <div>
           <span className={styles.eyebrow}>TRAVEL NOTES</span>
-          <h2 id="journal-comments-title" className={styles.title}>
+          <h2 id={headingId} className={styles.title}>
             旅人手记评论 <span className={styles.count}>{comments.length}</span>
           </h2>
         </div>

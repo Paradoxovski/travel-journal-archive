@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   getDisplayNameFromSession,
@@ -20,7 +20,7 @@ export interface PublicAccountDockProps {
 
 /**
  * 公开端右上角用户入口。
- * - 地图页：fixed 悬浮，若与封面标语 / 画廊 / 地点档案等障碍相交则自动淡出并禁用点击。
+ * - 地图档案页：由 MapPage 在进入档案后挂载；fixed 悬浮右上角，若与画廊 / 地点档案相交则自动淡出并禁用点击。
  * - 阅读页：inline 嵌入顶栏右侧，为阅读进度/标题留出弹性空间。
  */
 export function PublicAccountDock({ variant = 'map' }: PublicAccountDockProps) {
@@ -33,6 +33,10 @@ export function PublicAccountDock({ variant = 'map' }: PublicAccountDockProps) {
   const signOut = useAuthStore((s) => s.signOut);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const panelId = `public-account-panel-${useId().replace(/:/g, '')}`;
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<AuthMode>('login');
   const [notice, setNotice] = useState<string | null>(null);
@@ -61,7 +65,10 @@ export function PublicAccountDock({ variant = 'map' }: PublicAccountDockProps) {
   useEffect(() => {
     if (!open) return;
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key === 'Escape') {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
     };
     const handleOutside = (event: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
@@ -75,6 +82,16 @@ export function PublicAccountDock({ variant = 'map' }: PublicAccountDockProps) {
       document.removeEventListener('mousedown', handleOutside);
     };
   }, [open]);
+
+  useEffect(() => {
+    if (!open || userId) return;
+    // 打开面板或切换登录/注册后，把焦点放到当前第一个可输入字段。
+    const timer = window.setTimeout(() => {
+      if (mode === 'register') nameInputRef.current?.focus();
+      else emailInputRef.current?.focus();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [mode, open, userId]);
 
   useEffect(() => {
     if (variant !== 'map') {
@@ -240,11 +257,13 @@ export function PublicAccountDock({ variant = 'map' }: PublicAccountDockProps) {
       data-testid={`public-account-dock-${variant}`}
     >
       <button
+        ref={triggerRef}
         type="button"
         className={`${styles.accountTrigger} ${userId ? styles.signedIn : styles.guest}`}
         aria-label={userId ? `当前用户 ${visibleName}，打开账户菜单` : '登录或注册账户'}
         aria-haspopup={userId ? 'menu' : 'dialog'}
         aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
         tabIndex={avoiding ? -1 : 0}
         onClick={() => {
           setErrorMsg(null);
@@ -263,6 +282,7 @@ export function PublicAccountDock({ variant = 'map' }: PublicAccountDockProps) {
 
       {open ? (
         <div
+          id={panelId}
           className={styles.panel}
           role={userId ? 'menu' : 'dialog'}
           aria-label={userId ? '账户菜单' : '登录或注册账户'}
@@ -340,6 +360,7 @@ export function PublicAccountDock({ variant = 'map' }: PublicAccountDockProps) {
                   <label className={styles.field} htmlFor="public-auth-name">
                     <span>显示名称</span>
                     <input
+                      ref={nameInputRef}
                       id="public-auth-name"
                       type="text"
                       maxLength={40}
@@ -355,6 +376,7 @@ export function PublicAccountDock({ variant = 'map' }: PublicAccountDockProps) {
                 <label className={styles.field} htmlFor="public-auth-email">
                   <span>邮箱</span>
                   <input
+                    ref={emailInputRef}
                     id="public-auth-email"
                     type="email"
                     autoComplete="email"
