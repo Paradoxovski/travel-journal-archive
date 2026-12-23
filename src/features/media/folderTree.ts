@@ -168,3 +168,58 @@ export function computeSubtreeMediaCounts(
   }
   return result;
 }
+
+/** 按当前展开集合，以深度优先顺序返回用户实际能看到的文件夹节点。 */
+export function getVisibleFolderNodes(
+  tree: FolderTreeIndex,
+  expandedIds: ReadonlySet<string>
+): FolderTreeNode[] {
+  const visible: FolderTreeNode[] = [];
+  const visit = (nodes: readonly FolderTreeNode[]) => {
+    for (const node of nodes) {
+      visible.push(node);
+      if (expandedIds.has(node.folder.id) && node.children.length > 0) {
+        visit(node.children);
+      }
+    }
+  };
+  visit(tree.roots);
+  return visible;
+}
+
+/** 获取某文件夹全部祖先 ID（从近到远），用于自动展开当前筛选目标的路径。 */
+export function getFolderAncestorIds(
+  tree: FolderTreeIndex,
+  folderId: string | null
+): string[] {
+  if (!folderId) return [];
+  const ancestors: string[] = [];
+  const seen = new Set<string>();
+  let parentId = tree.nodeById.get(folderId)?.parentId ?? null;
+  while (parentId && !seen.has(parentId)) {
+    seen.add(parentId);
+    ancestors.push(parentId);
+    parentId = tree.nodeById.get(parentId)?.parentId ?? null;
+  }
+  return ancestors;
+}
+
+/**
+ * 批量移动文件夹时只保留“最上层”的已选项：选中父文件夹与其子文件夹时，
+ * 移动父文件夹本身就会带着整棵子树一起走，不再单独移动子文件夹（避免被提成同级）。
+ */
+export function getTopLevelSelectedFolderIds(
+  tree: FolderTreeIndex,
+  selectedIds: ReadonlySet<string>
+): string[] {
+  return tree.flatNodes
+    .filter((node) => {
+      if (!selectedIds.has(node.folder.id)) {
+        return false;
+      }
+      return !getFolderAncestorIds(tree, node.folder.id).some((id) =>
+        selectedIds.has(id)
+      );
+    })
+    .map((node) => node.folder.id);
+}

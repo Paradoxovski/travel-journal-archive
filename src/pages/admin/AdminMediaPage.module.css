@@ -92,6 +92,303 @@
   margin-left: 1px;
 }
 
+/* 首页可展开文件夹树：一眼看到层级，管理入口直接放在每一行右侧。 */
+.folderTreeToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.folderTreeSummary {
+  color: #7a6b5b;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.folderTreeEmpty {
+  margin-top: 12px;
+  padding: 16px;
+  border: 1px dashed #d8cbb8;
+  border-radius: 12px;
+  background: #fbf7ef;
+  color: #7d6d5d;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.folderTree {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.folderTreeItem {
+  min-width: 0;
+}
+
+.folderTreeChildren {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.folderRowWrap {
+  position: relative;
+  min-width: 0;
+}
+
+.folderRowMenuOpen {
+  z-index: 65;
+}
+
+.folderRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 4px 8px 4px 10px;
+  border: 1px solid #e8dece;
+  border-radius: 11px;
+  background: #fbf7ef;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.folderRowSelected {
+  border-color: #ccb797;
+  background: #f5eddf;
+}
+
+.folderRowActive {
+  border-color: #deb6a2;
+  background: #fbede3;
+  box-shadow: inset 3px 0 0 var(--rust);
+}
+
+.folderSelectCheckbox {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--rust);
+  cursor: pointer;
+}
+
+.folderExpandBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #7b6651;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.folderExpandIcon {
+  display: inline-block;
+  font-size: 12px;
+  line-height: 1;
+  transition: transform 0.18s ease;
+}
+
+.folderExpandIconOpen {
+  transform: rotate(90deg);
+}
+
+.folderExpandSpacer {
+  flex: none;
+  width: 30px;
+  height: 32px;
+}
+
+.folderMainBtn {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #352d24;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.folderMainBtn:focus-visible,
+.folderManageBtn:focus-visible,
+.folderExpandBtn:focus-visible {
+  outline: 2px solid rgba(169, 82, 59, 0.5);
+  outline-offset: 1px;
+}
+
+.folderName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.folderMeta {
+  flex: none;
+  margin-left: auto;
+  color: #86735f;
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.folderManageBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 4px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid #d9cbb6;
+  border-radius: 9px;
+  background: #fffdf8;
+  color: #5f4a38;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.folderManageBtnOpen {
+  border-color: #c7ad8e;
+  background: #f6ebdc;
+  color: #3f2d21;
+}
+
+.folderManageBtnOpen {
+  box-shadow: 0 0 0 2px rgba(166, 86, 51, 0.12);
+}
+
+/* 触屏设备不保留桌面 hover，避免点完目录后整行像被选中的假高亮。 */
+@media (hover: hover) and (pointer: fine) {
+  .folderExpandBtn:hover {
+    background: #efe4d3;
+    color: #463123;
+  }
+
+  .folderMainBtn:hover .folderName {
+    color: var(--rust);
+  }
+
+  .folderManageBtn:hover {
+    border-color: #c7ad8e;
+    background: #f6ebdc;
+    color: #3f2d21;
+  }
+}
+
+.folderTreeHint {
+  margin: 10px 0 0;
+  color: #8b7865;
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.folderBatchToggleActive {
+  border-color: #d6a48e !important;
+  background: #fbede3 !important;
+  color: #843b25 !important;
+}
+
+.folderBatchBar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid #decdb4;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #fdf8ef, #fbf5eb);
+  box-shadow: 0 5px 16px rgba(61, 43, 26, 0.06);
+}
+
+.folderBatchSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: #4c3d30;
+  font-size: 12.5px;
+}
+
+.folderBatchLinkBtn {
+  padding: 4px 6px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #8b4c32;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.folderBatchControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.folderBatchControls select {
+  flex: 1 1 190px;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.folderBatchControls button {
+  min-height: 34px;
+  white-space: nowrap;
+}
+
+.folderBatchHint {
+  margin: 0;
+  color: #8a7561;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .folderBatchLinkBtn:hover {
+    background: #f3e7d7;
+  }
+}
+
 /* 点击文件夹名后原地弹出的操作小面板 */
 .folderPopover {
   position: absolute;
@@ -398,6 +695,47 @@
 @media (max-width: 768px) {
   .folderPopover {
     width: min(248px, calc(100vw - 48px));
+  }
+
+  .folderTreeToolbar {
+    align-items: flex-start;
+  }
+
+  .folderRow {
+    gap: 4px;
+    padding-right: 5px;
+  }
+
+  .folderExpandBtn,
+  .folderExpandSpacer {
+    width: 28px;
+  }
+
+  .folderMainBtn {
+    gap: 6px;
+    padding: 8px 2px;
+  }
+
+  .folderMeta {
+    font-size: 10.5px;
+  }
+
+  .folderChildMeta {
+    display: none;
+  }
+
+  .folderManageBtn {
+    min-height: 36px;
+    padding: 0 8px;
+  }
+
+  .folderBatchControls select {
+    flex-basis: 100%;
+    width: 100%;
+  }
+
+  .folderBatchControls button {
+    flex: 1 1 auto;
   }
 
   .uploadDockRoot {

@@ -5,8 +5,12 @@ import {
   buildFolderTree,
   canMoveFolderToParent,
   computeSubtreeMediaCounts,
+  getFolderAncestorIds,
   getFolderBreadcrumbs,
+  getTopLevelSelectedFolderIds,
   getValidMoveTargets,
+  getVisibleFolderNodes,
+  type FolderTreeNode,
 } from '../../features/media/folderTree';
 import { useBatchMediaUpload } from '../../features/media/useBatchMediaUpload';
 import { useMediaDelete } from '../../features/media/useMediaDelete';
@@ -45,6 +49,14 @@ export function AdminMediaPage() {
   const [includeSubfolders, setIncludeSubfolders] = useState(true);
   const [openMenuFolderId, setOpenMenuFolderId] = useState<string | null>(null);
   const [moveFolderTarget, setMoveFolderTarget] = useState<string>('__root__');
+  const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [folderSelectionMode, setFolderSelectionMode] = useState(false);
+  const [selectedFolderIds, setSelectedFolderIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [folderBatchTarget, setFolderBatchTarget] = useState<string>('__root__');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [newFolderName, setNewFolderName] = useState('');
   const [moveTargetFolderId, setMoveTargetFolderId] = useState<string>('');
@@ -57,10 +69,12 @@ export function AdminMediaPage() {
   const [okMsg, setOkMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderSectionRef = useRef<HTMLElement | null>(null);
+  const expandedInitializedRef = useRef(false);
 
   const [pendingDelete, setPendingDelete] = useState<MediaRow | null>(null);
-  const [pendingDeleteFolder, setPendingDeleteFolder] =
-    useState<MediaFolderRow | null>(null);
+  const [pendingDeleteFolders, setPendingDeleteFolders] = useState<
+    MediaFolderRow[]
+  >([]);
   const [refSummary, setRefSummary] = useState<MediaReferenceSummary | null>(null);
 
   const loadAll = useCallback(async () => {
@@ -142,13 +156,71 @@ export function AdminMediaPage() {
     [folderTree, activeFolderId]
   );
 
-  // 当前层级下展示的直接子文件夹列表（全部/未分组视图显示顶层根文件夹）
-  const displayedFolderNodes = useMemo(() => {
-    if (activeFolderId) {
-      return folderTree.nodeById.get(activeFolderId)?.children ?? [];
+  const visibleFolderNodes = useMemo(
+    () => getVisibleFolderNodes(folderTree, expandedFolderIds),
+    [folderTree, expandedFolderIds]
+  );
+  const allVisibleFoldersSelected =
+    visibleFolderNodes.length > 0 &&
+    visibleFolderNodes.every((node) => selectedFolderIds.has(node.folder.id));
+  const topLevelSelectedFolderNodes = useMemo(() => {
+    const ids = new Set(getTopLevelSelectedFolderIds(folderTree, selectedFolderIds));
+    return folderTree.flatNodes.filter((node) => ids.has(node.folder.id));
+  }, [folderTree, selectedFolderIds]);
+  const batchFolderMoveTargets = useMemo(
+    () =>
+      folderTree.flatNodes.filter((target) =>
+        topLevelSelectedFolderNodes.every((node) =>
+          canMoveFolderToParent(folderTree, node.folder.id, target.folder.id)
+        )
+      ),
+    [folderTree, topLevelSelectedFolderNodes]
+  );
+  const hasMovableBatchFolders = topLevelSelectedFolderNodes.some(
+    (node) =>
+      node.parentId !==
+      (folderBatchTarget === '__root__' ? null : folderBatchTarget)
+  );
+
+  // 第一次载入文件夹后默认展开顶层，直接看得到各根文件夹的子文件夹。
+  useEffect(() => {
+    if (loading || expandedInitializedRef.current) return;
+    expandedInitializedRef.current = true;
+    setExpandedFolderIds(
+      new Set(
+        folderTree.roots
+          .filter((node) => node.children.length > 0)
+          .map((node) => node.folder.id)
+      )
+    );
+  }, [loading, folderTree]);
+
+  // 刷新/删除后清理不再存在的展开项与选择项；批量目标失效时回到顶层。
+  useEffect(() => {
+    setSelectedFolderIds((prev) => {
+      const next = new Set(
+        [...prev].filter((id) => folderTree.nodeById.has(id))
+      );
+      return next.size === prev.size ? prev : next;
+    });
+    setExpandedFolderIds((prev) => {
+      const next = new Set(
+        [...prev].filter((id) => folderTree.nodeById.has(id))
+      );
+      return next.size === prev.size ? prev : next;
+    });
+  }, [folderTree]);
+
+  useEffect(() => {
+    if (
+      folderBatchTarget !== '__root__' &&
+      !batchFolderMoveTargets.some(
+        (node) => node.folder.id === folderBatchTarget
+      )
+    ) {
+      setFolderBatchTarget('__root__');
     }
-    return folderTree.roots;
-  }, [folderTree, activeFolderId]);
+  }, [batchFolderMoveTargets, folderBatchTarget]);
 
   const visibleItems = useMemo(() => {
     if (activeFolder === 'all') {
@@ -187,7 +259,9 @@ export function AdminMediaPage() {
         setNewFolderName('');
       }
       setFolders((prev) => [...prev, created]);
-      setActiveFolder(created.id);
+      if (parentId) {
+        setExpandedFolderIds((prev) => new Set(prev).add(parentId));
+      }
       setOpenMenuFolderId(null);
       setOkMsg(
         parentId
@@ -206,6 +280,170 @@ export function AdminMediaPage() {
     const subName = window.prompt(`在「${parent.name}」下新建子文件夹名称：`);
     if (!subName || !subName.trim()) return;
     void handleCreateFolder(parent.id, subName);
+  };
+
+  const openFolderView = (folderId: string | null) => {
+    setActiveFolder(folderId ?? 'all');
+    setOpenMenuFolderId(null);
+    if (folderId) {
+      const ancestors = getFolderAncestorIds(folderTree, folderId);
+      if (ancestors.length > 0) {
+        setExpandedFolderIds((prev) => {
+          const next = new Set(prev);
+          ancestors.forEach((id) => next.add(id));
+          return next;
+        });
+      }
+    }
+  };
+
+  const toggleFolderExpanded = (folderId: string) => {
+    setExpandedFolderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(folderId)) next.delete(folderId);
+      else next.add(folderId);
+      return next;
+    });
+  };
+
+  const expandAllFolders = () => {
+    setExpandedFolderIds(
+      new Set(
+        folderTree.flatNodes
+          .filter((node) => node.children.length > 0)
+          .map((node) => node.folder.id)
+      )
+    );
+  };
+
+  const collapseAllFolders = () => {
+    setExpandedFolderIds(new Set());
+  };
+
+  const toggleFolderMenu = (folder: MediaFolderRow) => {
+    if (openMenuFolderId === folder.id) {
+      setOpenMenuFolderId(null);
+      return;
+    }
+    const moveTargets = getValidMoveTargets(folderTree, folder.id);
+    setMoveFolderTarget(
+      folder.parent_id
+        ? '__root__'
+        : (moveTargets[0]?.folder.id ?? '__root__')
+    );
+    setOpenMenuFolderId(folder.id);
+  };
+
+  const toggleFolderSelectionMode = () => {
+    setOpenMenuFolderId(null);
+    if (folderSelectionMode) {
+      setFolderSelectionMode(false);
+      setSelectedFolderIds(new Set());
+    } else {
+      setFolderSelectionMode(true);
+    }
+  };
+
+  const toggleFolderSelection = (folderId: string) => {
+    setSelectedFolderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(folderId)) next.delete(folderId);
+      else next.add(folderId);
+      return next;
+    });
+  };
+
+  const toggleSelectAllVisibleFolders = () => {
+    const visibleIds = visibleFolderNodes.map((node) => node.folder.id);
+    const allVisibleSelected =
+      visibleIds.length > 0 &&
+      visibleIds.every((id) => selectedFolderIds.has(id));
+    setSelectedFolderIds((prev) => {
+      const next = new Set(prev);
+      visibleIds.forEach((id) => {
+        if (allVisibleSelected) next.delete(id);
+        else next.add(id);
+      });
+      return next;
+    });
+  };
+
+  const handleBatchMoveFolders = async () => {
+    if (selectedFolderIds.size === 0) return;
+    const targetParentId =
+      folderBatchTarget === '__root__' ? null : folderBatchTarget;
+    const selectedNodes = folderTree.flatNodes.filter((node) =>
+      selectedFolderIds.has(node.folder.id)
+    );
+    if (
+      selectedNodes.some(
+        (node) =>
+          !canMoveFolderToParent(folderTree, node.folder.id, targetParentId)
+      )
+    ) {
+      setErrorMsg('所选文件夹中包含目标目录自身或其上级，不能形成循环层级。');
+      return;
+    }
+    const topLevelNodes = topLevelSelectedFolderNodes;
+    const movableNodes = topLevelNodes.filter(
+      (node) => node.parentId !== targetParentId
+    );
+    if (movableNodes.length === 0) {
+      setErrorMsg('所选文件夹已经位于目标位置，无需移动。');
+      return;
+    }
+    const targetName = targetParentId
+      ? (folderTree.nodeById.get(targetParentId)?.pathLabel ?? '目标目录')
+      : '顶层根目录';
+    const skippedCount = topLevelNodes.length - movableNodes.length;
+    const movableIds = new Set(movableNodes.map((node) => node.folder.id));
+    const topLevelIds = new Set(topLevelNodes.map((node) => node.folder.id));
+    const carriedCount = selectedNodes.filter(
+      (node) =>
+        !topLevelIds.has(node.folder.id) &&
+        getFolderAncestorIds(folderTree, node.folder.id).some((id) =>
+          movableIds.has(id)
+        )
+    ).length;
+    setFolderBusy(true);
+    setErrorMsg(null);
+    setOkMsg(null);
+    let moved = 0;
+    try {
+      for (const node of movableNodes) {
+        await moveMediaFolderParent(node.folder.id, targetParentId);
+        moved += 1;
+      }
+      if (targetParentId) {
+        setExpandedFolderIds((prev) => new Set(prev).add(targetParentId));
+      }
+      setSelectedFolderIds(new Set());
+      setFolderSelectionMode(false);
+      setOpenMenuFolderId(null);
+      await loadAll();
+      const skippedText =
+        skippedCount > 0
+          ? `另有 ${skippedCount} 个已在目标位置，未重复移动。`
+          : '';
+      const carriedText =
+        carriedCount > 0 ? `，其 ${carriedCount} 个子文件夹随上级一起移动` : '';
+      setOkMsg(
+        `已将 ${moved} 个文件夹移至「${targetName}」${carriedText}。${skippedText}`
+      );
+    } catch (err) {
+      await loadAll();
+      setSelectedFolderIds(new Set());
+      setFolderSelectionMode(false);
+      if (moved > 0) {
+        setErrorMsg(
+          `已移动 ${moved} 个文件夹，后续移动失败：${formatDbError(err, '移动文件夹失败')}`
+        );
+      } else {
+        setErrorMsg(formatDbError(err, '批量移动文件夹失败'));
+      }
+    } finally {
+      setFolderBusy(false);
+    }
   };
 
   const handleRenameFolder = async (folder: MediaFolderRow) => {
@@ -238,6 +476,9 @@ export function AdminMediaPage() {
       const updated = await moveMediaFolderParent(folder.id, targetParentId);
       setFolders((prev) => prev.map((f) => (f.id === folder.id ? updated : f)));
       setOpenMenuFolderId(null);
+      if (targetParentId) {
+        setExpandedFolderIds((prev) => new Set(prev).add(targetParentId));
+      }
       const targetName = targetParentId
         ? (folderTree.nodeById.get(targetParentId)?.pathLabel ?? '目标目录')
         : '顶层根目录';
@@ -275,25 +516,49 @@ export function AdminMediaPage() {
     }
   };
 
-  const handleConfirmDeleteFolder = async () => {
-    if (!pendingDeleteFolder) return;
-    const target = pendingDeleteFolder;
-    setPendingDeleteFolder(null);
+  const handleConfirmDeleteFolders = async () => {
+    if (pendingDeleteFolders.length === 0) return;
+    const targets = pendingDeleteFolders;
+    const deletingIds = new Set(targets.map((folder) => folder.id));
+    let nextActiveFolder: FolderFilter = activeFolder;
+    if (activeFolderId && deletingIds.has(activeFolderId)) {
+      let parentId = folderTree.nodeById.get(activeFolderId)?.parentId ?? null;
+      while (parentId && deletingIds.has(parentId)) {
+        parentId = folderTree.nodeById.get(parentId)?.parentId ?? null;
+      }
+      nextActiveFolder = parentId ?? 'all';
+    }
+    setPendingDeleteFolders([]);
     setOpenMenuFolderId(null);
     setFolderBusy(true);
     setErrorMsg(null);
     setOkMsg(null);
+    let deleted = 0;
     try {
-      await deleteMediaFolder(target.id);
-      if (activeFolder === target.id) {
-        setActiveFolder(target.parent_id ?? 'all');
+      for (const target of targets) {
+        await deleteMediaFolder(target.id);
+        deleted += 1;
       }
+      setActiveFolder(nextActiveFolder);
+      setSelectedFolderIds(new Set());
+      setFolderSelectionMode(false);
       await loadAll();
       setOkMsg(
-        `已删除文件夹「${target.name}」，原有照片与子文件夹均已安全保留（照片移回未分组，子文件夹提升至上级）。`
+        targets.length === 1
+          ? `已删除文件夹「${targets[0].name}」，原有照片与未选中的子文件夹均已安全保留（照片移回未分组，子文件夹提升至最近的上级）。`
+          : `已删除 ${deleted} 个文件夹，照片移回未分组；未被选中的子文件夹已安全提升至最近的上级。`
       );
     } catch (err) {
-      setErrorMsg(formatDbError(err, '删除文件夹失败'));
+      await loadAll();
+      setSelectedFolderIds(new Set());
+      setFolderSelectionMode(false);
+      if (deleted > 0) {
+        setErrorMsg(
+          `已删除 ${deleted} 个文件夹，后续删除失败：${formatDbError(err, '删除文件夹失败')}`
+        );
+      } else {
+        setErrorMsg(formatDbError(err, '删除文件夹失败'));
+      }
     } finally {
       setFolderBusy(false);
     }
@@ -364,163 +629,229 @@ export function AdminMediaPage() {
           ? `失败 ${batchUpload.errorCount}`
           : `完成 ${batchUpload.doneCount}/${batchUpload.totalCount}`;
 
-  const renderFolderChipWithPopover = (
-    node: ReturnType<typeof buildFolderTree>['roots'][number],
-    siblings: readonly MediaFolderRow[],
-    index: number
-  ) => {
+  const renderFolderNode = (node: FolderTreeNode) => {
     const folder = node.folder;
     const count = subtreeCounts.get(folder.id) ?? 0;
     const isActive = activeFolder === folder.id;
     const isMenuOpen = openMenuFolderId === folder.id;
+    const hasChildren = node.children.length > 0;
+    const isExpanded = expandedFolderIds.has(folder.id);
+    const isSelected = selectedFolderIds.has(folder.id);
+    const siblings = node.parentId
+      ? (folderTree.nodeById.get(node.parentId)?.children.map((child) => child.folder) ?? [])
+      : folderTree.roots.map((child) => child.folder);
+    const siblingIndex = siblings.findIndex((item) => item.id === folder.id);
     const moveTargets = getValidMoveTargets(folderTree, folder.id);
 
     return (
-      <div key={folder.id} className={mediaStyles.folderChipWrap}>
-        <button
-          type="button"
-          className={`${mediaStyles.folderChip} ${
-            isActive ? mediaStyles.folderChipActive : ''
+      <div
+        key={folder.id}
+        className={mediaStyles.folderTreeItem}
+        role="treeitem"
+        aria-expanded={hasChildren ? isExpanded : undefined}
+        aria-selected={folderSelectionMode ? isSelected : isActive}
+        data-testid={`folder-node-${folder.id}`}
+      >
+        <div
+          className={`${mediaStyles.folderRowWrap} ${
+            isMenuOpen ? mediaStyles.folderRowMenuOpen : ''
           }`}
-          onClick={() => {
-            if (isActive) {
-              setOpenMenuFolderId((prev) => {
-                const next = prev === folder.id ? null : folder.id;
-                if (next) {
-                  const defaultTarget =
-                    folder.parent_id ? '__root__' : (moveTargets[0]?.folder.id ?? '__root__');
-                  setMoveFolderTarget(defaultTarget);
-                }
-                return next;
-              });
-            } else {
-              setActiveFolder(folder.id);
-              setOpenMenuFolderId(null);
-            }
-          }}
-          title={
-            isActive
-              ? '再次点击展开文件夹操作小面板（新建子文件夹 / 重命名 / 移动 / 删除）'
-              : `进入「${node.pathLabel}」`
-          }
-          data-testid={`folder-chip-${folder.id}`}
         >
-          <span aria-hidden="true">📁</span>
-          <span>
-            {folder.name} ({count})
-          </span>
-          {node.children.length > 0 ? (
-            <span className={mediaStyles.folderSubCount}>
-              · {node.children.length}子
-            </span>
-          ) : null}
-          {isActive ? (
-            <span className={mediaStyles.folderCaret} aria-hidden="true">
-              ▾
-            </span>
-          ) : null}
-        </button>
-
-        {isMenuOpen ? (
           <div
-            className={mediaStyles.folderPopover}
-            role="menu"
-            aria-label={`文件夹 ${folder.name} 操作面板`}
-            data-testid="folder-action-popover"
+            className={`${mediaStyles.folderRow} ${
+              isActive ? mediaStyles.folderRowActive : ''
+            } ${isSelected ? mediaStyles.folderRowSelected : ''}`}
+            style={{
+              paddingLeft: `${10 + Math.min(node.depth, 6) * 18}px`,
+            }}
           >
-            <div className={mediaStyles.popoverHeader}>
-              <span>{folder.name}</span>
+            {folderSelectionMode ? (
+              <input
+                type="checkbox"
+                className={mediaStyles.folderSelectCheckbox}
+                checked={isSelected}
+                onChange={() => toggleFolderSelection(folder.id)}
+                aria-label={`选择文件夹「${folder.name}」`}
+                data-testid={`folder-select-${folder.id}`}
+              />
+            ) : null}
+            {hasChildren ? (
               <button
                 type="button"
-                className={mediaStyles.popoverClose}
-                aria-label="关闭操作面板"
-                onClick={() => setOpenMenuFolderId(null)}
+                className={mediaStyles.folderExpandBtn}
+                aria-label={`${isExpanded ? '收起' : '展开'}「${folder.name}」的子文件夹`}
+                aria-expanded={isExpanded}
+                title={isExpanded ? '收起子文件夹' : '展开子文件夹'}
+                onClick={() => toggleFolderExpanded(folder.id)}
+                data-testid={`folder-expand-${folder.id}`}
               >
-                ×
+                <span
+                  className={`${mediaStyles.folderExpandIcon} ${
+                    isExpanded ? mediaStyles.folderExpandIconOpen : ''
+                  }`}
+                  aria-hidden="true"
+                >
+                  ▸
+                </span>
               </button>
-            </div>
-
-            <div className={mediaStyles.popoverActions}>
-              <button
-                type="button"
-                className={mediaStyles.popoverItemBtn}
-                disabled={folderBusy}
-                onClick={() => handlePromptCreateSubfolder(folder)}
-              >
-                <span>+ 新建子文件夹</span>
-              </button>
-              <button
-                type="button"
-                className={mediaStyles.popoverItemBtn}
-                disabled={folderBusy}
-                onClick={() => void handleRenameFolder(folder)}
-              >
-                <span>重命名</span>
-              </button>
-            </div>
-
-            <div className={mediaStyles.popoverOrderRow}>
-              <button
-                type="button"
-                className={`${styles.btn} ${styles.btnSmall}`}
-                disabled={index === 0 || folderBusy}
-                onClick={() => void handleMoveSiblingOrder(siblings, index, -1)}
-              >
-                ← 前移
-              </button>
-              <button
-                type="button"
-                className={`${styles.btn} ${styles.btnSmall}`}
-                disabled={index === siblings.length - 1 || folderBusy}
-                onClick={() => void handleMoveSiblingOrder(siblings, index, 1)}
-              >
-                后移 →
-              </button>
-            </div>
-
-            <div className={mediaStyles.popoverMoveBox}>
-              <span className={mediaStyles.popoverLabel}>移动到其他文件夹</span>
-              <select
-                className={styles.select}
-                value={moveFolderTarget}
-                onChange={(e) => setMoveFolderTarget(e.target.value)}
-                aria-label="选择目标父文件夹"
-              >
-                {folder.parent_id ? (
-                  <option value="__root__">顶层根目录</option>
+            ) : (
+              <span className={mediaStyles.folderExpandSpacer} aria-hidden="true" />
+            )}
+            <button
+              type="button"
+              className={mediaStyles.folderMainBtn}
+              onClick={() => openFolderView(folder.id)}
+              aria-current={isActive ? 'true' : undefined}
+              title={`查看「${node.pathLabel}」中的照片`}
+              data-testid={`folder-open-${folder.id}`}
+            >
+              <span className={mediaStyles.folderName}>{folder.name}</span>
+              <span className={mediaStyles.folderMeta}>
+                {count} 张
+                {hasChildren ? (
+                  <span className={mediaStyles.folderChildMeta}>
+                    {' '}
+                    · {node.children.length} 个子文件夹
+                  </span>
                 ) : null}
-                {moveTargets.map((target) => (
-                  <option key={target.folder.id} value={target.folder.id}>
-                    {target.pathLabel}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className={`${styles.btnPrimary} ${styles.btnSmall}`}
-                disabled={
-                  folderBusy ||
-                  (!folder.parent_id && moveFolderTarget === '__root__')
-                }
-                onClick={() => void handleMoveFolder(folder)}
-              >
-                确认移动文件夹
-              </button>
-            </div>
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`${mediaStyles.folderManageBtn} ${
+                isMenuOpen ? mediaStyles.folderManageBtnOpen : ''
+              }`}
+              onClick={() => toggleFolderMenu(folder)}
+              aria-haspopup="menu"
+              aria-expanded={isMenuOpen}
+              aria-label={`管理文件夹「${folder.name}」`}
+              data-testid={`folder-manage-${folder.id}`}
+            >
+              管理
+              <span aria-hidden="true">▾</span>
+            </button>
+          </div>
 
-            <div style={{ borderTop: '1px solid #ede4d6', paddingTop: 4 }}>
-              <button
-                type="button"
-                className={`${mediaStyles.popoverItemBtn} ${mediaStyles.popoverDanger}`}
-                disabled={folderBusy}
-                onClick={() => {
-                  setOpenMenuFolderId(null);
-                  setPendingDeleteFolder(folder);
-                }}
-              >
-                <span>删除文件夹（保留照片）</span>
-              </button>
+          {isMenuOpen ? (
+            <div
+              className={mediaStyles.folderPopover}
+              role="menu"
+              aria-label={`文件夹「${folder.name}」操作面板`}
+              data-testid="folder-action-popover"
+            >
+              <div className={mediaStyles.popoverHeader}>
+                <span title={node.pathLabel}>{node.pathLabel}</span>
+                <button
+                  type="button"
+                  className={mediaStyles.popoverClose}
+                  aria-label="关闭操作面板"
+                  onClick={() => setOpenMenuFolderId(null)}
+                >
+                  ×
+                </button>
+              </div>
+
+              <div className={mediaStyles.popoverActions}>
+                <button
+                  type="button"
+                  className={mediaStyles.popoverItemBtn}
+                  disabled={folderBusy}
+                  onClick={() => handlePromptCreateSubfolder(folder)}
+                  data-testid="folder-new-subfolder-btn"
+                >
+                  <span>+ 新建子文件夹</span>
+                </button>
+                <button
+                  type="button"
+                  className={mediaStyles.popoverItemBtn}
+                  disabled={folderBusy}
+                  onClick={() => void handleRenameFolder(folder)}
+                  data-testid="folder-rename-btn"
+                >
+                  <span>重命名</span>
+                </button>
+              </div>
+
+              <div className={mediaStyles.popoverOrderRow}>
+                <button
+                  type="button"
+                  className={`${styles.btn} ${styles.btnSmall}`}
+                  disabled={siblingIndex <= 0 || folderBusy}
+                  onClick={() =>
+                    void handleMoveSiblingOrder(siblings, siblingIndex, -1)
+                  }
+                  data-testid="folder-move-prev-btn"
+                >
+                  ← 前移
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.btn} ${styles.btnSmall}`}
+                  disabled={
+                    siblingIndex < 0 || siblingIndex === siblings.length - 1 || folderBusy
+                  }
+                  onClick={() =>
+                    void handleMoveSiblingOrder(siblings, siblingIndex, 1)
+                  }
+                  data-testid="folder-move-next-btn"
+                >
+                  后移 →
+                </button>
+              </div>
+
+              <div className={mediaStyles.popoverMoveBox}>
+                <span className={mediaStyles.popoverLabel}>移动到其他文件夹</span>
+                <select
+                  className={styles.select}
+                  value={moveFolderTarget}
+                  onChange={(e) => setMoveFolderTarget(e.target.value)}
+                  aria-label="选择目标父文件夹"
+                  data-testid="folder-move-target-select"
+                >
+                  {folder.parent_id ? (
+                    <option value="__root__">顶层根目录</option>
+                  ) : null}
+                  {moveTargets.map((target) => (
+                    <option key={target.folder.id} value={target.folder.id}>
+                      {target.pathLabel}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className={`${styles.btnPrimary} ${styles.btnSmall}`}
+                  disabled={
+                    folderBusy ||
+                    (!folder.parent_id && moveFolderTarget === '__root__')
+                  }
+                  onClick={() => void handleMoveFolder(folder)}
+                  data-testid="folder-move-confirm-btn"
+                >
+                  确认移动文件夹
+                </button>
+              </div>
+
+              <div style={{ borderTop: '1px solid #ede4d6', paddingTop: 4 }}>
+                <button
+                  type="button"
+                  className={`${mediaStyles.popoverItemBtn} ${mediaStyles.popoverDanger}`}
+                  disabled={folderBusy}
+                  onClick={() => {
+                    setOpenMenuFolderId(null);
+                    setPendingDeleteFolders([folder]);
+                  }}
+                  data-testid="folder-delete-btn"
+                >
+                  <span>删除文件夹（保留照片）</span>
+                </button>
+              </div>
             </div>
+          ) : null}
+        </div>
+
+        {hasChildren && isExpanded ? (
+          <div className={mediaStyles.folderTreeChildren} role="group">
+            {node.children.map((child) => renderFolderNode(child))}
           </div>
         ) : null}
       </div>
@@ -532,6 +863,19 @@ export function AdminMediaPage() {
       ? `检测到该图片当前存在 ${refSummary.total} 处引用（旅程封面 ${refSummary.tripCovers} / 地点封面 ${refSummary.locationCovers} / 手记封面 ${refSummary.journalCovers} / 正文块 ${refSummary.blockRefs} / 闪回 ${refSummary.flashbackRefs}）。\n\n继续执行时数据库 RPC 会以 23503 拒绝删除，原图将保持完好。`
       : `将先在浏览器 IndexedDB 记录 prepared 恢复任务，再调用数据库受控 RPC（admin_delete_media_checked）确认无引用并删除记录，最后清理 Storage 对象：${pendingDelete.storage_path}`
     : '';
+
+  const pendingDeleteFolderNames = pendingDeleteFolders
+    .slice(0, 8)
+    .map((folder) => `「${folder.name}」`)
+    .join('、');
+  const folderDeleteDescription =
+    pendingDeleteFolders.length === 0
+      ? ''
+      : pendingDeleteFolders.length === 1
+        ? `确认删除文件夹「${pendingDeleteFolders[0].name}」吗？\n\n仅删除该文件夹节点，原有照片记录、Storage 文件及手记引用均完好保留（照片移回「未分组」）；若存在子文件夹，将自动提升至最近的上级目录。`
+        : `确认删除以下 ${pendingDeleteFolders.length} 个文件夹吗？\n${pendingDeleteFolderNames}${
+            pendingDeleteFolders.length > 8 ? ' 等' : ''
+          }\n\n仅删除所选文件夹节点，照片和 Storage 文件及引用均完好保留（移回「未分组」）；未被选中的子文件夹自动提升至最近的上级目录。若同时选中上下级，两者都会删除。`;
 
   return (
     <div>
@@ -664,6 +1008,17 @@ export function AdminMediaPage() {
             >
               {activeFolderId ? '+ 新建子文件夹' : '+ 新建文件夹'}
             </button>
+            <button
+              type="button"
+              className={`${styles.btn} ${styles.btnSmall} ${
+                folderSelectionMode ? mediaStyles.folderBatchToggleActive : ''
+              }`}
+              onClick={toggleFolderSelectionMode}
+              aria-pressed={folderSelectionMode}
+              data-testid="folder-batch-toggle"
+            >
+              {folderSelectionMode ? '退出批量管理' : '批量管理文件夹'}
+            </button>
           </div>
         </div>
 
@@ -717,10 +1072,7 @@ export function AdminMediaPage() {
             className={`${mediaStyles.folderChip} ${
               activeFolder === 'all' ? mediaStyles.folderChipActive : ''
             }`}
-            onClick={() => {
-              setActiveFolder('all');
-              setOpenMenuFolderId(null);
-            }}
+            onClick={() => openFolderView(null)}
           >
             全部照片 ({items.length})
           </button>
@@ -736,26 +1088,131 @@ export function AdminMediaPage() {
           >
             未分组 ({directCounts.ungrouped})
           </button>
-
-          {/* 当前选中文件夹自身胶囊（方便在子层级下也随时点击打开小面板操作） */}
-          {activeFolderId && folderTree.nodeById.get(activeFolderId) ? (() => {
-            const activeNode = folderTree.nodeById.get(activeFolderId)!;
-            const parentSiblings = activeNode.parentId
-              ? (folderTree.nodeById.get(activeNode.parentId)?.children.map((c) => c.folder) ?? [])
-              : folderTree.roots.map((c) => c.folder);
-            const idxInParent = parentSiblings.findIndex((f) => f.id === activeNode.folder.id);
-            return renderFolderChipWithPopover(activeNode, parentSiblings, Math.max(0, idxInParent));
-          })() : null}
-
-          {/* 子文件夹（或顶层根文件夹）清爽胶囊 */}
-          {displayedFolderNodes.map((node, index) =>
-            renderFolderChipWithPopover(
-              node,
-              displayedFolderNodes.map((n) => n.folder),
-              index
-            )
-          )}
         </div>
+
+        {folders.length === 0 ? (
+          <div className={mediaStyles.folderTreeEmpty}>
+            还没有照片文件夹。可在上方新建文件夹，或在某个文件夹的「管理」中新建子文件夹。
+          </div>
+        ) : (
+          <>
+            <div className={mediaStyles.folderTreeToolbar}>
+              <span className={mediaStyles.folderTreeSummary}>
+                共 {folders.length} 个文件夹 · {folderTree.roots.length} 个顶层
+              </span>
+              <div className={styles.btnRow}>
+                <button
+                  type="button"
+                  className={`${styles.btnGhost} ${styles.btnSmall}`}
+                  onClick={expandAllFolders}
+                  disabled={folderBusy}
+                  data-testid="folders-expand-all"
+                >
+                  展开全部
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.btnGhost} ${styles.btnSmall}`}
+                  onClick={collapseAllFolders}
+                  disabled={folderBusy}
+                  data-testid="folders-collapse-all"
+                >
+                  收起全部
+                </button>
+              </div>
+            </div>
+
+            {folderSelectionMode ? (
+              <div
+                className={mediaStyles.folderBatchBar}
+                data-testid="folder-batch-bar"
+              >
+                <div className={mediaStyles.folderBatchSummary}>
+                  <strong>已选 {selectedFolderIds.size} 个文件夹</strong>
+                  <button
+                    type="button"
+                    className={mediaStyles.folderBatchLinkBtn}
+                    onClick={toggleSelectAllVisibleFolders}
+                    data-testid="folder-batch-select-visible"
+                  >
+                    {allVisibleFoldersSelected ? '取消全选可见' : '全选可见'}（
+                    {visibleFolderNodes.length}）
+                  </button>
+                </div>
+                <div className={mediaStyles.folderBatchControls}>
+                  <select
+                    className={styles.select}
+                    value={folderBatchTarget}
+                    onChange={(e) => setFolderBatchTarget(e.target.value)}
+                    aria-label="批量移动文件夹的目标父目录"
+                    data-testid="folder-batch-target"
+                  >
+                    <option value="__root__">移至：顶层根目录</option>
+                    {batchFolderMoveTargets.map((node) => (
+                      <option key={node.folder.id} value={node.folder.id}>
+                        移至：{node.pathLabel}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className={`${styles.btnPrimary} ${styles.btnSmall}`}
+                    disabled={
+                      folderBusy ||
+                      selectedFolderIds.size === 0 ||
+                      !hasMovableBatchFolders
+                    }
+                    onClick={() => void handleBatchMoveFolders()}
+                    data-testid="folder-batch-move-btn"
+                  >
+                    移动已选
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.btnDanger} ${styles.btnSmall}`}
+                    disabled={folderBusy || selectedFolderIds.size === 0}
+                    onClick={() => {
+                      setOpenMenuFolderId(null);
+                      setPendingDeleteFolders(
+                        folderTree.flatNodes
+                          .filter((node) =>
+                            selectedFolderIds.has(node.folder.id)
+                          )
+                          .map((node) => node.folder)
+                      );
+                    }}
+                    data-testid="folder-batch-delete-btn"
+                  >
+                    删除已选
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.btnGhost} ${styles.btnSmall}`}
+                    onClick={toggleFolderSelectionMode}
+                  >
+                    退出
+                  </button>
+                </div>
+                <p className={mediaStyles.folderBatchHint}>
+                  同时选中上级与子文件夹时，移动只执行上级，整棵子树随行；删除会删除两者。
+                </p>
+              </div>
+            ) : null}
+
+            <div
+              className={mediaStyles.folderTree}
+              role="tree"
+              aria-label="照片文件夹层级"
+              aria-multiselectable={folderSelectionMode || undefined}
+              data-testid="media-folder-tree"
+            >
+              {folderTree.roots.map((node) => renderFolderNode(node))}
+            </div>
+            <p className={mediaStyles.folderTreeHint}>
+              点击名称查看该文件夹照片；点击箭头展开或收起子文件夹；点击「管理」可直接新建子文件夹、重命名、移动或删除，无需先进入。
+            </p>
+          </>
+        )}
       </section>
 
       {/* 3. 前置 IndexedDB 三态待清理恢复队列 */}
@@ -1091,14 +1548,20 @@ export function AdminMediaPage() {
       />
 
       <ConfirmDialog
-        open={Boolean(pendingDeleteFolder)}
-        title="删除文件夹"
-        description={`确认删除文件夹「${pendingDeleteFolder?.name ?? ''}」吗？\n\n注意：仅删除该文件夹节点，原文件夹内的所有照片记录、Storage 文件及手记引用均完好保留（移回「未分组」）；若存在子文件夹，将自动安全提升至上一级目录。`}
-        confirmLabel="确认删除文件夹"
+        open={pendingDeleteFolders.length > 0}
+        title={
+          pendingDeleteFolders.length > 1 ? '批量删除文件夹' : '删除文件夹'
+        }
+        description={folderDeleteDescription}
+        confirmLabel={
+          pendingDeleteFolders.length > 1
+            ? `确认删除 ${pendingDeleteFolders.length} 个文件夹`
+            : '确认删除文件夹'
+        }
         danger
         busy={folderBusy}
-        onCancel={() => setPendingDeleteFolder(null)}
-        onConfirm={() => void handleConfirmDeleteFolder()}
+        onCancel={() => setPendingDeleteFolders([])}
+        onConfirm={() => void handleConfirmDeleteFolders()}
       />
     </div>
   );
