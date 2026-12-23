@@ -538,7 +538,7 @@
   font-weight: 600;
 }
 
-/* 右侧可拉出上传进度橱窗（不遮挡照片网格主视野） */
+/* 右侧可拉出上传进度橱窗：贴合视口最右边缘，面板向左展开 */
 .uploadDockRoot {
   position: fixed;
   top: 50%;
@@ -796,12 +796,5 @@
 
   .uploadDockPanel {
     max-height: 60dvh;
-  }
-}
-
-/* 桌面端把上传进度入口停在左侧照片区的右边缘，不再压住右侧文件夹栏。 */
-@media (min-width: 1151px) {
-  .uploadDockRoot {
-    right: 352px;
   }
 }
