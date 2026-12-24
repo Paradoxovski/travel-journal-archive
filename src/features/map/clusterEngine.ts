@@ -4,10 +4,18 @@ const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const MAX_MERCATOR_LAT = 85.05112878;
 
-/** 低于该缩放级别时启用远景像素距离空间聚合，达到后自动展开为单地点挂卡 */
+/** 保留导出以兼容既有引用；当前已统一为全缩放层级坐标聚合，不再在 4.2 强行拆散密集地点 */
 export const CLUSTER_EXPAND_ZOOM = 4.2;
-/** 远景空间聚合默认屏幕像素半径（收紧至 56px，避免常规缩放把相隔千里的跨国地点过早合并） */
+/** 桌面端默认空间聚合屏幕像素半径（保持单调一致，放大始终严格拆分聚合组） */
 export const DEFAULT_CLUSTER_RADIUS_PX = 56;
+/** 移动端窄屏紧凑聚合半径 */
+export const COMPACT_CLUSTER_RADIUS_PX = 48;
+/** 名额紧张时的局部聚合半径上限倍率（仅合并同国近邻，绝不强行合并相距遥远的地点） */
+const DENSE_SECONDARY_RADIUS_MULTIPLIER = 1.45;
+/** 默认最大地图缩放级别（与 styleConfig.ts MAP_ZOOM_LIMITS.maxZoom 对齐） */
+const DEFAULT_MAX_ZOOM = 12.5;
+/** 聚合缩放量化步长（0.25 级），防止微小缩放抖动导致聚落 ID / 标题反复变化 */
+const ZOOM_QUANTIZE_STEP = 4;
 
 export interface SingleLocationMarkerItem {
   kind: 'location';
@@ -26,7 +34,10 @@ export interface ClusterMarkerItem {
   hasSpecial: boolean;
   coverThumbUrl: string;
   memberLocationIds: string[];
+  /** 点击聚合卡建议飞往的目标缩放级别 */
   expandZoom: number;
+  /** 在合理最大缩放级别内是否还能通过继续放大拆分成员；false 表示同坐标或已不可分，应直接弹出地点列表 */
+  canExpandByZoom: boolean;
 }
 
 export type MapMarkerRenderItem = SingleLocationMarkerItem | ClusterMarkerItem;
@@ -34,6 +45,12 @@ export type MapMarkerRenderItem = SingleLocationMarkerItem | ClusterMarkerItem;
 export interface ClusterEngineOptions {
   expandZoom?: number;
   radiusPx?: number;
+  /** 手机窄屏使用紧凑半径 */
+  compact?: boolean;
+  /** 地图最大缩放级别，用于判断聚合组是否还能通过放大拆开 */
+  maxZoom?: number;
+  /** 当前屏幕自适应照片卡名额；仅在超出名额时温和尝试局部二次聚合 */
+  adaptiveQuota?: number;
 }
 
 /** 将 WGS-84 经纬度投影到指定缩放级别下的 Web Mercator 世界像素坐标（256px 瓦片基准） */
@@ -90,7 +107,10 @@ function computeCentroidLngLat(
 /** 聚合使用国家名称，兼容将新疆名称填在国家字段中的已有地点。 */
 function clusterCountry(location: LocationMapCard): string {
   const country = location.country.trim();
-  if (/^(?:中国[·・\s]*)?新疆(?:维吾尔自治区|自治区)?$/.test(country) || country === '中华人民共和国') {
+  if (
+    /^(?:中国[·・\s]*)?新疆(?:维吾尔自治区|自治区)?$/.test(country) ||
+    country === '中华人民共和国'
+  ) {
     return '中国';
   }
   return country;
@@ -149,56 +169,60 @@ function pickClusterCover(members: readonly LocationMapCard[]): string {
   return sorted[0].resolvedThumbUrl;
 }
 
-/**
- * 通用数据驱动的远景地点空间聚合引擎
- * - 严格基于地点坐标与当前 zoom 计算像素距离聚类，不硬编码任何旅程或地点 ID
- * - 多地点聚落输出「N 处」，单地点保留「N 篇」与特殊记忆 ★ 标记
- */
-export function computeMapMarkerItems(
-  locations: readonly LocationMapCard[],
-  zoom: number,
-  options: ClusterEngineOptions = {}
-): MapMarkerRenderItem[] {
-  if (locations.length === 0) {
-    return [];
+/** 计算聚合组内成员在 zoom=0 基准下的最大两两世界像素距离 */
+function computeMaxMemberSpreadAtZ0(members: readonly LocationMapCard[]): number {
+  const z0Points = members.map((loc) => lngLatToWorldPixel(loc.lng, loc.lat, 0));
+  let maxDist = 0;
+  for (let i = 0; i < z0Points.length; i += 1) {
+    for (let j = i + 1; j < z0Points.length; j += 1) {
+      const dist = wrappedPixelDistance(z0Points[i], z0Points[j], 256);
+      if (dist > maxDist) {
+        maxDist = dist;
+      }
+    }
+  }
+  return maxDist;
+}
+
+/** 根据成员实际坐标分布计算点击聚合卡后的目标缩放级别与是否可继续缩放拆分 */
+function computeClusterExpansion(
+  members: readonly LocationMapCard[],
+  currentZoom: number,
+  baseRadiusPx: number,
+  maxZoom: number
+): { expandZoom: number; canExpandByZoom: boolean } {
+  const maxSpreadZ0 = computeMaxMemberSpreadAtZ0(members);
+  // 完全相同或几乎重合坐标：无法靠缩放拆开，直接走聚合地点列表
+  if (maxSpreadZ0 <= 1e-6) {
+    return { expandZoom: currentZoom, canExpandByZoom: false };
   }
 
-  const expandZoom = options.expandZoom ?? CLUSTER_EXPAND_ZOOM;
-  const radiusPx = options.radiusPx ?? DEFAULT_CLUSTER_RADIUS_PX;
-
-  // 稳定排序（特殊记忆优先 → 手记数降序 → UUID 升序），保证聚合结果确定性
-  const sortedLocations = locations.slice().sort((a, b) => {
-    if (a.hasSpecialJournal !== b.hasSpecialJournal) {
-      return a.hasSpecialJournal ? -1 : 1;
-    }
-    if (a.publishedJournalCount !== b.publishedJournalCount) {
-      return b.publishedJournalCount - a.publishedJournalCount;
-    }
-    return a.id.localeCompare(b.id);
-  });
-
-  if (zoom >= expandZoom) {
-    return sortedLocations.map((location) => ({
-      kind: 'location',
-      id: location.id,
-      lnglat: [location.lng, location.lat],
-      location,
-    }));
+  // 在最大缩放级别下最远两点依然落在聚合半径内：无法继续拆开
+  const spreadAtMaxZoom = maxSpreadZ0 * 2 ** maxZoom;
+  if (spreadAtMaxZoom <= baseRadiusPx * 1.05 || currentZoom >= maxZoom - 0.15) {
+    return { expandZoom: maxZoom, canExpandByZoom: false };
   }
 
-  const worldSize = 256 * 2 ** zoom;
-  const projected = sortedLocations.map((location) => ({
-    location,
-    pixel: lngLatToWorldPixel(location.lng, location.lat, zoom),
-    countryKey: clusterCountry(location).toLowerCase(),
-  }));
+  // 让最远成员对拉开至聚合半径 1.35 倍以上，单次点击最多渐进推进 3.5 级避免过度跳变
+  const splitZoom = Math.log2((baseRadiusPx * 1.35) / maxSpreadZ0);
+  const desiredZoom = Math.max(currentZoom + 1.35, splitZoom + 0.35);
+  const progressiveZoom = Math.min(desiredZoom, currentZoom + 3.5);
+  const expandZoom = Number(
+    Math.min(maxZoom, Math.max(currentZoom + 0.8, progressiveZoom)).toFixed(2)
+  );
+  return { expandZoom, canExpandByZoom: true };
+}
 
-  // 以「当前像素半径内是否相连」的连通分量作为聚落（single-linkage）。
-  // 旧实现按重要性顺序逐个取种子、再把半径内的后选地点吸进种子聚落：
-  // 当京都—札幌已经聚成「日本」后，若缩小到成都—京都进入半径而成都—札幌仍在半径外，
-  // 成都就会把京都单独夺走，留下「中国 · 日本」+ 孤立的札幌，且放大时无从还原。
-  // 连通分量只依赖无向的像素距离，成员不会因优先级被拆散；
-  // 因为像素距离随 zoom 单调缩放，放大后的聚落始终是此刻聚落的严格拆分（层级一致）。
+/** 按同国连通分量执行单轮确定性像素距离聚合 */
+function clusterProjectedLocations(
+  projected: ReadonlyArray<{
+    location: LocationMapCard;
+    pixel: { x: number; y: number };
+    countryKey: string;
+  }>,
+  worldSize: number,
+  radiusPx: number
+): LocationMapCard[][] {
   const parent = projected.map((_, index) => index);
   const findRoot = (index: number): number => {
     let root = index;
@@ -216,6 +240,7 @@ export function computeMapMarkerItems(
 
   for (let i = 0; i < projected.length; i += 1) {
     for (let j = i + 1; j < projected.length; j += 1) {
+      // 严禁跨国合并：不同国家永不合成同一个聚合组
       if (projected[i].countryKey !== projected[j].countryKey) {
         continue;
       }
@@ -250,8 +275,73 @@ export function computeMapMarkerItems(
     }
   }
 
+  return Array.from(grouped.values());
+}
+
+/**
+ * 统一多尺度数据驱动坐标聚合引擎
+ * - 远景与近景采用同一套确定性同国连通分量算法（不再在 4.2 强行拆散重叠或同坐标地点）
+ * - 缩放级别按 0.25 量化，防止微小缩放抖动导致聚合组 ID 与标题闪烁
+ * - 名额紧张时允许在有限局部半径（<= 1.45x）内合并近邻，绝不强行合并遥远或跨国地点
+ */
+export function computeMapMarkerItems(
+  locations: readonly LocationMapCard[],
+  zoom: number,
+  options: ClusterEngineOptions = {}
+): MapMarkerRenderItem[] {
+  if (locations.length === 0) {
+    return [];
+  }
+
+  const maxZoom = options.maxZoom ?? DEFAULT_MAX_ZOOM;
+  const baseRadiusPx =
+    options.radiusPx ??
+    (options.compact ? COMPACT_CLUSTER_RADIUS_PX : DEFAULT_CLUSTER_RADIUS_PX);
+  const quantizedZoom = Math.round(zoom * ZOOM_QUANTIZE_STEP) / ZOOM_QUANTIZE_STEP;
+
+  // 稳定排序（特殊记忆优先 → 手记数降序 → UUID 升序），保证聚合结果确定性
+  const sortedLocations = locations.slice().sort((a, b) => {
+    if (a.hasSpecialJournal !== b.hasSpecialJournal) {
+      return a.hasSpecialJournal ? -1 : 1;
+    }
+    if (a.publishedJournalCount !== b.publishedJournalCount) {
+      return b.publishedJournalCount - a.publishedJournalCount;
+    }
+    return a.id.localeCompare(b.id);
+  });
+
+  const worldSize = 256 * 2 ** quantizedZoom;
+  const projected = sortedLocations.map((location) => ({
+    location,
+    pixel: lngLatToWorldPixel(location.lng, location.lat, quantizedZoom),
+    countryKey: clusterCountry(location).toLowerCase(),
+  }));
+
+  let groups = clusterProjectedLocations(projected, worldSize, baseRadiusPx);
+
+  // 若屏幕自适应名额紧张且结果数仍超过名额，仅在有限局部半径内做一次温和近邻合并
+  // 遥远地点与不同国家地点保持独立可见，绝不强行合并或降级为消失
+  if (
+    typeof options.adaptiveQuota === 'number' &&
+    options.adaptiveQuota > 0 &&
+    groups.length > options.adaptiveQuota &&
+    quantizedZoom < maxZoom - 0.15
+  ) {
+    const secondaryRadiusPx = Math.round(
+      baseRadiusPx * DENSE_SECONDARY_RADIUS_MULTIPLIER
+    );
+    const tightenedGroups = clusterProjectedLocations(
+      projected,
+      worldSize,
+      secondaryRadiusPx
+    );
+    if (tightenedGroups.length < groups.length) {
+      groups = tightenedGroups;
+    }
+  }
+
   const items: MapMarkerRenderItem[] = [];
-  for (const members of grouped.values()) {
+  for (const members of groups) {
     if (members.length === 1) {
       const loc = members[0];
       items.push({
@@ -264,6 +354,12 @@ export function computeMapMarkerItems(
     }
 
     const memberIds = members.map((loc) => loc.id).sort();
+    const { expandZoom, canExpandByZoom } = computeClusterExpansion(
+      members,
+      zoom,
+      baseRadiusPx,
+      maxZoom
+    );
     items.push({
       kind: 'cluster',
       id: `cluster:${memberIds.join('|')}`,
@@ -277,7 +373,8 @@ export function computeMapMarkerItems(
       hasSpecial: members.some((loc) => loc.hasSpecialJournal),
       coverThumbUrl: pickClusterCover(members),
       memberLocationIds: memberIds,
-      expandZoom: Math.max(expandZoom + 1.4, 5.6),
+      expandZoom,
+      canExpandByZoom,
     });
   }
 

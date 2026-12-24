@@ -23,6 +23,7 @@ export interface MarkerManagerCallbacks {
 export interface ManagedMarkerSnapshot extends DepthTrackedMarkerItem {
   id: string;
   kind: 'location' | 'cluster';
+  memberLocationIds: readonly string[];
   hasSpecial: boolean;
   publishedJournalCount: number;
 }
@@ -223,18 +224,15 @@ export class MarkerManager {
     return this.interactingMarkerId;
   }
 
-  /** 应用锚定式近景卡片/圆点切换与面板遮挡状态（仅作用于内部包装层，严禁碰裸 root） */
+  /** 应用锚定式面板遮挡状态（仅作用于内部包装层，严禁碰裸 root） */
   applyCollisionLayout(adjustments: Map<string, MarkerLayoutAdjustment>): void {
     for (const record of this.records) {
       const adj = adjustments.get(record.id);
       if (!adj) {
-        record.inner.classList.remove('tja-is-occluded', 'tja-is-dot');
+        record.inner.classList.remove('tja-is-occluded');
         continue;
       }
       record.inner.classList.toggle('tja-is-occluded', adj.occluded);
-      if (this.showPhotosMode) {
-        record.inner.classList.toggle('tja-is-dot', adj.showAsDot);
-      }
     }
   }
 
@@ -281,7 +279,10 @@ export class MarkerManager {
     }
     for (const record of this.records) {
       record.inner.classList.remove('tja-is-revealed');
-      if (record.locationId === locationId) {
+      if (
+        record.locationId === locationId ||
+        record.memberLocationIds.includes(locationId)
+      ) {
         // 触发重排以支持连续揭晓同一地点时重新播放光环涟漪
         void record.inner.offsetWidth;
         record.inner.classList.add('tja-is-revealed');
@@ -300,7 +301,9 @@ export class MarkerManager {
     this.selectedLocationId = selectedLocationId;
     for (const record of this.records) {
       const isSelected = Boolean(
-        record.locationId && record.locationId === selectedLocationId
+        selectedLocationId &&
+          (record.locationId === selectedLocationId ||
+            record.memberLocationIds.includes(selectedLocationId))
       );
       if (this.showPhotosMode) {
         record.inner.classList.toggle('tja-is-selected', isSelected);
@@ -319,10 +322,17 @@ export class MarkerManager {
       zoom: number;
       showPhotos: boolean;
       selectedLocationId: string | null;
+      compact?: boolean;
+      maxZoom?: number;
+      adaptiveQuota?: number;
       force?: boolean;
     }
   ): boolean {
-    const items = computeMapMarkerItems(locations, options.zoom);
+    const items = computeMapMarkerItems(locations, options.zoom, {
+      compact: options.compact,
+      maxZoom: options.maxZoom,
+      adaptiveQuota: options.adaptiveQuota,
+    });
     const expandFan = options.zoom >= 4.0;
     const signature = `${buildRenderSignature(items, options.showPhotos)}|fan:${expandFan ? 1 : 0}`;
 
@@ -338,8 +348,12 @@ export class MarkerManager {
     this.lastSignature = signature;
 
     for (const item of items) {
-      const isSelected =
-        item.kind === 'location' && item.location.id === this.selectedLocationId;
+      const isSelected = Boolean(
+        this.selectedLocationId &&
+          (item.kind === 'location'
+            ? item.location.id === this.selectedLocationId
+            : item.memberLocationIds.includes(this.selectedLocationId))
+      );
       const { root, inner } = options.showPhotos
         ? buildPhotoCardElements(item, isSelected, expandFan)
         : buildMinimalPinElements(item, isSelected);
@@ -406,6 +420,8 @@ export class MarkerManager {
       this.records.push({
         id: item.id,
         kind: item.kind,
+        memberLocationIds:
+          item.kind === 'cluster' ? item.memberLocationIds : [item.location.id],
         hasSpecial:
           item.kind === 'cluster'
             ? item.hasSpecial

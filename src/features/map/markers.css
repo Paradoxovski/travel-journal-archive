@@ -8,9 +8,9 @@
   z-index: 3;
 }
 
-.maplibregl-marker:hover,
-.maplibregl-marker:has(.tja-photo-marker:hover),
-.maplibregl-marker:has(.tja-minimal-pin:hover) {
+.maplibregl-marker:not(:has(.tja-is-occluded)):not(:has(.tja-is-farside)):hover,
+.maplibregl-marker:has(.tja-photo-marker:not(.tja-is-occluded):not(.tja-is-farside):hover),
+.maplibregl-marker:has(.tja-minimal-pin:not(.tja-is-occluded):not(.tja-is-farside):hover) {
   z-index: 80 !important;
 }
 
@@ -110,30 +110,26 @@
   }
 }
 
-.tja-photo-marker.tja-is-occluded {
-  pointer-events: auto;
-}
-
 .tja-photo-marker.tja-is-farside,
 .tja-minimal-pin.tja-is-farside {
   visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* 被菜单、画廊或地点抽屉覆盖的挂卡：保留真实锚点与数据，不抢占面板点击，面板关闭后自动恢复 */
+.tja-photo-marker.tja-is-occluded,
+.tja-minimal-pin.tja-is-occluded {
   pointer-events: none !important;
 }
 
 .tja-photo-marker.tja-is-occluded .tja-polaroid-frame {
-  opacity: 0.22;
-  filter: saturate(0.72);
+  opacity: 0.18;
+  filter: saturate(0.7);
 }
 
 .tja-photo-marker.tja-is-occluded .tja-polaroid-anchor {
-  opacity: 0.45;
-}
-
-.tja-photo-marker.tja-is-occluded:hover .tja-polaroid-frame,
-.tja-photo-marker.tja-is-occluded:hover .tja-polaroid-anchor,
-.tja-minimal-pin.tja-is-occluded:hover {
-  opacity: 1 !important;
-  filter: none !important;
+  opacity: 0.35;
 }
 
 /* 聚合或多篇手记叠层 + 近景自动扇形展开 */
@@ -271,45 +267,6 @@
   transform: rotate(45deg) scale(1.22);
 }
 
-/* 近景未入选照片卡名额的地点：仅显示锚定在真实经纬度上的可点击固定小圆点 */
-.tja-photo-marker.tja-is-dot {
-  padding: 7px;
-  margin: -7px;
-}
-
-.tja-photo-marker.tja-is-dot .tja-polaroid-frame {
-  display: none;
-}
-
-.tja-photo-marker.tja-is-dot .tja-polaroid-anchor,
-.tja-photo-marker.tja-is-dot .tja-polaroid-anchor.tja-anchor-standard {
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  transform: none;
-  border: 2px solid #ffffff;
-  background: var(--vermilion, #d94e3b);
-  box-shadow:
-    0 0 0 3px rgba(217, 78, 59, 0.26),
-    0 2px 6px rgba(0, 0, 0, 0.48);
-}
-
-.tja-photo-marker.tja-is-dot.tja-is-special .tja-polaroid-anchor {
-  width: 13px;
-  height: 13px;
-  background: #ffffff;
-  border: 2.5px solid var(--vermilion, #d94e3b);
-  box-shadow:
-    0 0 0 4px rgba(217, 78, 59, 0.3),
-    0 2px 8px rgba(0, 0, 0, 0.52);
-}
-
-.tja-photo-marker.tja-is-dot:hover .tja-polaroid-anchor,
-.tja-photo-marker.tja-is-dot:focus-visible .tja-polaroid-anchor,
-.tja-photo-marker.tja-is-dot:hover .tja-polaroid-anchor.tja-anchor-standard,
-.tja-photo-marker.tja-is-dot:focus-visible .tja-polaroid-anchor.tja-anchor-standard {
-  transform: scale(1.24);
-}
 
 /* 极简点模式 */
 .tja-minimal-pin {

@@ -29,7 +29,7 @@ import {
   isCloudTileCached,
   releaseCloudsProtocol,
 } from './cloudsProtocol';
-import { CLUSTER_EXPAND_ZOOM, type ClusterMarkerItem } from './clusterEngine';
+import type { ClusterMarkerItem } from './clusterEngine';
 import {
   AttemptEpochTracker,
   CoverReadinessCoordinator,
@@ -51,7 +51,6 @@ import {
 } from './globalMapPrewarm';
 import {
   computeHemisphereDepthScale,
-  computeSphericalDot,
   HemisphereDepthController,
 } from './hemisphereDepth';
 import {
@@ -66,6 +65,7 @@ import {
   type TileCoord,
 } from './instantSatProtocol';
 import {
+  computeAdaptivePhotoCardLimit,
   computeMarkerCollisionLayout,
   type ProjectedMarkerCandidate,
 } from './markerCollision';
@@ -110,8 +110,6 @@ const MAX_PIXEL_RATIO_DESKTOP = 1.75;
 const MAX_PIXEL_RATIO_MOBILE = 1.5;
 /** 地球慢速自转角速度（度/秒）按远近缩放分级调整 */
 const AUTO_ROTATE_MAX_ZOOM = 4.5;
-/** 近景慢速自转期间刷新照片卡筛选的节流间隔（毫秒） */
-const AUTO_ROTATE_LAYOUT_REFRESH_MS = 900;
 const AUTO_ROTATE_RESUME_DELAY_MS = 1100;
 const AUTO_ROTATE_RESUME_RETRY_MS = 180;
 const CAMERA_ZOOM_EPSILON = 1e-4;
@@ -126,6 +124,7 @@ export interface MapControllerCallbacks {
   onTileError?: (info: MapTileErrorInfo) => void;
   onInteractionStateChange?: (state: MapInteractionState) => void;
   onLocationSelect?: (location: LocationMapCard | null) => void;
+  onClusterSelect?: (cluster: ClusterMarkerItem) => void;
   onCameraTelemetry?: (telemetry: MapCameraTelemetry) => void;
   onPreloadProgress?: (progress: MapPreloadProgress) => void;
   onCoverGlobeClick?: (lnglat: [number, number]) => void;
@@ -248,9 +247,6 @@ export class MapController {
   private currentSelectedTripId: string | null = null;
   private pendingSnapshot: MapBrowsingSnapshot | null = null;
   private obstacleRects: ScreenObstacleRect[] = [];
-  private previousFrontMarkerIds = new Set<string>();
-  private activePhotoCardIds = new Set<string>();
-  private lastAutoRotateLayoutAt = 0;
   private minZoomOutWheelHits = 0;
   private lastMinZoomWheelAt = 0;
   private pointerDownPos: { x: number; y: number } | null = null;
@@ -1319,6 +1315,21 @@ export class MapController {
       this.stopAutoRotateLoop();
       this.emitInteractionState();
     }
+    const currentZoom = this.map.getZoom();
+    const atMaxZoom = currentZoom >= MAP_ZOOM_LIMITS.maxZoom - 0.15;
+    if (!cluster.canExpandByZoom || atMaxZoom) {
+      this.runCameraTransition(
+        {
+          center: cluster.lnglat,
+          zoom: currentZoom,
+          pitch: this.projection === 'globe' ? Math.min(this.map.getPitch(), 34) : 0,
+          bearing: this.projection === 'globe' ? this.map.getBearing() : 0,
+        },
+        480
+      );
+      this.callbacks.onClusterSelect?.(cluster);
+      return;
+    }
     const targetZoom = Math.min(cluster.expandZoom, MAP_ZOOM_LIMITS.maxZoom);
     this.runCameraTransition(
       {
@@ -1347,10 +1358,22 @@ export class MapController {
     if (this.destroyed || !this.map || !this.styleLoaded) {
       return;
     }
+    const compact = window.innerWidth <= 768;
+    const containerRect = this.containerEl.getBoundingClientRect();
+    const adaptiveQuota = computeAdaptivePhotoCardLimit(
+      this.containerEl.clientWidth,
+      this.containerEl.clientHeight,
+      this.obstacleRects,
+      { left: containerRect.left, top: containerRect.top },
+      compact
+    );
     const updated = this.markerManager.sync(this.map, this.currentLocations, {
       zoom: this.map.getZoom(),
       showPhotos: this.showPhotos,
       selectedLocationId: this.selectedLocationId,
+      compact,
+      maxZoom: MAP_ZOOM_LIMITS.maxZoom,
+      adaptiveQuota,
       force,
     });
     if (updated || force) {
@@ -1375,8 +1398,6 @@ export class MapController {
     }
     const tracked = this.markerManager.getTrackedItems();
     if (tracked.length === 0) {
-      this.previousFrontMarkerIds.clear();
-      this.activePhotoCardIds.clear();
       return;
     }
 
@@ -1384,55 +1405,31 @@ export class MapController {
     const mapCenter = this.map.getCenter();
     const centerLngLat: [number, number] = [mapCenter.lng, mapCenter.lat];
     const isGlobe = this.projection === 'globe';
-    const interactingId = this.markerManager.getInteractingMarkerId();
     const candidates: ProjectedMarkerCandidate[] = [];
     for (let i = 0; i < tracked.length; i += 1) {
       const item = tracked[i];
       const pt = this.map.project(item.lnglat);
-      const sphericalDot = isGlobe
-        ? computeSphericalDot(centerLngLat, item.lnglat)
-        : 1;
+      const isSelected = Boolean(
+        this.selectedLocationId &&
+          (item.locationId === this.selectedLocationId ||
+            item.memberLocationIds.includes(this.selectedLocationId))
+      );
       candidates.push({
         id: item.id,
         kind: item.kind,
         x: pt.x,
         y: pt.y,
         isFarside: item.inner.classList.contains('tja-is-farside'),
-        sphericalDot,
-        isSelected: Boolean(
-          item.locationId && item.locationId === this.selectedLocationId
-        ),
-        isInteracting: interactingId === item.id,
-        hasSpecial: item.hasSpecial,
-        publishedJournalCount: item.publishedJournalCount,
+        isSelected,
         scale: computeHemisphereDepthScale(centerLngLat, item.lnglat, isGlobe),
       });
     }
 
     const adjustments = computeMarkerCollisionLayout(candidates, this.obstacleRects, {
-      zoom: this.map.getZoom(),
       showPhotos: this.showPhotos,
-      isGlobe,
       viewportOffset: { left: containerRect.left, top: containerRect.top },
-      viewportWidth: this.containerEl.clientWidth,
-      viewportHeight: this.containerEl.clientHeight,
       compact: window.innerWidth <= 768,
-      previouslyFrontIds: this.previousFrontMarkerIds,
-      previouslyPhotoCardIds: this.activePhotoCardIds,
     });
-
-    const nextFrontIds = new Set<string>();
-    const nextPhotoCardIds = new Set<string>();
-    for (const [id, adj] of adjustments) {
-      if (adj.isFrontCandidate) {
-        nextFrontIds.add(id);
-      }
-      if (!adj.showAsDot) {
-        nextPhotoCardIds.add(id);
-      }
-    }
-    this.previousFrontMarkerIds = nextFrontIds;
-    this.activePhotoCardIds = nextPhotoCardIds;
 
     this.markerManager.applyCollisionLayout(adjustments);
   }
@@ -1809,15 +1806,6 @@ export class MapController {
           this.map.jumpTo({ center: [nextLng, center.lat] });
         } finally {
           this.isProgrammaticSpinJump = false;
-        }
-        if (
-          !this.isCoverMode &&
-          this.showPhotos &&
-          zoom >= CLUSTER_EXPAND_ZOOM &&
-          now - this.lastAutoRotateLayoutAt >= AUTO_ROTATE_LAYOUT_REFRESH_MS
-        ) {
-          this.lastAutoRotateLayoutAt = now;
-          this.scheduleCollisionLayout();
         }
       }
 

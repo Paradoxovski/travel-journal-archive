@@ -6,6 +6,16 @@ const PERSPECTIVE_SCALE_MID =
 const PERSPECTIVE_SCALE_RANGE =
   (MAX_PERSPECTIVE_SCALE - MIN_PERSPECTIVE_SCALE) / 2;
 
+/**
+ * 地球背面隐藏地平线迟滞阈值：
+ * - 正面挂卡旋转到 dot <= -0.02 时进入背面完全隐藏（不可见、不可点击、不可聚焦）
+ * - 已隐藏的背面挂卡需转回正面 dot >= 0.04 才恢复显示，避免地平线边缘反复闪烁
+ * - 正面地平线过渡带 [0.04, 0.20] 执行平滑淡入淡出
+ */
+const FARSIDE_ENTER_DOT = -0.02;
+const FARSIDE_EXIT_DOT = 0.04;
+const FRONT_FULL_VISIBLE_DOT = 0.2;
+
 export interface DepthTrackedMarkerItem {
   root: HTMLElement;
   inner: HTMLElement;
@@ -16,8 +26,9 @@ export interface DepthTrackedMarkerItem {
 export interface HemisphereDepthResult {
   opacity: string;
   filter: string;
+  visibility: '' | 'hidden';
   isFarside: boolean;
-  /** 背面挂卡不可交互。 */
+  /** 背面挂卡完全不可交互、不可聚焦、不拦截地图拖动 */
   disablePointer: boolean;
   zIndex: string;
   /** 球面景深边长倍率：正对视点 1，进入远侧平滑降到 0.6；平面投影保持 1。 */
@@ -39,13 +50,6 @@ export function computeSphericalDot(
   );
 }
 
-function sphericalDot(
-  centerLngLat: [number, number],
-  markerLngLat: [number, number]
-): number {
-  return computeSphericalDot(centerLngLat, markerLngLat);
-}
-
 function perspectiveScaleFromDot(dot: number): number {
   const clampedDot = Math.max(-1, Math.min(1, dot));
   const scale =
@@ -53,7 +57,7 @@ function perspectiveScaleFromDot(dot: number): number {
   return Number(scale.toFixed(3));
 }
 
-/** 供避让布局读取同一景深倍率，避免场景缩放与碰撞占位不一致。 */
+/** 供避让布局读取同一景深倍率，避免场景缩放与占位盒不一致。 */
 export function computeHemisphereDepthScale(
   centerLngLat: [number, number],
   markerLngLat: [number, number],
@@ -62,23 +66,27 @@ export function computeHemisphereDepthScale(
   if (!isGlobe) {
     return 1;
   }
-  return perspectiveScaleFromDot(sphericalDot(centerLngLat, markerLngLat));
+  return perspectiveScaleFromDot(computeSphericalDot(centerLngLat, markerLngLat));
 }
 
 /**
- * 计算单个 Marker 在 Globe / Mercator 下的球面深度视觉样式
- * 在正面地平线附近平滑淡入，背面完全隐藏。
+ * 计算单个 Marker 在 Globe / Mercator 下的球面深度与背面隐藏状态
+ * - Mercator 平面模式不执行球体背面隐藏
+ * - Globe 模式下，背面挂卡（含普通卡、聚合卡、圆点及选中地点卡）严格隐藏且禁用交互
+ * - 正面地平线附近平滑淡入淡出，并带迟滞阈值避免边缘闪烁
  */
 export function computeHemisphereDepthStyle(
   centerLngLat: [number, number],
   markerLngLat: [number, number],
   isGlobe: boolean,
-  isSelected: boolean
+  isSelected: boolean,
+  wasFarside = false
 ): HemisphereDepthResult {
   if (!isGlobe) {
     return {
       opacity: '1',
       filter: 'none',
+      visibility: '',
       isFarside: false,
       disablePointer: false,
       zIndex: isSelected ? '40' : '20',
@@ -86,13 +94,17 @@ export function computeHemisphereDepthStyle(
     };
   }
 
-  const dot = sphericalDot(centerLngLat, markerLngLat);
+  const dot = computeSphericalDot(centerLngLat, markerLngLat);
   const scale = perspectiveScaleFromDot(dot);
+  const isFarside = wasFarside
+    ? dot < FARSIDE_EXIT_DOT
+    : dot <= FARSIDE_ENTER_DOT;
 
-  if (dot <= 0) {
+  if (isFarside) {
     return {
       opacity: '0',
       filter: 'none',
+      visibility: 'hidden',
       isFarside: true,
       disablePointer: true,
       zIndex: '0',
@@ -100,10 +112,11 @@ export function computeHemisphereDepthStyle(
     };
   }
 
-  if (dot >= 0.16) {
+  if (dot >= FRONT_FULL_VISIBLE_DOT) {
     return {
       opacity: '1',
       filter: 'none',
+      visibility: '',
       isFarside: false,
       disablePointer: false,
       zIndex: isSelected ? '40' : '20',
@@ -111,23 +124,23 @@ export function computeHemisphereDepthStyle(
     };
   }
 
-  const rawT = Math.max(0, Math.min(1, dot / 0.16));
+  const fadeStart = wasFarside ? FARSIDE_EXIT_DOT : FARSIDE_ENTER_DOT;
+  const fadeSpan = Math.max(0.01, FRONT_FULL_VISIBLE_DOT - fadeStart);
+  const rawT = Math.max(0, Math.min(1, (dot - fadeStart) / fadeSpan));
   const smooth = rawT * rawT * (3 - 2 * rawT);
-  const opacity = smooth;
-  const blurPx = (1 - smooth) * 1.6;
-  const saturation = 0.65 + smooth * 0.35;
-  const isFarside = false;
-  const disablePointer = false;
+  const blurPx = (1 - smooth) * 1.4;
+  const saturation = 0.72 + smooth * 0.28;
 
   return {
-    opacity: opacity.toFixed(3),
+    opacity: smooth.toFixed(3),
     filter:
       blurPx > 0.05
         ? `blur(${blurPx.toFixed(2)}px) saturate(${saturation.toFixed(2)})`
         : 'none',
-    isFarside,
-    disablePointer,
-    zIndex: isFarside ? (isSelected ? '32' : '5') : isSelected ? '40' : '15',
+    visibility: '',
+    isFarside: false,
+    disablePointer: false,
+    zIndex: isSelected ? '40' : '15',
     scale,
   };
 }
@@ -144,6 +157,7 @@ export class HemisphereDepthController {
     {
       opacity: string;
       filter: string;
+      visibility: '' | 'hidden';
       pointerEvents: string;
       isFarside: boolean;
       zIndex: string;
@@ -179,7 +193,7 @@ export class HemisphereDepthController {
     });
   }
 
-  /** 立即同步刷新所有已挂载 Marker 的深度样式与层级 */
+  /** 立即同步刷新所有已挂载 Marker 的深度样式、背面隐藏状态与可聚焦性 */
   updateNow(): void {
     if (this.destroyed) {
       return;
@@ -192,6 +206,7 @@ export class HemisphereDepthController {
 
     for (let i = 0; i < items.length; i += 1) {
       const item = items[i];
+      const prev = this.lastApplied.get(item.inner);
       const isSelected = Boolean(
         item.locationId && item.locationId === selectedLocationId
       );
@@ -199,14 +214,15 @@ export class HemisphereDepthController {
         center,
         item.lnglat,
         isGlobe,
-        isSelected
+        isSelected,
+        prev?.isFarside ?? false
       );
       const pointerEvents = next.disablePointer ? 'none' : '';
-      const prev = this.lastApplied.get(item.inner);
       if (
         prev &&
         prev.opacity === next.opacity &&
         prev.filter === next.filter &&
+        prev.visibility === next.visibility &&
         prev.pointerEvents === pointerEvents &&
         prev.isFarside === next.isFarside &&
         prev.zIndex === next.zIndex &&
@@ -217,6 +233,7 @@ export class HemisphereDepthController {
       this.lastApplied.set(item.inner, {
         opacity: next.opacity,
         filter: next.filter,
+        visibility: next.visibility,
         pointerEvents,
         isFarside: next.isFarside,
         zIndex: next.zIndex,
@@ -224,11 +241,24 @@ export class HemisphereDepthController {
       });
       item.inner.style.opacity = next.opacity;
       item.inner.style.filter = next.filter;
+      item.inner.style.visibility = next.visibility;
+      item.root.style.visibility = next.visibility;
       item.inner.style.pointerEvents = pointerEvents;
       item.root.style.pointerEvents = pointerEvents;
       item.inner.classList.toggle('tja-is-farside', next.isFarside);
       item.root.style.zIndex = next.zIndex;
       item.inner.style.setProperty('--tja-depth-scale', String(next.scale));
+
+      if (next.isFarside) {
+        item.inner.tabIndex = -1;
+        item.inner.setAttribute('aria-hidden', 'true');
+        if (document.activeElement === item.inner) {
+          item.inner.blur();
+        }
+      } else {
+        item.inner.tabIndex = 0;
+        item.inner.removeAttribute('aria-hidden');
+      }
     }
   }
 

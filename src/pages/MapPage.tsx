@@ -11,6 +11,7 @@ import {
   type GalleryScrollMemory,
 } from '../features/gallery/TravelGalleryPanel';
 import { LocationDrawer } from '../features/locations/LocationDrawer';
+import type { ClusterMarkerItem } from '../features/map/clusterEngine';
 import { MapCanvas } from '../features/map/MapCanvas';
 import { MainMenu } from '../features/navigation/MainMenu';
 import { useMediaQuery } from '../hooks/useMediaQuery';
@@ -54,6 +55,7 @@ export function MapPage() {
   const leftDrawerRef = useRef<HTMLElement | null>(null);
   const galleryPanelRef = useRef<HTMLElement | null>(null);
   const rightDrawerRef = useRef<HTMLElement | null>(null);
+  const clusterPickerRef = useRef<HTMLElement | null>(null);
   const bottomDockRef = useRef<HTMLDivElement | null>(null);
   const galleryScrollMemoryRef = useRef<GalleryScrollMemory>({
     desktopTop: 0,
@@ -98,6 +100,7 @@ export function MapPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   // 需求约定：进入地球后旅图画廊默认保持收起状态（按钮旁持续轮播真实照片渐显渐隐提示）
   const [galleryCollapsed, setGalleryCollapsed] = useState(true);
+  const [activeCluster, setActiveCluster] = useState<ClusterMarkerItem | null>(null);
   const [galleryPhotos, setGalleryPhotos] = useState<PublicGalleryPhoto[]>([]);
   const [allLocations, setAllLocations] = useState<LocationMapCard[]>([]);
   const [allJournals, setAllJournals] = useState<PublicJournalSearchItem[]>([]);
@@ -321,6 +324,7 @@ export function MapPage() {
       isGalleryOpen && !isGalleryTempHidden && !isMobile
     );
     pushIfActive(rightDrawerRef.current, isDrawerVisible);
+    pushIfActive(clusterPickerRef.current, Boolean(activeCluster && !isCoverVisible));
     pushIfActive(bottomDockRef.current, !isCoverVisible);
     mapRef.current?.setObstacleRects(rects);
   }, [
@@ -331,6 +335,7 @@ export function MapPage() {
     isGalleryTempHidden,
     isMobile,
     isDrawerVisible,
+    activeCluster,
   ]);
 
   useEffect(() => {
@@ -418,8 +423,40 @@ export function MapPage() {
     [setHasEnteredArchive]
   );
 
+  const activeClusterLocations = useMemo(() => {
+    if (!activeCluster) {
+      return [] as LocationMapCard[];
+    }
+    const memberSet = new Set(activeCluster.memberLocationIds);
+    return visibleLocations
+      .filter((loc) => memberSet.has(loc.id))
+      .sort((a, b) => {
+        if (a.hasSpecialJournal !== b.hasSpecialJournal) {
+          return a.hasSpecialJournal ? -1 : 1;
+        }
+        if (a.publishedJournalCount !== b.publishedJournalCount) {
+          return b.publishedJournalCount - a.publishedJournalCount;
+        }
+        return a.name.localeCompare(b.name, 'zh-Hans-CN') || a.id.localeCompare(b.id);
+      });
+  }, [activeCluster, visibleLocations]);
+
+  useEffect(() => {
+    if (!activeCluster) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setActiveCluster(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeCluster]);
+
   const handleReturnToCover = useCallback(() => {
     setMenuOpen(false);
+    setActiveCluster(null);
     closeDrawer();
     mapRef.current?.returnToCoverView();
     setHasEnteredArchive(false);
@@ -427,6 +464,7 @@ export function MapPage() {
 
   const handleMapLocationSelect = useCallback(
     (location: LocationMapCard | null) => {
+      setActiveCluster(null);
       if (location) {
         setHasEnteredArchive(true);
         storeSelectLocation(location.id, true);
@@ -438,6 +476,34 @@ export function MapPage() {
       }
     },
     [setHasEnteredArchive, storeSelectLocation, closeDrawer, isCompactDesktop]
+  );
+
+  const handleMapClusterSelect = useCallback(
+    (cluster: ClusterMarkerItem) => {
+      setHasEnteredArchive(true);
+      closeDrawer();
+      mapRef.current?.selectLocation(null);
+      setActiveCluster(cluster);
+      if (isCompactDesktop) {
+        setMenuOpen(false);
+      }
+    },
+    [setHasEnteredArchive, closeDrawer, isCompactDesktop]
+  );
+
+  const handleSelectClusterMember = useCallback(
+    (location: LocationMapCard) => {
+      setActiveCluster(null);
+      setHasEnteredArchive(true);
+      storeSelectLocation(location.id, true);
+      if (isCompactDesktop) {
+        setMenuOpen(false);
+      }
+      if (status !== 'webgl-unavailable' && status !== 'error') {
+        mapRef.current?.focusLocationById(location.id);
+      }
+    },
+    [setHasEnteredArchive, storeSelectLocation, isCompactDesktop, status]
   );
 
   const handleCloseDrawer = useCallback(() => {
@@ -471,6 +537,7 @@ export function MapPage() {
         clearTimeout(revealDrawerTimerRef.current);
         revealDrawerTimerRef.current = null;
       }
+      setActiveCluster(null);
       setHasEnteredArchive(true);
       if (isCompactDesktop) {
         setMenuOpen(false);
@@ -509,6 +576,7 @@ export function MapPage() {
 
   const handleSelectTrip = useCallback(
     (tripId: string | null) => {
+      setActiveCluster(null);
       setSelectedTripId(tripId);
       if (isMobile) {
         setMenuOpen(false);
@@ -533,6 +601,7 @@ export function MapPage() {
 
   const handleMenuSelectLocation = useCallback(
     (location: LocationMapCard) => {
+      setActiveCluster(null);
       setHasEnteredArchive(true);
       storeSelectLocation(location.id, true);
       if (isCompactDesktop) {
@@ -684,6 +753,7 @@ export function MapPage() {
         onInteractionStateChange={handleInteractionStateChange}
         onPreloadProgress={handlePreloadProgress}
         onLocationSelect={handleMapLocationSelect}
+        onClusterSelect={handleMapClusterSelect}
         onCoverGlobeClick={handleCoverGlobeClick}
         onRequestReturnToCover={handleReturnToCover}
       />
@@ -874,6 +944,76 @@ export function MapPage() {
         onToggleCollapse={() => setGalleryCollapsed((prev) => !prev)}
         onRevealPhoto={handleRevealPhotoFromGallery}
       />
+
+      {/* 同坐标或最大缩放下仍不可分的聚合地点选择浮层 */}
+      {activeCluster && !isCoverVisible && activeClusterLocations.length > 0 ? (
+        <aside
+          ref={clusterPickerRef}
+          className={styles.clusterPicker}
+          role="dialog"
+          aria-label={`${activeCluster.label} 聚合地点列表`}
+        >
+          <div className={styles.clusterPickerHeader}>
+            <div className={styles.clusterPickerTitleWrap}>
+              <span className={styles.clusterPickerBadge}>
+                {activeClusterLocations.length} 处相近地点
+              </span>
+              <h2 className={styles.clusterPickerTitle}>{activeCluster.label}</h2>
+              <p className={styles.clusterPickerSub}>
+                坐标重合或已达最大缩放，请选择要查看的地点档案
+              </p>
+            </div>
+            <button
+              type="button"
+              className={styles.clusterPickerClose}
+              onClick={() => setActiveCluster(null)}
+              aria-label="关闭聚合地点列表"
+            >
+              ×
+            </button>
+          </div>
+          <ul className={styles.clusterPickerList}>
+            {activeClusterLocations.map((loc) => (
+              <li key={loc.id}>
+                <button
+                  type="button"
+                  className={styles.clusterPickerItem}
+                  onClick={() => handleSelectClusterMember(loc)}
+                >
+                  <span className={styles.clusterPickerThumbWrap}>
+                    {loc.resolvedThumbUrl ? (
+                      <img
+                        src={loc.resolvedThumbUrl}
+                        alt=""
+                        className={styles.clusterPickerThumb}
+                        loading="lazy"
+                      />
+                    ) : (
+                      <span className={styles.clusterPickerThumbFallback} aria-hidden="true" />
+                    )}
+                  </span>
+                  <span className={styles.clusterPickerMeta}>
+                    <span className={styles.clusterPickerNameRow}>
+                      <span className={styles.clusterPickerName}>{loc.name}</span>
+                      {loc.hasSpecialJournal ? (
+                        <span className={styles.clusterPickerSpecial}>精选</span>
+                      ) : null}
+                    </span>
+                    <span className={styles.clusterPickerSubRow}>
+                      <span className={styles.clusterPickerRegion}>
+                        {[loc.region, loc.country].filter(Boolean).join(' · ') || '旅途坐标'}
+                      </span>
+                      <span className={styles.clusterPickerCount}>
+                        {loc.publishedJournalCount} 篇手记
+                      </span>
+                    </span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </aside>
+      ) : null}
 
       {/* 右侧浅象牙画廊地点档案窗（支持自由调宽 / 双击约 80% 伪全屏 / 直接展示完整手记图文） */}
       <LocationDrawer

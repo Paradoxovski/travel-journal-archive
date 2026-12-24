@@ -9,6 +9,7 @@ import type {
   MapTileErrorInfo,
 } from '../../types/map';
 import type { MapBrowsingSnapshot } from '../../types/snapshot';
+import type { ClusterMarkerItem } from './clusterEngine';
 import { CosmicStarfield } from './CosmicStarfield';
 import { MapController } from './mapController';
 import { COVER_GLOBE_VIEW } from './styleConfig';
@@ -28,6 +29,7 @@ interface MapCanvasProps {
   onInteractionStateChange?: (state: MapInteractionState) => void;
   onPreloadProgress?: (info: MapPreloadProgress) => void;
   onLocationSelect?: (location: LocationMapCard | null) => void;
+  onClusterSelect?: (cluster: ClusterMarkerItem) => void;
   onCoverGlobeClick?: (lnglat: [number, number]) => void;
   onRequestReturnToCover?: () => void;
 }
@@ -55,6 +57,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
       onInteractionStateChange,
       onPreloadProgress,
       onLocationSelect,
+      onClusterSelect,
       onCoverGlobeClick,
       onRequestReturnToCover,
     },
@@ -67,6 +70,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
     const interactionCallbackRef = useRef(onInteractionStateChange);
     const preloadCallbackRef = useRef(onPreloadProgress);
     const locationSelectCallbackRef = useRef(onLocationSelect);
+    const clusterSelectCallbackRef = useRef(onClusterSelect);
     const coverClickCallbackRef = useRef(onCoverGlobeClick);
     const returnCoverCallbackRef = useRef(onRequestReturnToCover);
     const initialSnapshotRef = useRef<MapBrowsingSnapshot | null>(initialSnapshot);
@@ -88,6 +92,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
     interactionCallbackRef.current = onInteractionStateChange;
     preloadCallbackRef.current = onPreloadProgress;
     locationSelectCallbackRef.current = onLocationSelect;
+    clusterSelectCallbackRef.current = onClusterSelect;
     coverClickCallbackRef.current = onCoverGlobeClick;
     returnCoverCallbackRef.current = onRequestReturnToCover;
     latestDataRef.current = { locations, trips, selectedTripId };
@@ -202,6 +207,9 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
           },
           onLocationSelect: (location) => {
             locationSelectCallbackRef.current?.(location);
+          },
+          onClusterSelect: (cluster) => {
+            clusterSelectCallbackRef.current?.(cluster);
           },
           onCameraTelemetry: (telemetry) => {
             cameraTelemetryRef.current = telemetry;
