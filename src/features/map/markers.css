@@ -21,16 +21,6 @@
   transition: none !important;
 }
 
-/* 缩放时碰撞会随每帧变化：让卡片以短过渡追随新位置，避免等号/离散步进式弹跳。 */
-.tja-is-zooming .tja-polaroid-frame {
-  transition: transform 0.24s cubic-bezier(0.22, 0.61, 0.36, 1) !important;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tja-is-zooming .tja-polaroid-frame {
-    transition: none !important;
-  }
-}
 
 .tja-photo-marker {
   position: relative;
@@ -59,13 +49,11 @@
     0 12px 28px rgba(0, 0, 0, 0.48),
     0 0 0 1px rgba(255, 255, 255, 0.82);
   transform-origin: bottom center;
-  transform: translate3d(var(--fan-x, 0px), var(--fan-y, 0px), 0) rotate(var(--fan-rot, 0deg))
-    scale(var(--tja-depth-scale, 1));
+  transform: scale(var(--tja-depth-scale, 1));
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  /* 视角移动结束后的避让/景深重排：放慢初段冲刺并延长到 0.46s，保持丝滑而不突兀。 */
   transition:
-    transform 0.46s cubic-bezier(0.22, 0.61, 0.36, 1),
+    transform 0.22s ease,
     box-shadow 0.22s ease,
     opacity 0.22s ease,
     filter 0.22s ease;
@@ -73,16 +61,14 @@
 
 .tja-photo-marker:hover .tja-polaroid-frame,
 .tja-photo-marker:focus-visible .tja-polaroid-frame {
-  transform: translate3d(var(--fan-x, 0px), calc(var(--fan-y, 0px) - 5px), 0) rotate(0deg)
-    scale(var(--tja-depth-scale, 1)) scale(1.06);
+  transform: translate3d(0, -4px, 0) scale(var(--tja-depth-scale, 1)) scale(1.04);
   box-shadow:
     0 18px 36px rgba(0, 0, 0, 0.62),
     0 0 0 2px var(--vermilion, #d94e3b);
 }
 
 .tja-photo-marker.tja-is-selected .tja-polaroid-frame {
-  transform: translate3d(var(--fan-x, 0px), calc(var(--fan-y, 0px) - 6px), 0) rotate(0deg)
-    scale(var(--tja-depth-scale, 1)) scale(1.08);
+  transform: translate3d(0, -5px, 0) scale(var(--tja-depth-scale, 1)) scale(1.06);
   box-shadow:
     0 18px 38px rgba(217, 78, 59, 0.44),
     0 0 0 2px var(--vermilion, #d94e3b);
@@ -282,6 +268,46 @@
 .tja-photo-marker:hover .tja-polaroid-anchor.tja-anchor-standard,
 .tja-photo-marker.tja-is-selected .tja-polaroid-anchor.tja-anchor-standard {
   transform: rotate(45deg) scale(1.22);
+}
+
+/* 近景未入选照片卡名额的地点：仅显示锚定在真实经纬度上的可点击固定小圆点 */
+.tja-photo-marker.tja-is-dot {
+  padding: 7px;
+  margin: -7px;
+}
+
+.tja-photo-marker.tja-is-dot .tja-polaroid-frame {
+  display: none;
+}
+
+.tja-photo-marker.tja-is-dot .tja-polaroid-anchor,
+.tja-photo-marker.tja-is-dot .tja-polaroid-anchor.tja-anchor-standard {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  transform: none;
+  border: 2px solid #ffffff;
+  background: var(--vermilion, #d94e3b);
+  box-shadow:
+    0 0 0 3px rgba(217, 78, 59, 0.26),
+    0 2px 6px rgba(0, 0, 0, 0.48);
+}
+
+.tja-photo-marker.tja-is-dot.tja-is-special .tja-polaroid-anchor {
+  width: 13px;
+  height: 13px;
+  background: #ffffff;
+  border: 2.5px solid var(--vermilion, #d94e3b);
+  box-shadow:
+    0 0 0 4px rgba(217, 78, 59, 0.3),
+    0 2px 8px rgba(0, 0, 0, 0.52);
+}
+
+.tja-photo-marker.tja-is-dot:hover .tja-polaroid-anchor,
+.tja-photo-marker.tja-is-dot:focus-visible .tja-polaroid-anchor,
+.tja-photo-marker.tja-is-dot:hover .tja-polaroid-anchor.tja-anchor-standard,
+.tja-photo-marker.tja-is-dot:focus-visible .tja-polaroid-anchor.tja-anchor-standard {
+  transform: scale(1.24);
 }
 
 /* 极简点模式 */

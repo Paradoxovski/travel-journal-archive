@@ -22,6 +22,9 @@ export interface MarkerManagerCallbacks {
 
 export interface ManagedMarkerSnapshot extends DepthTrackedMarkerItem {
   id: string;
+  kind: 'location' | 'cluster';
+  hasSpecial: boolean;
+  publishedJournalCount: number;
 }
 
 interface ManagedMarkerRecord extends ManagedMarkerSnapshot {
@@ -64,6 +67,7 @@ function buildPhotoCardElements(
       ? `${label}聚合地点（${item.locationCount} 处）`
       : `${label}地点档案（${journalCount} 篇已发布手记）`
   );
+  inner.title = label;
   inner.dataset.markerKind = item.kind;
   inner.dataset.markerId = item.id;
 
@@ -201,6 +205,7 @@ export class MarkerManager {
   private lastSignature = '';
   private showPhotosMode = true;
   private selectedLocationId: string | null = null;
+  private interactingMarkerId: string | null = null;
   private hoverTimerId: ReturnType<typeof setTimeout> | null = null;
   private pendingPrewarmMarkerId: string | null = null;
   private activePrewarmMarkerId: string | null = null;
@@ -214,22 +219,21 @@ export class MarkerManager {
     return this.records;
   }
 
-  /** 应用通用屏幕空间扇形偏移与面板遮挡避让样式（仅作用于内部包装层，严禁碰裸 root） */
+  getInteractingMarkerId(): string | null {
+    return this.interactingMarkerId;
+  }
+
+  /** 应用锚定式近景卡片/圆点切换与面板遮挡状态（仅作用于内部包装层，严禁碰裸 root） */
   applyCollisionLayout(adjustments: Map<string, MarkerLayoutAdjustment>): void {
     for (const record of this.records) {
       const adj = adjustments.get(record.id);
       if (!adj) {
-        record.inner.classList.remove('tja-is-occluded');
+        record.inner.classList.remove('tja-is-occluded', 'tja-is-dot');
         continue;
       }
       record.inner.classList.toggle('tja-is-occluded', adj.occluded);
       if (this.showPhotosMode) {
-        const frame = record.inner.querySelector<HTMLElement>('.tja-polaroid-frame');
-        if (frame) {
-          frame.style.setProperty('--fan-x', `${adj.fanX}px`);
-          frame.style.setProperty('--fan-y', `${adj.fanY}px`);
-          frame.style.setProperty('--fan-rot', `${adj.fanRot}deg`);
-        }
+        record.inner.classList.toggle('tja-is-dot', adj.showAsDot);
       }
     }
   }
@@ -341,18 +345,27 @@ export class MarkerManager {
         : buildMinimalPinElements(item, isSelected);
 
       const handleMouseEnter = () => {
+        this.interactingMarkerId = item.id;
         this.scheduleHoverPrewarm(item.id, item.lnglat);
       };
       const handleMouseLeave = () => {
+        if (this.interactingMarkerId === item.id) {
+          this.interactingMarkerId = null;
+        }
         this.cancelMarkerPrewarm(item.id);
       };
       const handleFocus = () => {
+        this.interactingMarkerId = item.id;
         this.scheduleHoverPrewarm(item.id, item.lnglat);
       };
       const handleBlur = () => {
+        if (this.interactingMarkerId === item.id) {
+          this.interactingMarkerId = null;
+        }
         this.cancelMarkerPrewarm(item.id);
       };
       const handlePointerDown = () => {
+        this.interactingMarkerId = item.id;
         this.triggerPrewarmNow(item.id, item.lnglat);
       };
       const activateMarker = (event: Event) => {
@@ -392,6 +405,15 @@ export class MarkerManager {
 
       this.records.push({
         id: item.id,
+        kind: item.kind,
+        hasSpecial:
+          item.kind === 'cluster'
+            ? item.hasSpecial
+            : item.location.hasSpecialJournal,
+        publishedJournalCount:
+          item.kind === 'cluster'
+            ? item.locationCount
+            : item.location.publishedJournalCount,
         marker,
         root,
         inner,
@@ -414,6 +436,7 @@ export class MarkerManager {
 
   /** 清空全部已挂载 Marker 并清理悬停防抖与活跃预热 */
   clear(): void {
+    this.interactingMarkerId = null;
     this.clearHoverTimer();
     if (this.revealPulseTimerId !== null) {
       clearTimeout(this.revealPulseTimerId);

@@ -24,7 +24,8 @@ export interface HemisphereDepthResult {
   scale: number;
 }
 
-function sphericalDot(
+/** 计算当前相机中心与目标经纬度在单位球面上的余弦点积（正值偏正面，负值偏背面）。 */
+export function computeSphericalDot(
   centerLngLat: [number, number],
   markerLngLat: [number, number]
 ): number {
@@ -36,6 +37,13 @@ function sphericalDot(
     Math.sin(cLat) * Math.sin(mLat) +
     Math.cos(cLat) * Math.cos(mLat) * Math.cos(mLng - cLng)
   );
+}
+
+function sphericalDot(
+  centerLngLat: [number, number],
+  markerLngLat: [number, number]
+): number {
+  return computeSphericalDot(centerLngLat, markerLngLat);
 }
 
 function perspectiveScaleFromDot(dot: number): number {
