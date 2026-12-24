@@ -87,26 +87,27 @@ function computeCentroidLngLat(
   return [avgLng, avgLat];
 }
 
+/** 聚合使用国家名称，兼容将新疆名称填在国家字段中的已有地点。 */
+function clusterCountry(location: LocationMapCard): string {
+  const country = location.country.trim();
+  if (/^(?:中国[·・\s]*)?新疆(?:维吾尔自治区|自治区)?$/.test(country) || country === '中华人民共和国') {
+    return '中国';
+  }
+  return country;
+}
+
 /**
  * 根据成员地点严格推导聚落标题（严禁硬编码或用单个子区域错误概括跨国集合）
- * - 同国聚合：仅当全部成员均有非空且相同的 region 时才返回 region（如京都+大阪 -> 关西），否则返回国家名
+ * - 同国聚合使用国家名，地区保留在地点档案中
  * - 两国聚合：返回「国家A · 国家B」（如中国 · 日本）
  * - 三国及以上聚合：返回「国家A · 国家B 等N国」
  */
 function buildClusterLabel(members: readonly LocationMapCard[]): string {
   const countries = Array.from(
-    new Set(members.map((loc) => loc.country.trim()).filter(Boolean))
+    new Set(members.map(clusterCountry).filter(Boolean))
   );
 
   if (countries.length === 1) {
-    const rawRegions = members.map((loc) => loc.region?.trim() ?? '');
-    const allHaveRegion = rawRegions.every((r) => r.length > 0);
-    if (allHaveRegion) {
-      const uniqueRegions = Array.from(new Set(rawRegions));
-      if (uniqueRegions.length === 1) {
-        return uniqueRegions[0];
-      }
-    }
     return countries[0];
   }
 
@@ -189,6 +190,7 @@ export function computeMapMarkerItems(
   const projected = sortedLocations.map((location) => ({
     location,
     pixel: lngLatToWorldPixel(location.lng, location.lat, zoom),
+    countryKey: clusterCountry(location).toLowerCase(),
   }));
 
   // 以「当前像素半径内是否相连」的连通分量作为聚落（single-linkage）。
@@ -214,6 +216,9 @@ export function computeMapMarkerItems(
 
   for (let i = 0; i < projected.length; i += 1) {
     for (let j = i + 1; j < projected.length; j += 1) {
+      if (projected[i].countryKey !== projected[j].countryKey) {
+        continue;
+      }
       if (
         wrappedPixelDistance(projected[i].pixel, projected[j].pixel, worldSize) >
         radiusPx

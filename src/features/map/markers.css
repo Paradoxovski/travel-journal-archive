@@ -110,9 +110,14 @@
   }
 }
 
-.tja-photo-marker.tja-is-occluded,
-.tja-photo-marker.tja-is-farside {
+.tja-photo-marker.tja-is-occluded {
   pointer-events: auto;
+}
+
+.tja-photo-marker.tja-is-farside,
+.tja-minimal-pin.tja-is-farside {
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
 
 .tja-photo-marker.tja-is-occluded .tja-polaroid-frame {
@@ -126,11 +131,7 @@
 
 .tja-photo-marker.tja-is-occluded:hover .tja-polaroid-frame,
 .tja-photo-marker.tja-is-occluded:hover .tja-polaroid-anchor,
-.tja-photo-marker.tja-is-farside:hover,
-.tja-photo-marker.tja-is-farside:focus-visible,
-.tja-minimal-pin.tja-is-occluded:hover,
-.tja-minimal-pin.tja-is-farside:hover,
-.tja-minimal-pin.tja-is-farside:focus-visible {
+.tja-minimal-pin.tja-is-occluded:hover {
   opacity: 1 !important;
   filter: none !important;
 }

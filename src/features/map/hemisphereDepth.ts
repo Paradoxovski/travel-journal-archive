@@ -17,7 +17,7 @@ export interface HemisphereDepthResult {
   opacity: string;
   filter: string;
   isFarside: boolean;
-  /** 保留字段以兼容调用方；当前所有可见的半透明背侧挂卡都允许点击飞往对应地点 */
+  /** 背面挂卡不可交互。 */
   disablePointer: boolean;
   zIndex: string;
   /** 球面景深边长倍率：正对视点 1，进入远侧平滑降到 0.6；平面投影保持 1。 */
@@ -67,7 +67,7 @@ export function computeHemisphereDepthScale(
 
 /**
  * 计算单个 Marker 在 Globe / Mercator 下的球面深度视觉样式
- * 使用球面余弦点积在 [-0.14, 0.16] 区间执行 smoothstep 平滑过渡，消除地平线边缘闪烁
+ * 在正面地平线附近平滑淡入，背面完全隐藏。
  */
 export function computeHemisphereDepthStyle(
   centerLngLat: [number, number],
@@ -89,6 +89,17 @@ export function computeHemisphereDepthStyle(
   const dot = sphericalDot(centerLngLat, markerLngLat);
   const scale = perspectiveScaleFromDot(dot);
 
+  if (dot <= 0) {
+    return {
+      opacity: '0',
+      filter: 'none',
+      isFarside: true,
+      disablePointer: true,
+      zIndex: '0',
+      scale,
+    };
+  }
+
   if (dot >= 0.16) {
     return {
       opacity: '1',
@@ -100,14 +111,12 @@ export function computeHemisphereDepthStyle(
     };
   }
 
-  const rawT = Math.max(0, Math.min(1, (dot + 0.14) / 0.3));
+  const rawT = Math.max(0, Math.min(1, dot / 0.16));
   const smooth = rawT * rawT * (3 - 2 * rawT);
-  const opacity = 0.24 + smooth * 0.76;
+  const opacity = smooth;
   const blurPx = (1 - smooth) * 1.6;
   const saturation = 0.65 + smooth * 0.35;
-  const isFarside = dot < 0.02;
-  // 地球另一端以半透明展示的挂卡同样承担快速导航：始终允许点击并由相机飞往对应区域。
-  // 仅通过透明度与景深表达“尚未转到正面”，不再用 pointer-events 阻断交互。
+  const isFarside = false;
   const disablePointer = false;
 
   return {
@@ -216,6 +225,7 @@ export class HemisphereDepthController {
       item.inner.style.opacity = next.opacity;
       item.inner.style.filter = next.filter;
       item.inner.style.pointerEvents = pointerEvents;
+      item.root.style.pointerEvents = pointerEvents;
       item.inner.classList.toggle('tja-is-farside', next.isFarside);
       item.root.style.zIndex = next.zIndex;
       item.inner.style.setProperty('--tja-depth-scale', String(next.scale));
