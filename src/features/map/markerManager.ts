@@ -123,6 +123,10 @@ function buildPhotoCardElements(
   meta.appendChild(countEl);
   frame.appendChild(meta);
 
+  const stem = document.createElement('div');
+  stem.className = 'tja-polaroid-stem';
+  stem.setAttribute('aria-hidden', 'true');
+
   const anchor = document.createElement('div');
   anchor.className =
     isCluster || isSpecial
@@ -130,6 +134,7 @@ function buildPhotoCardElements(
       : 'tja-polaroid-anchor tja-anchor-standard';
 
   inner.appendChild(frame);
+  inner.appendChild(stem);
   inner.appendChild(anchor);
   root.appendChild(inner);
 
@@ -224,15 +229,57 @@ export class MarkerManager {
     return this.interactingMarkerId;
   }
 
-  /** 应用锚定式面板遮挡状态（仅作用于内部包装层，严禁碰裸 root） */
+  /** 应用受限局部避让、细连接线几何参数与面板遮挡状态（绝不修改裸 root 位置或 transform） */
   applyCollisionLayout(adjustments: Map<string, MarkerLayoutAdjustment>): void {
+    const baseAnchorGapPx = 15;
     for (const record of this.records) {
       const adj = adjustments.get(record.id);
-      if (!adj) {
-        record.inner.classList.remove('tja-is-occluded');
+      const isFarside = record.inner.classList.contains('tja-is-farside');
+      const isSelected = record.inner.classList.contains('tja-is-selected');
+      if (!adj || isFarside) {
+        record.inner.classList.remove(
+          'tja-is-occluded',
+          'tja-is-dodged',
+          'tja-has-offset'
+        );
+        record.inner.style.removeProperty('--tja-offset-x');
+        record.inner.style.removeProperty('--tja-offset-y');
+        record.inner.style.removeProperty('--tja-stem-len');
+        record.inner.style.removeProperty('--tja-stem-angle');
         continue;
       }
+
+      const offsetDist = Math.hypot(adj.fanX, adj.fanY);
+      const hasOffset = this.showPhotosMode && offsetDist >= 4;
+
       record.inner.classList.toggle('tja-is-occluded', adj.occluded);
+      record.inner.classList.toggle('tja-is-dodged', adj.occlusionState === 'dodged');
+      record.inner.classList.toggle('tja-has-offset', hasOffset);
+
+      if (hasOffset) {
+        const dx = adj.fanX;
+        const dy = adj.fanY - baseAnchorGapPx;
+        const stemLen = Math.max(0, Math.round(Math.hypot(dx, dy)));
+        const stemAngle = Number(((Math.atan2(dx, -dy) * 180) / Math.PI).toFixed(1));
+        record.inner.style.setProperty('--tja-offset-x', `${adj.fanX}px`);
+        record.inner.style.setProperty('--tja-offset-y', `${adj.fanY}px`);
+        record.inner.style.setProperty('--tja-stem-len', `${stemLen}px`);
+        record.inner.style.setProperty('--tja-stem-angle', `${stemAngle}deg`);
+      } else {
+        record.inner.style.removeProperty('--tja-offset-x');
+        record.inner.style.removeProperty('--tja-offset-y');
+        record.inner.style.removeProperty('--tja-stem-len');
+        record.inner.style.removeProperty('--tja-stem-angle');
+      }
+
+      // 仅对正面非选中挂卡施加温和层级偏移（20–32），不干扰选中（40）与悬停（80）层级
+      if (!isSelected) {
+        const baseZ = record.root.style.zIndex === '15' ? 15 : 20;
+        const nextZ = String(baseZ + Math.max(0, Math.min(12, adj.layerOffset)));
+        if (record.root.style.zIndex !== nextZ) {
+          record.root.style.zIndex = nextZ;
+        }
+      }
     }
   }
 

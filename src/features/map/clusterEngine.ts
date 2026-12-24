@@ -4,14 +4,14 @@ const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const MAX_MERCATOR_LAT = 85.05112878;
 
-/** 保留导出以兼容既有引用；当前已统一为全缩放层级坐标聚合，不再在 4.2 强行拆散密集地点 */
+/** 保留导出以兼容既有引用 */
 export const CLUSTER_EXPAND_ZOOM = 4.2;
-/** 桌面端默认空间聚合屏幕像素半径（保持单调一致，放大始终严格拆分聚合组） */
-export const DEFAULT_CLUSTER_RADIUS_PX = 56;
-/** 移动端窄屏紧凑聚合半径 */
-export const COMPACT_CLUSTER_RADIUS_PX = 48;
-/** 名额紧张时的局部聚合半径上限倍率（仅合并同国近邻，绝不强行合并相距遥远的地点） */
-const DENSE_SECONDARY_RADIUS_MULTIPLIER = 1.45;
+/** 桌面端重合像素聚合半径（方案 B：仅物理上几乎重合、无法在当前缩放区分的地点才聚合） */
+export const DEFAULT_CLUSTER_RADIUS_PX = 2.5;
+/** 移动端窄屏重合像素聚合半径 */
+export const COMPACT_CLUSTER_RADIUS_PX = 2.5;
+/** 地理坐标近似重合阈值（约 450 米；跨缩放始终保持聚合入口，点击打开地点列表） */
+export const COINCIDENT_GEO_THRESHOLD_DEG = 0.004;
 /** 默认最大地图缩放级别（与 styleConfig.ts MAP_ZOOM_LIMITS.maxZoom 对齐） */
 const DEFAULT_MAX_ZOOM = 12.5;
 /** 聚合缩放量化步长（0.25 级），防止微小缩放抖动导致聚落 ID / 标题反复变化 */
@@ -49,7 +49,7 @@ export interface ClusterEngineOptions {
   compact?: boolean;
   /** 地图最大缩放级别，用于判断聚合组是否还能通过放大拆开 */
   maxZoom?: number;
-  /** 当前屏幕自适应照片卡名额；仅在超出名额时温和尝试局部二次聚合 */
+  /** 保留可选字段以兼容既有调用签名；方案 B 不再因名额紧张扩大聚合半径 */
   adaptiveQuota?: number;
 }
 
@@ -82,6 +82,21 @@ function wrappedPixelDistance(
   }
   const dy = a.y - b.y;
   return Math.hypot(dx, dy);
+}
+
+/** 计算两点经纬度的近似球面角距离（度，考虑 ±180° 环绕与高纬度余弦收缩） */
+function approxGeoDistanceDeg(
+  a: { lng: number; lat: number },
+  b: { lng: number; lat: number }
+): number {
+  let dLng = Math.abs(a.lng - b.lng);
+  if (dLng > 180) {
+    dLng = 360 - dLng;
+  }
+  const avgLatRad = ((a.lat + b.lat) / 2) * DEG2RAD;
+  const scaledDLng = dLng * Math.cos(avgLatRad);
+  const dLat = a.lat - b.lat;
+  return Math.hypot(scaledDLng, dLat);
 }
 
 /** 计算一组地点的经度环绕安全球面/圆均值质心，避免跨越 ±180° 时落到地球另一侧 */
@@ -169,19 +184,27 @@ function pickClusterCover(members: readonly LocationMapCard[]): string {
   return sorted[0].resolvedThumbUrl;
 }
 
-/** 计算聚合组内成员在 zoom=0 基准下的最大两两世界像素距离 */
-function computeMaxMemberSpreadAtZ0(members: readonly LocationMapCard[]): number {
+/** 计算聚合组内成员在 zoom=0 基准下的最大两两世界像素距离与最大地理角距离 */
+function computeMaxMemberSpread(members: readonly LocationMapCard[]): {
+  maxSpreadZ0: number;
+  maxGeoDeg: number;
+} {
   const z0Points = members.map((loc) => lngLatToWorldPixel(loc.lng, loc.lat, 0));
-  let maxDist = 0;
+  let maxSpreadZ0 = 0;
+  let maxGeoDeg = 0;
   for (let i = 0; i < z0Points.length; i += 1) {
     for (let j = i + 1; j < z0Points.length; j += 1) {
       const dist = wrappedPixelDistance(z0Points[i], z0Points[j], 256);
-      if (dist > maxDist) {
-        maxDist = dist;
+      if (dist > maxSpreadZ0) {
+        maxSpreadZ0 = dist;
+      }
+      const geoDist = approxGeoDistanceDeg(members[i], members[j]);
+      if (geoDist > maxGeoDeg) {
+        maxGeoDeg = geoDist;
       }
     }
   }
-  return maxDist;
+  return { maxSpreadZ0, maxGeoDeg };
 }
 
 /** 根据成员实际坐标分布计算点击聚合卡后的目标缩放级别与是否可继续缩放拆分 */
@@ -191,21 +214,21 @@ function computeClusterExpansion(
   baseRadiusPx: number,
   maxZoom: number
 ): { expandZoom: number; canExpandByZoom: boolean } {
-  const maxSpreadZ0 = computeMaxMemberSpreadAtZ0(members);
-  // 完全相同或几乎重合坐标：无法靠缩放拆开，直接走聚合地点列表
-  if (maxSpreadZ0 <= 1e-6) {
+  const { maxSpreadZ0, maxGeoDeg } = computeMaxMemberSpread(members);
+  // 地理坐标完全相同或处于重合阈值内：任何缩放级别均不可拆开，直接走聚合地点列表
+  if (maxSpreadZ0 <= 1e-6 || maxGeoDeg <= COINCIDENT_GEO_THRESHOLD_DEG) {
     return { expandZoom: currentZoom, canExpandByZoom: false };
   }
 
-  // 在最大缩放级别下最远两点依然落在聚合半径内：无法继续拆开
+  // 在最大缩放级别下最远两点依然落在像素聚合半径内：无法继续拆开
   const spreadAtMaxZoom = maxSpreadZ0 * 2 ** maxZoom;
   if (spreadAtMaxZoom <= baseRadiusPx * 1.05 || currentZoom >= maxZoom - 0.15) {
     return { expandZoom: maxZoom, canExpandByZoom: false };
   }
 
-  // 让最远成员对拉开至聚合半径 1.35 倍以上，单次点击最多渐进推进 3.5 级避免过度跳变
-  const splitZoom = Math.log2((baseRadiusPx * 1.35) / maxSpreadZ0);
-  const desiredZoom = Math.max(currentZoom + 1.35, splitZoom + 0.35);
+  // 让最远成员对拉开至明显分离的距离，单次点击最多渐进推进 3.5 级避免过度跳变
+  const splitZoom = Math.log2((Math.max(baseRadiusPx, 12) * 1.6) / maxSpreadZ0);
+  const desiredZoom = Math.max(currentZoom + 1.5, splitZoom + 0.35);
   const progressiveZoom = Math.min(desiredZoom, currentZoom + 3.5);
   const expandZoom = Number(
     Math.min(maxZoom, Math.max(currentZoom + 0.8, progressiveZoom)).toFixed(2)
@@ -213,7 +236,7 @@ function computeClusterExpansion(
   return { expandZoom, canExpandByZoom: true };
 }
 
-/** 按同国连通分量执行单轮确定性像素距离聚合 */
+/** 按同国连通分量执行确定性重合聚合（仅合并地理近重合或当前缩放像素近重合地点） */
 function clusterProjectedLocations(
   projected: ReadonlyArray<{
     location: LocationMapCard;
@@ -244,10 +267,13 @@ function clusterProjectedLocations(
       if (projected[i].countryKey !== projected[j].countryKey) {
         continue;
       }
-      if (
-        wrappedPixelDistance(projected[i].pixel, projected[j].pixel, worldSize) >
-        radiusPx
-      ) {
+      const isGeoCoincident =
+        approxGeoDistanceDeg(projected[i].location, projected[j].location) <=
+        COINCIDENT_GEO_THRESHOLD_DEG;
+      const isPixelCoincident =
+        wrappedPixelDistance(projected[i].pixel, projected[j].pixel, worldSize) <=
+        radiusPx;
+      if (!isGeoCoincident && !isPixelCoincident) {
         continue;
       }
       const rootI = findRoot(i);
@@ -279,10 +305,11 @@ function clusterProjectedLocations(
 }
 
 /**
- * 统一多尺度数据驱动坐标聚合引擎
- * - 远景与近景采用同一套确定性同国连通分量算法（不再在 4.2 强行拆散重叠或同坐标地点）
+ * 方案 B：严格同坐标/近重合坐标聚合引擎
+ * - 仅当同国家多个地点的地理坐标近似重合（<= 0.004°，约 450m）或在当前缩放下屏幕像素距离 <= 2.5px
+ *   确实无法区分时才聚合；其余独立地点在远/中/近景均保持独立照片挂卡
+ * - 彻底移除基于 adaptiveQuota 的二次扩大半径逻辑，绝不因屏幕空间或缩放拉远吞并独立地点
  * - 缩放级别按 0.25 量化，防止微小缩放抖动导致聚合组 ID 与标题闪烁
- * - 名额紧张时允许在有限局部半径（<= 1.45x）内合并近邻，绝不强行合并遥远或跨国地点
  */
 export function computeMapMarkerItems(
   locations: readonly LocationMapCard[],
@@ -317,28 +344,7 @@ export function computeMapMarkerItems(
     countryKey: clusterCountry(location).toLowerCase(),
   }));
 
-  let groups = clusterProjectedLocations(projected, worldSize, baseRadiusPx);
-
-  // 若屏幕自适应名额紧张且结果数仍超过名额，仅在有限局部半径内做一次温和近邻合并
-  // 遥远地点与不同国家地点保持独立可见，绝不强行合并或降级为消失
-  if (
-    typeof options.adaptiveQuota === 'number' &&
-    options.adaptiveQuota > 0 &&
-    groups.length > options.adaptiveQuota &&
-    quantizedZoom < maxZoom - 0.15
-  ) {
-    const secondaryRadiusPx = Math.round(
-      baseRadiusPx * DENSE_SECONDARY_RADIUS_MULTIPLIER
-    );
-    const tightenedGroups = clusterProjectedLocations(
-      projected,
-      worldSize,
-      secondaryRadiusPx
-    );
-    if (tightenedGroups.length < groups.length) {
-      groups = tightenedGroups;
-    }
-  }
+  const groups = clusterProjectedLocations(projected, worldSize, baseRadiusPx);
 
   const items: MapMarkerRenderItem[] = [];
   for (const members of groups) {

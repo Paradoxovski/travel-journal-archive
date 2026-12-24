@@ -321,7 +321,7 @@ export function MapPage() {
     pushIfActive(leftDrawerRef.current, menuOpen && !isCoverVisible);
     pushIfActive(
       galleryPanelRef.current,
-      isGalleryOpen && !isGalleryTempHidden && !isMobile
+      isGalleryOpen && !galleryCollapsed && !isGalleryTempHidden && !isMobile
     );
     pushIfActive(rightDrawerRef.current, isDrawerVisible);
     pushIfActive(clusterPickerRef.current, Boolean(activeCluster && !isCoverVisible));

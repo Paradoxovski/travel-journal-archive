@@ -16,6 +16,7 @@
 
 /* 拖动/缩放地图期间锁死纯 GPU 合成，暂停所有卡片过渡，彻底消除掉帧与拖影 */
 .tja-is-dragging .tja-polaroid-frame,
+.tja-is-dragging .tja-polaroid-stem,
 .tja-is-dragging .tja-polaroid-anchor,
 .tja-is-dragging .tja-pin-dot {
   transition: none !important;
@@ -39,6 +40,7 @@
 /* 对齐 v3_2_2.html：纯白实体相纸画廊卡片（width 118px, 6:5 照片, 左城市右篇数同行） */
 .tja-polaroid-frame {
   position: relative;
+  z-index: 2;
   width: 118px;
   padding: 3px 3px 4px;
   margin-bottom: 10px;
@@ -49,7 +51,9 @@
     0 12px 28px rgba(0, 0, 0, 0.48),
     0 0 0 1px rgba(255, 255, 255, 0.82);
   transform-origin: bottom center;
-  transform: scale(var(--tja-depth-scale, 1));
+  transform:
+    translate3d(var(--tja-offset-x, 0px), var(--tja-offset-y, 0px), 0)
+    scale(var(--tja-depth-scale, 1));
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   transition:
@@ -61,14 +65,28 @@
 
 .tja-photo-marker:hover .tja-polaroid-frame,
 .tja-photo-marker:focus-visible .tja-polaroid-frame {
-  transform: translate3d(0, -4px, 0) scale(var(--tja-depth-scale, 1)) scale(1.04);
+  transform:
+    translate3d(
+      var(--tja-offset-x, 0px),
+      calc(var(--tja-offset-y, 0px) - 4px),
+      0
+    )
+    scale(var(--tja-depth-scale, 1))
+    scale(1.04);
   box-shadow:
     0 18px 36px rgba(0, 0, 0, 0.62),
     0 0 0 2px var(--vermilion, #d94e3b);
 }
 
 .tja-photo-marker.tja-is-selected .tja-polaroid-frame {
-  transform: translate3d(0, -5px, 0) scale(var(--tja-depth-scale, 1)) scale(1.06);
+  transform:
+    translate3d(
+      var(--tja-offset-x, 0px),
+      calc(var(--tja-offset-y, 0px) - 5px),
+      0
+    )
+    scale(var(--tja-depth-scale, 1))
+    scale(1.06);
   box-shadow:
     0 18px 38px rgba(217, 78, 59, 0.44),
     0 0 0 2px var(--vermilion, #d94e3b);
@@ -117,19 +135,42 @@
   pointer-events: none !important;
 }
 
-/* 被菜单、画廊或地点抽屉覆盖的挂卡：保留真实锚点与数据，不抢占面板点击，面板关闭后自动恢复 */
+/* 被菜单、画廊或地点抽屉重度覆盖的挂卡：整体均衡降亮保留完整照片卡结构，不抢占面板点击，面板关闭后自动恢复 */
 .tja-photo-marker.tja-is-occluded,
 .tja-minimal-pin.tja-is-occluded {
   pointer-events: none !important;
 }
 
-.tja-photo-marker.tja-is-occluded .tja-polaroid-frame {
-  opacity: 0.18;
-  filter: saturate(0.7);
+.tja-photo-marker.tja-is-occluded {
+  opacity: 0.28;
+  filter: saturate(0.78);
 }
 
-.tja-photo-marker.tja-is-occluded .tja-polaroid-anchor {
-  opacity: 0.35;
+/* 卡片局部避让时的细连接线：锚点固定在真实经纬度，仅在发生明显偏移时显现 */
+.tja-polaroid-stem {
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  z-index: 1;
+  width: 1.5px;
+  height: var(--tja-stem-len, 0px);
+  margin-left: -0.75px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to top,
+    rgba(217, 78, 59, 0.85) 0%,
+    rgba(255, 255, 255, 0.72) 100%
+  );
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.45);
+  transform-origin: 50% 100%;
+  transform: rotate(var(--tja-stem-angle, 0deg));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, height 0.22s ease, transform 0.22s ease;
+}
+
+.tja-photo-marker.tja-has-offset .tja-polaroid-stem {
+  opacity: 0.88;
 }
 
 /* 聚合或多篇手记叠层 + 近景自动扇形展开 */
@@ -233,6 +274,8 @@
 
 /* 对齐 v3_2_2.html：无杆悬停式朱红双环锚点（特殊/聚合）与 45° 朱红菱形锚点（常规地点） */
 .tja-polaroid-anchor {
+  position: relative;
+  z-index: 3;
   width: 12px;
   height: 12px;
   border-radius: 50%;

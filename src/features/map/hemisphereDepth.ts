@@ -10,11 +10,11 @@ const PERSPECTIVE_SCALE_RANGE =
  * 地球背面隐藏地平线迟滞阈值：
  * - 正面挂卡旋转到 dot <= -0.02 时进入背面完全隐藏（不可见、不可点击、不可聚焦）
  * - 已隐藏的背面挂卡需转回正面 dot >= 0.04 才恢复显示，避免地平线边缘反复闪烁
- * - 正面地平线过渡带 [0.04, 0.20] 执行平滑淡入淡出
+ * - 正面地平线过渡带 [0.04, 0.12] 执行平滑淡入淡出
  */
 const FARSIDE_ENTER_DOT = -0.02;
 const FARSIDE_EXIT_DOT = 0.04;
-const FRONT_FULL_VISIBLE_DOT = 0.2;
+const FRONT_FULL_VISIBLE_DOT = 0.12;
 
 export interface DepthTrackedMarkerItem {
   root: HTMLElement;

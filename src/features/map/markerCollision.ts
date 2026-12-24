@@ -7,16 +7,31 @@ export interface ProjectedMarkerCandidate {
   y: number;
   isFarside: boolean;
   isSelected: boolean;
+  /** 当前正被悬停或聚焦的挂卡优先级更高，保持原地不动 */
+  isInteracting?: boolean;
+  /** 是否包含特殊记忆（用于确定性排序与温和分层） */
+  hasSpecial?: boolean;
+  /** 已发布手记数（或聚合地点数，用于确定性排序与温和分层） */
+  publishedJournalCount?: number;
   /** 球面景深缩放（近大远小 1–0.6）；缺省 1，用于计算当前视觉占位盒。 */
   scale?: number;
 }
 
+export type MarkerOcclusionState = 'visible' | 'dodged' | 'occluded';
+
 export interface MarkerLayoutAdjustment {
+  /** 卡片本体相对固定地理锚点的水平局部避让偏移（px，严格受限于 ±MAX_LOCAL_OFFSET） */
   fanX: number;
+  /** 卡片本体相对固定地理锚点的垂直局部避让偏移（px，严格受限于 ±MAX_LOCAL_OFFSET） */
   fanY: number;
+  /** 始终为 0，保持相纸挂卡端正不倾斜 */
   fanRot: number;
-  /** 是否被活动界面面板（菜单、画廊、地点抽屉、聚合列表等）覆盖 */
+  /** 是否处于界面面板重度覆盖态（仅锚点在面板内且避让后重叠仍 > 55% 时为 true） */
   occluded: boolean;
+  /** 正交的面板遮挡/避让状态 */
+  occlusionState: MarkerOcclusionState;
+  /** 温和层级偏移（0–12），用于在密集重叠区区分先后层叠顺序 */
+  layerOffset: number;
 }
 
 interface MarkerCardDimensions {
@@ -38,13 +53,28 @@ const COMPACT_CARD_DIMS: MarkerCardDimensions = {
   bottomGap: 12,
 };
 
-/** 卡片单槽位相对本体宽高的呼吸倍率（供自适应名额估算画面密度） */
-const CARD_SLOT_WIDTH_MULTIPLIER = 2.6;
-const CARD_SLOT_HEIGHT_MULTIPLIER = 2.4;
-const MAX_ADAPTIVE_PHOTO_CARDS = 16;
+/** 局部避让最大位移上限（严格控制在 28–48px 区间：桌面 44px，紧凑/移动端 32px） */
+export const MAX_LOCAL_OFFSET_DESKTOP_PX = 44;
+export const MAX_LOCAL_OFFSET_COMPACT_PX = 32;
 
-/** 若卡片与界面面板重叠面积超过自身 25% 或锚点直接落入面板，则标记为面板遮挡 */
-const PANEL_OCCLUSION_OVERLAP_RATIO = 0.25;
+/** 仅当锚点已落入面板内且局部避让后卡片仍被面板覆盖超过 55% 时，才标记为 occluded */
+const PANEL_SEVERE_OCCLUSION_RATIO = 0.55;
+/** 触发卡片避让的最小面板或卡片重叠面积比例 */
+const MIN_DODGE_OVERLAP_RATIO = 0.04;
+/** 迟滞稳定性奖励：偏向保持上一帧已选定的偏移，防止旋转或微小移动时跳动 */
+const HYSTERESIS_BONUS = 0.16;
+
+/** 8 个标准方向单位向量（优先向上/左右/斜上，尽量保持卡片位于锚点上方自然阅读区） */
+const UNIT_DIRECTIONS: ReadonlyArray<readonly [number, number]> = [
+  [0, -1],
+  [-0.866, -0.5],
+  [0.866, -0.5],
+  [-1, 0],
+  [1, 0],
+  [-0.707, 0.707],
+  [0.707, 0.707],
+  [0, 1],
+];
 
 function rectsIntersect(a: ScreenObstacleRect, b: ScreenObstacleRect): boolean {
   return !(
@@ -71,102 +101,29 @@ function pointInsideRect(x: number, y: number, rect: ScreenObstacleRect): boolea
   return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
 }
 
-/** 精确计算若干遮挡矩形在视口矩形内的并集面积（避免重复扣减重叠面板） */
-function computeClippedUnionArea(
-  rects: readonly ScreenObstacleRect[],
-  bounds: ScreenObstacleRect
-): number {
-  const clipped: ScreenObstacleRect[] = [];
-  for (const r of rects) {
-    const left = Math.max(bounds.left, r.left);
-    const right = Math.min(bounds.right, r.right);
-    const top = Math.max(bounds.top, r.top);
-    const bottom = Math.min(bounds.bottom, r.bottom);
-    if (right > left && bottom > top) {
-      clipped.push({ left, top, right, bottom });
-    }
-  }
-  if (clipped.length === 0) {
-    return 0;
-  }
-
-  const xs = Array.from(
-    new Set(clipped.flatMap((r) => [r.left, r.right]))
-  ).sort((a, b) => a - b);
-
-  let area = 0;
-  for (let i = 0; i < xs.length - 1; i += 1) {
-    const x0 = xs[i];
-    const x1 = xs[i + 1];
-    const dx = x1 - x0;
-    if (dx <= 0) continue;
-
-    const yIntervals: Array<[number, number]> = [];
-    for (const r of clipped) {
-      if (r.left <= x0 && r.right >= x1) {
-        yIntervals.push([r.top, r.bottom]);
-      }
-    }
-    if (yIntervals.length === 0) continue;
-
-    yIntervals.sort((a, b) => a[0] - b[0]);
-    let curStart = yIntervals[0][0];
-    let curEnd = yIntervals[0][1];
-    let coveredY = 0;
-    for (let j = 1; j < yIntervals.length; j += 1) {
-      const [s, e] = yIntervals[j];
-      if (s <= curEnd) {
-        if (e > curEnd) curEnd = e;
-      } else {
-        coveredY += curEnd - curStart;
-        curStart = s;
-        curEnd = e;
-      }
-    }
-    coveredY += curEnd - curStart;
-    area += dx * coveredY;
-  }
-
-  return area;
-}
-
-/** 根据地图可用显示区域与卡片实际尺寸估算当前视口的自适应照片卡参考名额 */
+/**
+ * 保留导出以兼容既有外部引用。
+ * 当前策略不再对可见照片卡施加自适应数量上限，始终返回无上限值。
+ */
 export function computeAdaptivePhotoCardLimit(
   viewportWidth: number,
   viewportHeight: number,
-  obstacles: readonly ScreenObstacleRect[],
-  viewportOffset: { left: number; top: number },
-  compact: boolean
+  _obstacles: readonly ScreenObstacleRect[],
+  _viewportOffset: { left: number; top: number },
+  _compact: boolean
 ): number {
   if (viewportWidth <= 0 || viewportHeight <= 0) {
     return 0;
   }
-  const dims = compact ? COMPACT_CARD_DIMS : STANDARD_CARD_DIMS;
-  const vpRect: ScreenObstacleRect = {
-    left: viewportOffset.left,
-    top: viewportOffset.top,
-    right: viewportOffset.left + viewportWidth,
-    bottom: viewportOffset.top + viewportHeight,
-  };
-  const totalArea = viewportWidth * viewportHeight;
-  const obstacleArea = computeClippedUnionArea(obstacles, vpRect);
-  const usableArea = Math.max(0, totalArea - obstacleArea);
-  const cardArea = dims.width * dims.height;
-  if (usableArea < cardArea) {
-    return 1;
-  }
-  const slotArea =
-    dims.width *
-    CARD_SLOT_WIDTH_MULTIPLIER *
-    (dims.height * CARD_SLOT_HEIGHT_MULTIPLIER);
-  const rawCount = Math.floor(usableArea / slotArea);
-  return Math.max(2, Math.min(MAX_ADAPTIVE_PHOTO_CARDS, rawCount));
+  return Number.MAX_SAFE_INTEGER;
 }
 
-function anchoredCardBox(
+function cardBoxWithOffset(
   candidate: ProjectedMarkerCandidate,
   viewportOffset: { left: number; top: number },
-  dims: MarkerCardDimensions
+  dims: MarkerCardDimensions,
+  offsetX: number,
+  offsetY: number
 ): ScreenObstacleRect {
   const safeScale =
     typeof candidate.scale === 'number' && Number.isFinite(candidate.scale)
@@ -174,8 +131,8 @@ function anchoredCardBox(
       : 1;
   const halfW = (dims.width * safeScale) / 2;
   const h = dims.height * safeScale;
-  const centerX = viewportOffset.left + candidate.x;
-  const bottomY = viewportOffset.top + candidate.y - dims.bottomGap;
+  const centerX = viewportOffset.left + candidate.x + offsetX;
+  const bottomY = viewportOffset.top + candidate.y - dims.bottomGap + offsetY;
   return {
     left: centerX - halfW,
     right: centerX + halfW,
@@ -184,12 +141,59 @@ function anchoredCardBox(
   };
 }
 
+function buildCandidateOffsets(maxRadius: number): Array<{ x: number; y: number }> {
+  const innerRadius = Math.round(maxRadius * 0.54);
+  const offsets: Array<{ x: number; y: number }> = [{ x: 0, y: 0 }];
+  for (const [ux, uy] of UNIT_DIRECTIONS) {
+    offsets.push({
+      x: Math.round(ux * innerRadius),
+      y: Math.round(uy * innerRadius),
+    });
+  }
+  for (const [ux, uy] of UNIT_DIRECTIONS) {
+    offsets.push({
+      x: Math.round(ux * maxRadius),
+      y: Math.round(uy * maxRadius),
+    });
+  }
+  return offsets;
+}
+
+function computePanelOverlapRatio(
+  box: ScreenObstacleRect,
+  obstacles: readonly ScreenObstacleRect[]
+): number {
+  if (obstacles.length === 0) {
+    return 0;
+  }
+  const area = Math.max(1, rectArea(box));
+  let totalOverlap = 0;
+  for (const obs of obstacles) {
+    totalOverlap += intersectionArea(box, obs);
+  }
+  return Math.min(1, totalOverlap / area);
+}
+
+function computePlacedCardOverlapRatio(
+  box: ScreenObstacleRect,
+  placedBoxes: readonly ScreenObstacleRect[]
+): number {
+  if (placedBoxes.length === 0) {
+    return 0;
+  }
+  const area = Math.max(1, rectArea(box));
+  let totalOverlap = 0;
+  for (const other of placedBoxes) {
+    totalOverlap += intersectionArea(box, other);
+  }
+  return totalOverlap / area;
+}
+
 /**
- * 锚定式界面面板遮挡判定：
- * - 始终保持 fanX = 0 / fanY = 0 / fanRot = 0，绝不通过移动卡片绕开面板或消除重叠
- * - 照片模式下不再因名额或重叠把地点降级为小圆点，密集地点统一由 clusterEngine 坐标聚合承接
- * - 被活动面板（左菜单、旅图画廊、地点档案抽屉、聚合地点列表、底部控件）覆盖的挂卡标记 occluded，
- *   保留真实坐标与数据，避免抢占面板点击，面板关闭后自动恢复
+ * 锚点固定 + 受限多方向局部避让布局引擎：
+ * - 地理锚点始终固定在真实经纬度位置，仅对照片卡片本体施加不超过 28–48px 的局部避让偏移
+ * - 卡片与卡片碰撞时绝不隐藏、绝不降级为圆点，仅通过局部错位与温和层级偏移提升可读性
+ * - 面板遮挡仅在锚点落入面板且局部避让后仍重度覆盖（> 55%）时标记 occluded，面板关闭后自动恢复
  */
 export function computeMarkerCollisionLayout(
   candidates: readonly ProjectedMarkerCandidate[],
@@ -198,56 +202,181 @@ export function computeMarkerCollisionLayout(
     showPhotos: boolean;
     viewportOffset?: { left: number; top: number };
     compact?: boolean;
+    previousOffsets?: ReadonlyMap<string, { x: number; y: number }>;
   }
 ): Map<string, MarkerLayoutAdjustment> {
   const result = new Map<string, MarkerLayoutAdjustment>();
   const offsetLeft = options.viewportOffset?.left ?? 0;
   const offsetTop = options.viewportOffset?.top ?? 0;
   const viewportOffset = { left: offsetLeft, top: offsetTop };
-  const dims = options.compact ? COMPACT_CARD_DIMS : STANDARD_CARD_DIMS;
+  const compact = Boolean(options.compact);
+  const dims = compact ? COMPACT_CARD_DIMS : STANDARD_CARD_DIMS;
+  const maxRadius = compact
+    ? MAX_LOCAL_OFFSET_COMPACT_PX
+    : MAX_LOCAL_OFFSET_DESKTOP_PX;
 
-  for (const cur of candidates) {
-    if (obstacles.length === 0) {
-      result.set(cur.id, {
-        fanX: 0,
-        fanY: 0,
-        fanRot: 0,
-        occluded: false,
-      });
-      continue;
-    }
-
-    const screenX = offsetLeft + cur.x;
-    const screenY = offsetTop + cur.y;
-    let occluded = false;
-
-    if (!options.showPhotos) {
+  // 极简点模式（用户主动关闭照片显示）：不偏移，仅判定面板遮挡
+  if (!options.showPhotos) {
+    for (const cur of candidates) {
+      if (cur.isFarside || obstacles.length === 0) {
+        result.set(cur.id, {
+          fanX: 0,
+          fanY: 0,
+          fanRot: 0,
+          occluded: false,
+          occlusionState: 'visible',
+          layerOffset: 0,
+        });
+        continue;
+      }
+      const screenX = offsetLeft + cur.x;
+      const screenY = offsetTop + cur.y;
       const pinBox: ScreenObstacleRect = {
         left: screenX - 18,
         right: screenX + 54,
         top: screenY - 14,
         bottom: screenY + 14,
       };
-      occluded = obstacles.some((obs) => rectsIntersect(pinBox, obs));
-    } else {
-      const box = anchoredCardBox(cur, viewportOffset, dims);
-      const area = Math.max(1, rectArea(box));
-      for (const obs of obstacles) {
-        if (
-          pointInsideRect(screenX, screenY, obs) ||
-          intersectionArea(box, obs) / area > PANEL_OCCLUSION_OVERLAP_RATIO
-        ) {
-          occluded = true;
-          break;
+      const occluded = obstacles.some((obs) => rectsIntersect(pinBox, obs));
+      result.set(cur.id, {
+        fanX: 0,
+        fanY: 0,
+        fanRot: 0,
+        occluded,
+        occlusionState: occluded ? 'occluded' : 'visible',
+        layerOffset: 0,
+      });
+    }
+    return result;
+  }
+
+  // 确定性优先级排序：选中 > 正在悬停/聚焦 > 特殊记忆 > 手记数降序 > 屏幕下方优先（近景在前） > ID
+  const ordered = candidates.slice().sort((a, b) => {
+    if (a.isFarside !== b.isFarside) return a.isFarside ? 1 : -1;
+    if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
+    const aInteract = Boolean(a.isInteracting);
+    const bInteract = Boolean(b.isInteracting);
+    if (aInteract !== bInteract) return aInteract ? -1 : 1;
+    const aSpecial = Boolean(a.hasSpecial);
+    const bSpecial = Boolean(b.hasSpecial);
+    if (aSpecial !== bSpecial) return aSpecial ? -1 : 1;
+    const aCount = a.publishedJournalCount ?? 0;
+    const bCount = b.publishedJournalCount ?? 0;
+    if (aCount !== bCount) return bCount - aCount;
+    if (Math.abs(a.y - b.y) > 4) return b.y - a.y;
+    return a.id.localeCompare(b.id);
+  });
+
+  const candidateOffsets = buildCandidateOffsets(maxRadius);
+  const placedBoxes: ScreenObstacleRect[] = [];
+  const totalVisible = ordered.filter((c) => !c.isFarside).length;
+  let visibleIndex = 0;
+
+  for (const cur of ordered) {
+    if (cur.isFarside) {
+      result.set(cur.id, {
+        fanX: 0,
+        fanY: 0,
+        fanRot: 0,
+        occluded: false,
+        occlusionState: 'visible',
+        layerOffset: 0,
+      });
+      continue;
+    }
+
+    const screenX = offsetLeft + cur.x;
+    const screenY = offsetTop + cur.y;
+    const anchorInObstacle = obstacles.some((obs) =>
+      pointInsideRect(screenX, screenY, obs)
+    );
+
+    const originBox = cardBoxWithOffset(cur, viewportOffset, dims, 0, 0);
+    const originPanelOverlap = computePanelOverlapRatio(originBox, obstacles);
+    const originCardOverlap = computePlacedCardOverlapRatio(originBox, placedBoxes);
+
+    // 选中或正在交互的卡片保持原地稳固，不发生跳动
+    let chosenOffset = { x: 0, y: 0 };
+    let chosenBox = originBox;
+    let chosenPanelOverlap = originPanelOverlap;
+
+    const needsAvoidance =
+      !cur.isSelected &&
+      !cur.isInteracting &&
+      (originPanelOverlap > MIN_DODGE_OVERLAP_RATIO ||
+        originCardOverlap > MIN_DODGE_OVERLAP_RATIO);
+
+    if (needsAvoidance) {
+      const prev = options.previousOffsets?.get(cur.id);
+      let bestScore = Number.POSITIVE_INFINITY;
+
+      for (const offset of candidateOffsets) {
+        const box =
+          offset.x === 0 && offset.y === 0
+            ? originBox
+            : cardBoxWithOffset(cur, viewportOffset, dims, offset.x, offset.y);
+        const panelOverlap = computePanelOverlapRatio(box, obstacles);
+        const cardOverlap = computePlacedCardOverlapRatio(box, placedBoxes);
+        const distRatio = Math.hypot(offset.x, offset.y) / maxRadius;
+
+        let stabilityBonus = 0;
+        if (prev) {
+          const deltaPrev = Math.hypot(offset.x - prev.x, offset.y - prev.y);
+          if (deltaPrev <= 8) {
+            stabilityBonus = HYSTERESIS_BONUS;
+          }
+        }
+
+        const score =
+          panelOverlap * 12.0 +
+          cardOverlap * 4.0 +
+          distRatio * 0.22 -
+          stabilityBonus;
+
+        if (score < bestScore) {
+          bestScore = score;
+          chosenOffset = offset;
+          chosenBox = box;
+          chosenPanelOverlap = panelOverlap;
         }
       }
     }
 
+    // 仅当锚点位于面板内部且局部避让后仍被面板重度覆盖（> 55%）时才进入 occluded
+    const occluded =
+      anchorInObstacle && chosenPanelOverlap > PANEL_SEVERE_OCCLUSION_RATIO;
+    const hasOffset = Math.hypot(chosenOffset.x, chosenOffset.y) >= 4;
+    const occlusionState: MarkerOcclusionState = occluded
+      ? 'occluded'
+      : hasOffset
+        ? 'dodged'
+        : 'visible';
+
+    // 仅将未被面板重度遮挡的卡片纳入已摆放集合，避免被盖住的卡片挤走正常卡片
+    if (!occluded) {
+      placedBoxes.push(chosenBox);
+    }
+
+    // 温和层级偏移（0–12）：高优先级卡片略微靠前，避免重叠区随机穿插
+    const layerOffset =
+      totalVisible <= 1
+        ? 0
+        : Math.max(
+            0,
+            Math.min(
+              12,
+              Math.round(((totalVisible - 1 - visibleIndex) / (totalVisible - 1)) * 12)
+            )
+          );
+    visibleIndex += 1;
+
     result.set(cur.id, {
-      fanX: 0,
-      fanY: 0,
+      fanX: chosenOffset.x,
+      fanY: chosenOffset.y,
       fanRot: 0,
       occluded,
+      occlusionState,
+      layerOffset,
     });
   }
 
