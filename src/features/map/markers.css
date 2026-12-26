@@ -399,18 +399,23 @@
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
 }
 
-/* 移动端 92px 紧凑相纸卡（与 markerCollision COMPACT_CARD_METRICS 严格同步） */
+/* 移动端 72px 精致相纸卡（与 markerCollision COMPACT_CARD_METRICS 严格同步，桌面版保持 118px 不变） */
 @media (max-width: 768px) {
   .tja-polaroid-frame {
-    width: 92px;
+    width: 72px;
     padding: 2px 2px 3px;
-    margin-bottom: 8px;
-    border-radius: 6px;
+    margin-bottom: 6px;
+    border-radius: 5px;
+  }
+
+  .tja-polaroid-connector {
+    bottom: 4px;
+    width: 1.2px;
   }
 
   .tja-polaroid-stack::before,
   .tja-polaroid-stack::after {
-    border-radius: 6px;
+    border-radius: 5px;
   }
 
   .tja-polaroid-photo-wrap {
@@ -424,23 +429,41 @@
   }
 
   .tja-polaroid-city {
-    font-size: 9px;
+    font-size: 8.5px;
   }
 
   .tja-polaroid-count {
-    font-size: 7.5px;
+    font-size: 7px;
   }
 
   .tja-polaroid-top-badge {
-    top: 3px;
-    left: 3px;
+    top: 2px;
+    left: 2px;
     padding: 1px 4px;
-    gap: 3px;
-    font-size: 8px;
+    gap: 2px;
+    font-size: 7px;
   }
 
   .tja-polaroid-top-badge-dot {
-    width: 4px;
-    height: 4px;
+    width: 3.5px;
+    height: 3.5px;
+  }
+
+  .tja-polaroid-anchor {
+    width: 9px;
+    height: 9px;
+    border-width: 2px;
+    box-shadow:
+      0 0 0 3px rgba(217, 78, 59, 0.24),
+      0 2px 6px rgba(0, 0, 0, 0.45);
+  }
+
+  .tja-polaroid-anchor.tja-anchor-standard {
+    width: 8px;
+    height: 8px;
+    border-width: 1.5px;
+    box-shadow:
+      0 0 0 2.5px rgba(255, 255, 255, 0.22),
+      0 2px 6px rgba(0, 0, 0, 0.45);
   }
 }

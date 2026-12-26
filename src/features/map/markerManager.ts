@@ -256,7 +256,7 @@ export class MarkerManager {
    * - 绝不因卡片重叠隐藏任何正面可见地点；球面背面完全由 hemisphereDepth 控制
    */
   applyCollisionLayout(adjustments: Map<string, MarkerLayoutAdjustment>): void {
-    const bottomGap = window.innerWidth <= 768 ? 12 : 16;
+    const bottomGap = window.innerWidth <= 768 ? 10 : 16;
     for (const record of this.records) {
       const adj = adjustments.get(record.id);
       const isFarside = record.inner.classList.contains('tja-is-farside');

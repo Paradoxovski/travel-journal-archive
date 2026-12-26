@@ -266,10 +266,50 @@
     display: none;
   }
 
-  /* 移动端左下角保留紧凑缩放条，彻底空出右下角 Netlify 标识区域 */
+  /* 移动端左下角紧凑缩放条（与右下画廊胶囊对称排布，上方避开地图版权条） */
   .bottomLeftDock {
-    bottom: max(22px, env(safe-area-inset-bottom));
-    left: 12px;
+    bottom: max(28px, calc(22px + env(safe-area-inset-bottom)));
+    left: 10px;
+  }
+
+  .controls {
+    padding: 2px 3px;
+    gap: 1px;
+  }
+
+  .controlBtn {
+    width: 28px;
+    height: 28px;
+    font-size: 14px;
+  }
+
+  .controlBtnText {
+    width: auto;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  .zoomReadout {
+    min-width: 38px;
+    padding: 0 3px;
+    font-size: 9px;
+  }
+
+  .zoomReadout strong {
+    font-size: 10px;
+  }
+
+  /* 移动端将 MapLibre 版权条贴在最底边并等比微缩，既不与左下缩放条/右下画廊撞车，又保持 (i) 图标锐利 */
+  .page :global(.maplibregl-ctrl-bottom-right) {
+    right: 4px;
+    bottom: max(2px, env(safe-area-inset-bottom));
+  }
+
+  .page :global(.maplibregl-ctrl-attrib.maplibregl-compact) {
+    margin: 0;
+    font-size: 9px;
+    transform: scale(0.86);
+    transform-origin: bottom right;
   }
 
   .dockShiftedByMenu {

@@ -679,11 +679,12 @@ export function getOriginalLocationsForGroup(
     .filter((loc): loc is LocationMapCard => loc !== undefined);
 }
 
-/** 基于区域内正常（非境外冲突）真实地点的分布跨度计算平滑定位相机目标 */
+/** 基于区域内正常（非境外冲突）真实地点的分布跨度计算平滑定位相机目标（compact 仅在移动端窄屏启用） */
 export function computeRegionCameraTarget(
   group: RegionGroupNode,
   isGlobe: boolean,
-  maxZoom = 12.5
+  maxZoom = 12.5,
+  compact = false
 ): RegionCameraTarget {
   const maxSpan = Math.max(group.bounds.lngSpan, group.bounds.latSpan);
   let targetZoom: number;
@@ -716,8 +717,23 @@ export function computeRegionCameraTarget(
     targetZoom = Math.max(targetZoom, maxSpan > 20 ? 3.8 : 4.5);
   }
 
+  // 仅移动端竖屏（<= 768px）按东西跨度施加窄屏视野补偿，确保整个国家/省份完整收进 390px 屏幕内；桌面端 0 改动
+  if (compact) {
+    if (group.id === CHINA_GROUP_ID) {
+      targetZoom = Math.max(2.6, targetZoom - 1.05);
+    } else if (group.id === EUROPE_GROUP_ID) {
+      targetZoom = Math.max(2.75, targetZoom - 1.0);
+    } else if (group.level === 'country') {
+      targetZoom = Math.max(2.7, targetZoom - 0.9);
+    } else if (group.level === 'province') {
+      const provDelta = maxSpan > 6 ? 0.85 : maxSpan > 1.0 ? 0.5 : 0.4;
+      targetZoom = Math.max(3.2, targetZoom - provDelta);
+    }
+  }
+
+  const minFloor = compact ? 1.5 : 2.2;
   const clampedZoom = Number(
-    Math.min(maxZoom, Math.max(2.2, targetZoom)).toFixed(2)
+    Math.min(maxZoom, Math.max(minFloor, targetZoom)).toFixed(2)
   );
   const pitch = isGlobe ? (clampedZoom >= 5.5 ? 28 : 33) : 0;
 

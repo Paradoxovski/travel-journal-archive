@@ -520,7 +520,7 @@
   }
 
   .coverHero {
-    top: 76px;
+    top: 102px;
     width: calc(100% - 36px);
   }
 
@@ -547,7 +547,7 @@
   }
 
   .bottomHintMask {
-    bottom: max(54px, calc(46px + env(safe-area-inset-bottom)));
+    bottom: max(40px, calc(34px + env(safe-area-inset-bottom)));
   }
 
   .bottomHint {

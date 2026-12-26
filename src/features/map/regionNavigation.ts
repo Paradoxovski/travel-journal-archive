@@ -333,35 +333,53 @@ export function reconcileNavStateWithIndex(
   return grp && grp.locationCount > 0 ? state : { mode: 'WORLD' };
 }
 
-/** 依据区域地理分布跨度动态计算自动进入阈值与退出阈值（严格带滞回差） */
+/** 依据区域地理分布跨度动态计算自动进入阈值与退出阈值（严格带滞回差；compact 适配移动端窄屏缩放） */
 export function computeAutoZoomThresholds(
   group: RegionGroupNode,
   isGlobe: boolean,
-  enteredFromZoom?: number
+  enteredFromZoom?: number,
+  compact = false
 ): AutoZoomThresholds {
-  const fitZoom = computeRegionCameraTarget(group, isGlobe).zoom;
+  const fitZoom = computeRegionCameraTarget(group, isGlobe, 12.5, compact).zoom;
   let enterZoom: number;
 
   if (group.id === CHINA_GROUP_ID) {
-    enterZoom = 3.6;
+    enterZoom = compact ? 2.65 : 3.6;
   } else if (group.id === EUROPE_GROUP_ID) {
-    enterZoom = 3.7;
+    enterZoom = compact ? 2.85 : 3.7;
   } else if (group.level === 'province') {
     // 省级进入阈值必须显著高于中国总览进入阈值，杜绝从全球直跳进省
-    enterZoom = Number(Math.max(4.75, Math.min(6.2, fitZoom - 0.35)).toFixed(2));
+    enterZoom = compact
+      ? Number(Math.max(3.85, Math.min(5.2, fitZoom - 0.35)).toFixed(2))
+      : Number(Math.max(4.75, Math.min(6.2, fitZoom - 0.35)).toFixed(2));
   } else {
     // 非欧洲多地点国家：大国阈值略低、小国阈值略高
-    enterZoom = Number(Math.max(3.75, Math.min(5.2, fitZoom - 0.45)).toFixed(2));
+    enterZoom = compact
+      ? Number(Math.max(3.0, Math.min(4.4, fitZoom - 0.35)).toFixed(2))
+      : Number(Math.max(3.75, Math.min(5.2, fitZoom - 0.45)).toFixed(2));
   }
 
-  const baseExit = enterZoom - AUTO_ZOOM_HYSTERESIS_GAP;
-  const fromCap =
-    typeof enteredFromZoom === 'number'
-      ? Math.max(2.4, enteredFromZoom + 0.15)
-      : baseExit;
-  const exitZoom = Number(
-    Math.max(2.35, Math.min(baseExit, fromCap)).toFixed(2)
-  );
+  let exitZoom: number;
+  if (compact) {
+    if (group.level === 'province') {
+      // 移动端省份回中国总览：留足滞回缓冲，避免刚进入省就误退
+      exitZoom = Number(
+        Math.max(3.05, Math.min(3.85, fitZoom - 0.85)).toFixed(2)
+      );
+    } else {
+      // 移动端国家/中国总览/欧洲回全球：缩小至 <= 1.95 自动恢复全球视图（默认全球 1.65，中国总览 2.80）
+      exitZoom = 1.95;
+    }
+  } else {
+    const baseExit = enterZoom - AUTO_ZOOM_HYSTERESIS_GAP;
+    const fromCap =
+      typeof enteredFromZoom === 'number'
+        ? Math.max(2.4, enteredFromZoom + 0.15)
+        : baseExit;
+    exitZoom = Number(
+      Math.max(2.35, Math.min(baseExit, fromCap)).toFixed(2)
+    );
+  }
 
   return { enterZoom, exitZoom };
 }
@@ -465,10 +483,12 @@ export function evaluateAutoExitSteps(params: {
   zoom: number;
   isGlobe: boolean;
   cameraStack: readonly CameraStackEntry[];
+  compact?: boolean;
 }): { nextState: RegionNavState; popCount: number } | null {
   let cursorState = params.state;
   let stackIdx = params.cameraStack.length - 1;
   let popCount = 0;
+  const compact = Boolean(params.compact);
 
   while (cursorState.mode !== 'WORLD') {
     const groupId =
@@ -477,9 +497,12 @@ export function evaluateAutoExitSteps(params: {
         : cursorState.groupId;
     const grp = params.index.groupsById.get(groupId);
     const stackEntry = stackIdx >= 0 ? params.cameraStack[stackIdx] : undefined;
-    const exitZoom =
-      stackEntry?.exitThresholdZoom ??
-      (grp ? computeAutoZoomThresholds(grp, params.isGlobe).exitZoom : 3.0);
+    const computedExit = grp
+      ? computeAutoZoomThresholds(grp, params.isGlobe, undefined, compact).exitZoom
+      : compact
+        ? 1.95
+        : 2.7;
+    const exitZoom = stackEntry?.exitThresholdZoom ?? computedExit;
 
     if (params.zoom > exitZoom) {
       break;

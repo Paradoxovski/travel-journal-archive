@@ -72,20 +72,19 @@ const STANDARD_CARD_METRICS: CardMetrics = {
 };
 
 const COMPACT_CARD_METRICS: CardMetrics = {
-  halfWidth: 46,
-  height: 100,
-  bottomGap: 12,
-  placementStepX: 23,
-  placementStepY: 34,
+  halfWidth: 36,
+  height: 80,
+  bottomGap: 10,
+  placementStepX: 18,
+  placementStepY: 26,
 };
 
 /**
  * 受限局部避让最大位移半径（px）：
- * 桌面 180px（约 1.5 倍卡片宽度）、移动端 126px，既能完整铺开江苏 5 处 / 日本 7 处密集区，
- * 又保证卡片紧凑围绕真实地理锚点、绝不无限漂远。
+ * 桌面 180px（约 1.5 倍卡片宽度，保持不变）；移动端 86px（适配 72px 精致卡与 390px 窄屏，防止超长牵引线与跨省漂移）。
  */
 export const MAX_LOCAL_OFFSET_DESKTOP_PX = 180;
-export const MAX_LOCAL_OFFSET_COMPACT_PX = 126;
+export const MAX_LOCAL_OFFSET_COMPACT_PX = 86;
 
 /** 触发面板柔化遮挡的重叠面积比例阈值 */
 const PANEL_COVERED_RATIO = 0.35;

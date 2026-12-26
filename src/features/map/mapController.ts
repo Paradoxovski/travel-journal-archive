@@ -109,6 +109,7 @@ import {
   createGlobeStyle,
   DEFAULT_GLOBE_VIEW,
   GLOBAL_RESET_VIEW,
+  MOBILE_GLOBAL_RESET_ZOOM,
   GLOBE_LIGHT_SPEC,
   GLOBE_SKY_SPEC,
   MAP_LAYER_IDS,
@@ -418,7 +419,12 @@ export class MapController {
         }
       : this.isCoverMode
         ? coverInitialPose
-        : DEFAULT_GLOBE_VIEW;
+        : {
+            ...DEFAULT_GLOBE_VIEW,
+            zoom: isCompactViewport
+              ? MOBILE_GLOBAL_RESET_ZOOM
+              : DEFAULT_GLOBE_VIEW.zoom,
+          };
 
     // 幂等兜底：若用户未等空闲预热就直接进入地图，也在实例创建前把共享 Worker 钉在会话级；
     // 不等待 Worker ready、不改变 MapLibre 正常创建流程。
@@ -1257,6 +1263,10 @@ export class MapController {
     }
     this.emitCameraTelemetry();
     this.hemisphereDepth.scheduleUpdate();
+    // 实时监视手势缩小倍率：处于国家/省份内部浏览时，用户滚轮或双指缩小一旦越过退出倍率即自动平滑恢复全球/上一级视图
+    if (!this.isProgrammaticSpinJump) {
+      this.evaluateImmediateAutoExitOnZoomOut();
+    }
     // 只在用户视角运动期间续期；程序自转 jumpTo 不会把自己的恢复计时器不断推后。
     if (this.isCoverMode && !this.isProgrammaticSpinJump) {
       this.scheduleAutoRotateResume();
@@ -1322,7 +1332,9 @@ export class MapController {
     }
     if (this.map && !this.isCameraAnimating) {
       const z = this.map.getZoom();
-      this.scheduleAutoZoomEvaluation(z);
+      if (!this.evaluateImmediateAutoExitOnZoomOut()) {
+        this.scheduleAutoZoomEvaluation(z);
+      }
       this.lastCameraZoomForAutoNav = z;
     }
   };
@@ -1346,10 +1358,10 @@ export class MapController {
     this.hemisphereDepth.scheduleUpdate();
     this.scheduleCollisionLayout();
     this.emitInteractionState();
+    // 注意：MapLibre 每次缩放结束都会紧接着触发 moveend，此处不再覆写 lastCameraZoomForAutoNav 或重复排入定时器，
+    // 避免 zoomend 与 moveend 同毫秒互相取消导致手势缩小/放大无法触发自动进退；仅实时检查是否已越过退出倍率
     if (this.map && !this.isCameraAnimating) {
-      const z = this.map.getZoom();
-      this.scheduleAutoZoomEvaluation(z);
-      this.lastCameraZoomForAutoNav = z;
+      this.evaluateImmediateAutoExitOnZoomOut();
     }
   };
 
@@ -1566,7 +1578,12 @@ export class MapController {
     const currentSnapshot = this.captureRegionCameraSnapshot();
     const isGlobe = this.projection === 'globe';
     const currentZoom = this.map.getZoom();
-    const thresholds = computeAutoZoomThresholds(group, isGlobe, currentZoom);
+    const thresholds = computeAutoZoomThresholds(
+      group,
+      isGlobe,
+      currentZoom,
+      this.isCompactViewport()
+    );
 
     if (currentSnapshot) {
       this.regionCameraStack.push({
@@ -1598,7 +1615,8 @@ export class MapController {
       const target = computeRegionCameraTarget(
         group,
         isGlobe,
-        MAP_ZOOM_LIMITS.maxZoom
+        MAP_ZOOM_LIMITS.maxZoom,
+        this.isCompactViewport()
       );
       this.boostExplorationTargetTiles(
         target.center[0],
@@ -1617,6 +1635,57 @@ export class MapController {
         740
       );
     }
+  }
+
+  /**
+   * 实时监视缩小倍率自动退出（滚轮、触控板、手机双指捏合及缩小按钮全路径生效）：
+   * - 一旦处于国家/省份内部浏览状态，且缩放倍率降到退出阈值以下（桌面端 <= 2.70 回全球，移动端 <= 1.95 回全球），
+   *   立即自动平滑切回上一级 / 全球视图，无需再点击左下角缩小按钮或左上角返回按钮，也不打断用户当前缩放手势。
+   */
+  private evaluateImmediateAutoExitOnZoomOut(): boolean {
+    const now =
+      typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (
+      this.destroyed ||
+      !this.map ||
+      this.isCoverMode ||
+      !this.styleLoaded ||
+      this.isCameraAnimating ||
+      this.isProgrammaticRegionTransition ||
+      this.regionNavState.mode === 'WORLD'
+    ) {
+      return false;
+    }
+
+    const zoomNow = this.map.getZoom();
+    const isGlobe = this.projection === 'globe';
+    const compact = this.isCompactViewport();
+    const exitEval = evaluateAutoExitSteps({
+      state: this.regionNavState,
+      index: this.hierarchyIndex,
+      zoom: zoomNow,
+      isGlobe,
+      cameraStack: this.regionCameraStack,
+      compact,
+    });
+    if (!exitEval) {
+      return false;
+    }
+
+    this.clearAutoZoomTimer();
+    for (let i = 0; i < exitEval.popCount; i += 1) {
+      this.regionCameraStack.pop();
+    }
+    this.previousOffsets.clear();
+    this.previousHiddenIds.clear();
+    this.regionNavState = exitEval.nextState;
+    this.lastCameraZoomForAutoNav = zoomNow;
+    this.suppressAutoNavUntilMs = now + 420;
+    this.syncMarkersToMap(false);
+    this.flushCollisionLayoutNow();
+    this.emitRegionState();
+    this.publishRuntimeDiag();
+    return true;
   }
 
   /**
@@ -1664,24 +1733,7 @@ export class MapController {
       const isGlobe = this.projection === 'globe';
 
       if (isZoomingOut && this.regionNavState.mode !== 'WORLD') {
-        const exitEval = evaluateAutoExitSteps({
-          state: this.regionNavState,
-          index: this.hierarchyIndex,
-          zoom: zoomNow,
-          isGlobe,
-          cameraStack: this.regionCameraStack,
-        });
-        if (exitEval) {
-          for (let i = 0; i < exitEval.popCount; i += 1) {
-            this.regionCameraStack.pop();
-          }
-          this.previousOffsets.clear();
-          this.previousHiddenIds.clear();
-          this.regionNavState = exitEval.nextState;
-          this.syncMarkersToMap(false);
-          this.emitRegionState();
-          this.publishRuntimeDiag();
-        }
+        this.evaluateImmediateAutoExitOnZoomOut();
         return;
       }
 
@@ -1833,7 +1885,8 @@ export class MapController {
         const target = computeRegionCameraTarget(
           cnGroup,
           isGlobe,
-          MAP_ZOOM_LIMITS.maxZoom
+          MAP_ZOOM_LIMITS.maxZoom,
+          this.isCompactViewport()
         );
         this.boostExplorationTargetTiles(
           target.center[0],
@@ -2284,7 +2337,9 @@ export class MapController {
     if (this.map) {
       const z = this.map.getZoom();
       if (!wasProgrammaticRegion) {
-        this.scheduleAutoZoomEvaluation(z);
+        if (!this.evaluateImmediateAutoExitOnZoomOut()) {
+          this.scheduleAutoZoomEvaluation(z);
+        }
       }
       this.lastCameraZoomForAutoNav = z;
     }
@@ -2455,6 +2510,17 @@ export class MapController {
     }
   }
 
+  private isCompactViewport(): boolean {
+    return typeof window !== 'undefined' && window.innerWidth <= 768;
+  }
+
+  /** 返回当前视口对应的全球默认缩放倍率（桌面保持 2.55 不变，移动端收窄至 1.65） */
+  private getGlobalResetZoom(): number {
+    return this.isCompactViewport()
+      ? MOBILE_GLOBAL_RESET_ZOOM
+      : GLOBAL_RESET_VIEW.zoom;
+  }
+
   /** 从封面平滑飞入档案馆探索态：同时将封面 padding 归零恢复标准探索构图 */
   enterArchiveFromCover(targetLngLat?: [number, number] | null): void {
     if (this.destroyed || !this.map) {
@@ -2463,7 +2529,11 @@ export class MapController {
     this.setCoverMode(false);
     const cur = this.map.getCenter();
     const center: [number, number] = targetLngLat ?? [cur.lng, cur.lat];
-    const targetZoom = targetLngLat ? 4.2 : GLOBAL_RESET_VIEW.zoom;
+    const targetZoom = targetLngLat
+      ? this.isCompactViewport()
+        ? 3.3
+        : 4.2
+      : this.getGlobalResetZoom();
     this.runCameraTransition(
       {
         center,
@@ -2793,13 +2863,14 @@ export class MapController {
     );
     if (!isSameNavState(targetState, this.regionNavState)) {
       const snapshot = this.captureRegionCameraSnapshot();
+      const isCompact = this.isCompactViewport();
       if (snapshot) {
         this.regionCameraStack.push({
           fromState: this.regionNavState,
           snapshot,
           enteredAtZoom: snapshot.zoom,
-          enterThresholdZoom: 3.6,
-          exitThresholdZoom: 2.9,
+          enterThresholdZoom: isCompact ? 2.65 : 3.6,
+          exitThresholdZoom: isCompact ? 1.95 : 2.7,
         });
       }
       this.previousOffsets.clear();
@@ -2870,8 +2941,11 @@ export class MapController {
     const latSpan = maxLat - minLat;
     const lngSpan = Math.min(maxLng - minLng, 360 - (maxLng - minLng));
     const maxSpan = Math.max(latSpan, lngSpan);
-    const targetZoom =
+    const rawTargetZoom =
       maxSpan > 60 ? 2.4 : maxSpan > 20 ? 3.3 : maxSpan > 6 ? 4.8 : 6.0;
+    const targetZoom = this.isCompactViewport()
+      ? Math.max(1.6, Number((rawTargetZoom - 0.65).toFixed(2)))
+      : rawTargetZoom;
 
     this.boostExplorationTargetTiles(centerLng, centerLat, targetZoom);
     this.isProgrammaticRegionTransition = true;
@@ -3007,9 +3081,10 @@ export class MapController {
     }
     this.returnToWorldPreservingCamera();
     const center = this.map.getCenter();
+    const targetZoom = this.getGlobalResetZoom();
     const targetPitch = this.projection === 'globe' ? GLOBAL_RESET_VIEW.pitch : 0;
     const targetBearing = this.projection === 'globe' ? GLOBAL_RESET_VIEW.bearing : 0;
-    const zoomDiff = Math.abs(this.map.getZoom() - GLOBAL_RESET_VIEW.zoom);
+    const zoomDiff = Math.abs(this.map.getZoom() - targetZoom);
     const pitchDiff = Math.abs(this.map.getPitch() - targetPitch);
     const bearingDiff = Math.abs(
       (((this.map.getBearing() - targetBearing + 540) % 360) - 180)
@@ -3029,7 +3104,7 @@ export class MapController {
     this.runCameraTransition(
       {
         center: [center.lng, center.lat],
-        zoom: GLOBAL_RESET_VIEW.zoom,
+        zoom: targetZoom,
         pitch: targetPitch,
         bearing: targetBearing,
         padding: ZERO_CAMERA_PADDING,

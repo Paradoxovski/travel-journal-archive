@@ -38,11 +38,11 @@ export function computeCoverCameraPose(
   const safeH = Math.max(480, Math.round(viewportHeight || 900));
   return {
     center: centerLngLat,
-    zoom: isMobile ? 2.85 : 3.75,
+    zoom: isMobile ? 3.15 : 3.75,
     pitch: 50,
     bearing: 0,
     padding: {
-      top: Math.round(safeH * (isMobile ? 0.6 : 0.66)),
+      top: Math.round(safeH * (isMobile ? 0.48 : 0.66)),
       bottom: 0,
       left: 0,
       right: 0,
@@ -66,12 +66,15 @@ export const DEFAULT_GLOBE_VIEW: MapCameraView = {
   bearing: -10,
 };
 
-/** 全球视角复位参数：以当前经纬度中心为基础平滑拉远至 zoom: 2.55 并保留立体斜角 */
+/** 全球视角复位参数：以当前经纬度中心为基础平滑拉远至 zoom: 2.55 并保留立体斜角（桌面端保持不变） */
 export const GLOBAL_RESET_VIEW = {
   zoom: 2.55,
   pitch: 36,
   bearing: -10,
 } as const;
+
+/** 移动端窄屏（<= 768px）专属全球观察缩放倍率：使整颗立体地球与主要大洲完整收进竖屏 */
+export const MOBILE_GLOBAL_RESET_ZOOM = 1.65;
 
 /** 缩放边界限制（收束至 Z12.5，避免拉近时触发 Esri 高层级慢瓦片风暴导致卡顿） */
 export const MAP_ZOOM_LIMITS = {
