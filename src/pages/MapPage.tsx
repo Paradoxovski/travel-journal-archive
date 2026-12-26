@@ -1088,6 +1088,7 @@ export function MapPage() {
         isMobile={isMobile}
         collapsed={galleryCollapsed}
         tempHidden={isGalleryTempHidden}
+        mobileBelowBreadcrumb={regionNav.canGoBack}
         photos={galleryPhotos}
         panelRef={galleryPanelRef}
         scrollMemoryRef={galleryScrollMemoryRef}

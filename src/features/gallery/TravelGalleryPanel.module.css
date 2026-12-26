@@ -137,14 +137,21 @@
 
 .mobileCollapsedGroup {
   position: fixed;
-  right: 10px;
-  bottom: max(28px, calc(22px + env(safe-area-inset-bottom)));
+  top: calc(64px + env(safe-area-inset-top));
+  right: 12px;
   z-index: var(--z-gallery-right);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   pointer-events: none;
-  transition: opacity var(--dur-fast) var(--ease-fade);
+  transition:
+    opacity var(--dur-fast) var(--ease-fade),
+    top 0.28s var(--ease-editorial);
+}
+
+/* 手机端进入区域显示左上角面包屑时，右上画廊顺滑下移 36px 避让超长面包屑（仍处黑色星空区，绝不碰右下 Netlify 徽章） */
+.mobileCollapsedBelowBreadcrumb {
+  top: calc(100px + env(safe-area-inset-top));
 }
 
 .desktopTeaserCard {
@@ -172,15 +179,15 @@
 
 .mobileTeaserCard {
   pointer-events: auto;
-  width: 54px;
-  height: 44px;
-  padding: 2px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.34);
+  width: 98px;
+  height: 80px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.36);
   background: rgba(12, 16, 26, 0.84);
   overflow: hidden;
   cursor: pointer;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.58);
   transition:
     opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1),
     transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);

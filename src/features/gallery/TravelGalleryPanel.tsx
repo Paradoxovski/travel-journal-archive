@@ -31,6 +31,8 @@ export interface TravelGalleryPanelProps {
   collapsed: boolean;
   /** 是否处于桌面窄屏因左侧菜单打开而暂时退让 */
   tempHidden?: boolean;
+  /** 仅移动端：存在左上角区域面包屑时下移避让长面包屑 */
+  mobileBelowBreadcrumb?: boolean;
   /** 真实公开照片集合（严格不含地点文字） */
   photos: readonly PublicGalleryPhoto[];
   /** 面板容器 ref（同步至挂卡避让系统） */
@@ -150,6 +152,7 @@ export function TravelGalleryPanel({
   isMobile,
   collapsed,
   tempHidden = false,
+  mobileBelowBreadcrumb = false,
   photos,
   panelRef,
   scrollMemoryRef,
@@ -759,8 +762,8 @@ export function TravelGalleryPanel({
       <div
         ref={panelRef as RefObject<HTMLDivElement | null> | undefined}
         className={`${isMobile ? styles.mobileCollapsedGroup : styles.desktopCollapsedGroup} ${
-          isVisible ? styles.tabVisible : styles.tabHidden
-        }`}
+          isMobile && mobileBelowBreadcrumb ? styles.mobileCollapsedBelowBreadcrumb : ''
+        } ${isVisible ? styles.tabVisible : styles.tabHidden}`}
         aria-hidden={!isVisible}
         data-testid="travel-gallery-collapsed-group"
         data-account-avoid
