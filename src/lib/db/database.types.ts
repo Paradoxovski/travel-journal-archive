@@ -60,6 +60,8 @@ export type LocationRow = {
   slug: string;
   country: string;
   region: string | null;
+  province?: string | null;
+  city?: string | null;
   lng: number;
   lat: number;
   stamp_code: string | null;
@@ -155,6 +157,8 @@ export type LocationMapCardViewRow = {
   name: string;
   country: string;
   region: string | null;
+  province?: string | null;
+  city?: string | null;
   lng: number;
   lat: number;
   stamp_code: string | null;

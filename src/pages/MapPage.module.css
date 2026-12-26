@@ -503,3 +503,155 @@
     border-radius: 20px;
   }
 }
+
+/* 行政区域逐级探索面包屑 + 返回上一级悬浮条（Liquid Glass） */
+.regionNavBar {
+  position: absolute;
+  top: calc(72px + env(safe-area-inset-top));
+  left: 18px;
+  z-index: var(--z-hud);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(580px, calc(100vw - 36px));
+  padding: 5px 12px 5px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  box-shadow: var(--shadow-glass);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  color: var(--glass-text);
+  transition: transform 0.36s var(--ease-editorial), opacity 0.24s ease;
+}
+
+.regionNavShifted {
+  transform: translate3d(368px, 0, 0);
+}
+
+.regionBackBtn {
+  flex-shrink: 0;
+  padding: 5px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius-pill);
+  background: rgba(217, 78, 59, 0.22);
+  color: #fff6f4;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.regionBackBtn:hover {
+  background: rgba(217, 78, 59, 0.36);
+  border-color: rgba(217, 78, 59, 0.56);
+}
+
+.regionNavDivider {
+  width: 1px;
+  height: 14px;
+  background: rgba(255, 255, 255, 0.16);
+  flex-shrink: 0;
+}
+
+.regionCrumbs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.regionCrumbs::-webkit-scrollbar {
+  display: none;
+}
+
+.regionCrumbItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.regionCrumbSep {
+  color: rgba(255, 255, 255, 0.38);
+  font-size: 12px;
+  user-select: none;
+}
+
+.regionCrumbBtn {
+  padding: 3px 6px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--glass-text-muted);
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.16s ease, background-color 0.16s ease;
+}
+
+.regionCrumbBtn:hover {
+  color: var(--glass-text);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.regionCrumbActive {
+  color: #ffffff;
+  font-weight: 600;
+  cursor: default;
+}
+
+.regionCrumbActive:hover {
+  background: transparent;
+}
+
+.tileNoticeRetry {
+  padding: 3px 10px;
+  border: 1px solid rgba(217, 78, 59, 0.55);
+  border-radius: var(--radius-pill);
+  background: rgba(217, 78, 59, 0.28);
+  color: #fff5f3;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tileNoticeRetry:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+@media (max-width: 768px) {
+  .regionNavBar {
+    top: calc(60px + env(safe-area-inset-top));
+    left: 12px;
+    max-width: calc(100vw - 24px);
+    padding: 4px 10px 4px 5px;
+    gap: 6px;
+  }
+
+  .regionNavShifted {
+    transform: none;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .regionBackBtn {
+    padding: 4px 9px;
+    font-size: 11px;
+  }
+
+  .regionCrumbBtn {
+    font-size: 11px;
+    padding: 2px 5px;
+  }
+}

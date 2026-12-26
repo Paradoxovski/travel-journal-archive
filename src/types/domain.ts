@@ -10,6 +10,10 @@ export interface LocationMapCard {
   name: string;
   country: string;
   region: string | null;
+  /** 一级行政区（如中国省/自治区/直辖市/特别行政区、海外州/府/道等，可空） */
+  province?: string | null;
+  /** 二级行政区 / 城市（如中国地级市/自治州/地区、海外城市，可空） */
+  city?: string | null;
   /** WGS-84 经度 */
   lng: number;
   /** WGS-84 纬度 */

@@ -71,6 +71,41 @@ export interface ScreenObstacleRect {
   bottom: number;
 }
 
+/** 行政区域导航四态模式 */
+export type MapRegionNavMode =
+  | 'WORLD'
+  | 'CHINA_OVERVIEW'
+  | 'PROVINCE_DETAIL'
+  | 'REGION_DETAIL';
+
+/** 行政归属与地理坐标冲突诊断项（只读诊断，不覆盖数据库归属与原始坐标） */
+export interface MapGeoConflictSummary {
+  locationId: string;
+  locationName: string;
+  databaseCountryIso: string;
+  coordinateCountryIso: string;
+  lng: number;
+  lat: number;
+}
+
+/** 行政区域导航面包屑项（纯展示结构，绝不替代真实地点 ID） */
+export interface MapRegionBreadcrumbItem {
+  id: string;
+  level: 'world' | 'country' | 'province';
+  label: string;
+  locationCount: number;
+}
+
+/** 行政区域逐级探索导航状态快照 */
+export interface MapRegionNavigationState {
+  mode: MapRegionNavMode;
+  activeRegionId: string | null;
+  activeLevel: 'world' | 'country' | 'province';
+  breadcrumb: MapRegionBreadcrumbItem[];
+  canGoBack: boolean;
+  backLabel: string | null;
+}
+
 /** 地图基础交互状态快照（由 MapController 同步至展示层） */
 export interface MapInteractionState {
   projection: MapProjectionType;
@@ -104,6 +139,10 @@ export interface MapCanvasHandle {
     locationId: string,
     options?: { revealPulse?: boolean }
   ): boolean;
+  navigateToRegion(regionId: string | null): void;
+  returnToWorldPreservingCamera(): void;
+  stepBackRegion(): void;
+  getGeoConflicts(): readonly MapGeoConflictSummary[];
   flyToTrip(trip: TripWithStops | null): void;
   setObstacleRects(rects: readonly ScreenObstacleRect[]): void;
   projectScreenToLngLat(x: number, y: number): [number, number] | null;

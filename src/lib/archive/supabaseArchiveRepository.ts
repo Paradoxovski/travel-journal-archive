@@ -408,14 +408,33 @@ export class SupabaseArchiveRepository implements PublicArchiveRepository {
       client
         .from('location_map_cards')
         .select(
-          'id, slug, name, country, region, lng, lat, stamp_code, description, published_journal_count, has_special_journal, resolved_thumb_path, resolved_storage_path'
+          'id, slug, name, country, region, province, city, lng, lat, stamp_code, description, published_journal_count, has_special_journal, resolved_thumb_path, resolved_storage_path'
         ),
       client.from('public_journals').select('id, public_trip_id'),
       client.from('journal_locations').select('journal_id, location_id'),
     ]);
 
+    let resolvedCardsData: LocationMapCardViewRow[] | null =
+      (cardsResp.data as LocationMapCardViewRow[] | null) ?? null;
     if (cardsResp.error) {
-      throw formatSupabaseError('读取公开地图地点挂卡', cardsResp.error);
+      // 向后兼容：若远端数据库尚未执行 0011 迁移（42703 缺列），自动降级回旧列清单读取，不阻断公开地图
+      const errMsg = cardsResp.error.message ?? '';
+      const isMissingAdminCol =
+        cardsResp.error.code === '42703' ||
+        /\b(province|city)\b/i.test(errMsg);
+      if (isMissingAdminCol) {
+        const legacyResp = await client
+          .from('location_map_cards')
+          .select(
+            'id, slug, name, country, region, lng, lat, stamp_code, description, published_journal_count, has_special_journal, resolved_thumb_path, resolved_storage_path'
+          );
+        if (legacyResp.error) {
+          throw formatSupabaseError('读取公开地图地点挂卡', legacyResp.error);
+        }
+        resolvedCardsData = (legacyResp.data as LocationMapCardViewRow[] | null) ?? null;
+      } else {
+        throw formatSupabaseError('读取公开地图地点挂卡', cardsResp.error);
+      }
     }
     if (journalsResp.error) {
       throw formatSupabaseError('读取手记与旅程关系', journalsResp.error);
@@ -442,7 +461,7 @@ export class SupabaseArchiveRepository implements PublicArchiveRepository {
       locationTripIdsMap.set(link.location_id, set);
     }
 
-    const cards: LocationMapCard[] = ((cardsResp.data ?? []) as LocationMapCardViewRow[]).map(
+    const cards: LocationMapCard[] = ((resolvedCardsData ?? []) as LocationMapCardViewRow[]).map(
       (row) => {
         const tripIds = Array.from(locationTripIdsMap.get(row.id) ?? []);
         return {
@@ -451,6 +470,8 @@ export class SupabaseArchiveRepository implements PublicArchiveRepository {
           name: row.name,
           country: row.country,
           region: row.region,
+          province: row.province ?? null,
+          city: row.city ?? null,
           lng: Number(row.lng),
           lat: Number(row.lat),
           stampCode: row.stamp_code,

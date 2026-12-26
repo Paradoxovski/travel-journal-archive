@@ -34,6 +34,7 @@ import type {
   MapInteractionState,
   MapLifecycleStatus,
   MapPreloadProgress,
+  MapRegionNavigationState,
   MapTileErrorInfo,
   ScreenObstacleRect,
 } from '../types/map';
@@ -56,6 +57,7 @@ export function MapPage() {
   const galleryPanelRef = useRef<HTMLElement | null>(null);
   const rightDrawerRef = useRef<HTMLElement | null>(null);
   const clusterPickerRef = useRef<HTMLElement | null>(null);
+  const regionNavRef = useRef<HTMLElement | null>(null);
   const bottomDockRef = useRef<HTMLDivElement | null>(null);
   const galleryScrollMemoryRef = useRef<GalleryScrollMemory>({
     desktopTop: 0,
@@ -97,6 +99,16 @@ export function MapPage() {
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [tileNotice, setTileNotice] = useState<string | null>(null);
   const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
+  const [archiveReloadSeq, setArchiveReloadSeq] = useState(0);
+  const [archiveRetrying, setArchiveRetrying] = useState(false);
+  const [regionNav, setRegionNav] = useState<MapRegionNavigationState>({
+    mode: 'WORLD',
+    activeRegionId: null,
+    activeLevel: 'world',
+    breadcrumb: [],
+    canGoBack: false,
+    backLabel: null,
+  });
   const [menuOpen, setMenuOpen] = useState(false);
   // 需求约定：进入地球后旅图画廊默认保持收起状态（按钮旁持续轮播真实照片渐显渐隐提示）
   const [galleryCollapsed, setGalleryCollapsed] = useState(true);
@@ -161,9 +173,12 @@ export function MapPage() {
     }
   }, []);
 
-  // 并行加载公开档案馆旅程、地点与全局已发布手记索引
+  // 并行加载公开档案馆旅程、地点与全局已发布手记索引（支持失败后手动重试）
   useEffect(() => {
     let active = true;
+    if (archiveReloadSeq > 0) {
+      setArchiveRetrying(true);
+    }
 
     Promise.all([
       archiveRepository.listLocationMapCards(null),
@@ -210,6 +225,7 @@ export function MapPage() {
                 }));
         setGalleryPhotos(resolvedGallery);
         setArchiveNotice(null);
+        setArchiveRetrying(false);
         setDataLoaded(true);
         // 严格遵守优先级红线：非首屏画廊照片交由统一调度器 P5 在封面就绪后温和预解码，绝不抢占首屏卫星带宽
         mapRef.current?.scheduleLowPriorityImages(
@@ -224,19 +240,20 @@ export function MapPage() {
         if (!active) {
           return;
         }
-        const message =
-          error instanceof Error
-            ? error.message
-            : '加载公开档案馆数据失败，请稍后重试。';
+        const rawMessage = error instanceof Error ? error.message : '';
+        const message = rawMessage
+          ? `公开档案馆数据加载失败（${rawMessage}），请检查网络后重试。`
+          : '公开档案馆数据加载失败，请检查网络后重试。';
         console.error('加载公开档案馆数据失败:', error);
         setArchiveNotice(message);
+        setArchiveRetrying(false);
         setDataLoaded(true);
       });
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [archiveReloadSeq]);
 
   const visibleLocations = useMemo(() => {
     if (!selectedTripId) {
@@ -321,10 +338,11 @@ export function MapPage() {
     pushIfActive(leftDrawerRef.current, menuOpen && !isCoverVisible);
     pushIfActive(
       galleryPanelRef.current,
-      isGalleryOpen && !galleryCollapsed && !isGalleryTempHidden && !isMobile
+      isGalleryOpen && !isGalleryTempHidden && !isMobile
     );
     pushIfActive(rightDrawerRef.current, isDrawerVisible);
     pushIfActive(clusterPickerRef.current, Boolean(activeCluster && !isCoverVisible));
+    pushIfActive(regionNavRef.current, Boolean(regionNav.canGoBack && !isCoverVisible));
     pushIfActive(bottomDockRef.current, !isCoverVisible);
     mapRef.current?.setObstacleRects(rects);
   }, [
@@ -336,15 +354,38 @@ export function MapPage() {
     isMobile,
     isDrawerVisible,
     activeCluster,
+    regionNav.canGoBack,
   ]);
 
   useEffect(() => {
     syncObstacleRects();
     const timer = setTimeout(syncObstacleRects, 420);
     window.addEventListener('resize', syncObstacleRects, { passive: true });
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        syncObstacleRects();
+      });
+      const observedEls = [
+        leftDrawerRef.current,
+        galleryPanelRef.current,
+        rightDrawerRef.current,
+        clusterPickerRef.current,
+        regionNavRef.current,
+        bottomDockRef.current,
+      ];
+      for (const el of observedEls) {
+        if (el) {
+          ro.observe(el);
+        }
+      }
+    }
+
     return () => {
       clearTimeout(timer);
       window.removeEventListener('resize', syncObstacleRects);
+      ro?.disconnect();
     };
   }, [syncObstacleRects, drawerExpanded]);
 
@@ -454,6 +495,25 @@ export function MapPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeCluster]);
 
+  useEffect(() => {
+    if (
+      !regionNav.canGoBack ||
+      isCoverVisible ||
+      isDrawerVisible ||
+      activeCluster ||
+      menuOpen
+    ) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        mapRef.current?.stepBackRegion();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [regionNav.canGoBack, isCoverVisible, isDrawerVisible, activeCluster, menuOpen]);
+
   const handleReturnToCover = useCallback(() => {
     setMenuOpen(false);
     setActiveCluster(null);
@@ -461,6 +521,12 @@ export function MapPage() {
     mapRef.current?.returnToCoverView();
     setHasEnteredArchive(false);
   }, [closeDrawer, setHasEnteredArchive]);
+
+  /** 左上角面包屑「世界」与左下角「地球」统一入口：切回 WORLD 并在当前经纬度中心平滑拉远至 Z 2.55 */
+  const handleReturnToWorld = useCallback(() => {
+    setActiveCluster(null);
+    mapRef.current?.resetGlobeView();
+  }, []);
 
   const handleMapLocationSelect = useCallback(
     (location: LocationMapCard | null) => {
@@ -754,6 +820,7 @@ export function MapPage() {
         onPreloadProgress={handlePreloadProgress}
         onLocationSelect={handleMapLocationSelect}
         onClusterSelect={handleMapClusterSelect}
+        onRegionStateChange={setRegionNav}
         onCoverGlobeClick={handleCoverGlobeClick}
         onRequestReturnToCover={handleReturnToCover}
       />
@@ -810,9 +877,86 @@ export function MapPage() {
         </button>
       </div>
 
+      {/* 行政区域逐级探索面包屑 + 返回上一级导航条 */}
+      {regionNav.canGoBack && !isCoverVisible ? (
+        <nav
+          ref={regionNavRef}
+          className={`${styles.regionNavBar} ${hudVisibilityClass} ${
+            menuOpen ? styles.regionNavShifted : ''
+          }`}
+          aria-label="行政区域探索路径"
+        >
+          <button
+            type="button"
+            className={styles.regionBackBtn}
+            onClick={() => mapRef.current?.stepBackRegion()}
+            title={
+              regionNav.backLabel
+                ? `返回上一级（当前：${regionNav.backLabel}）`
+                : '返回上一级行政区域'
+            }
+            aria-label={
+              regionNav.mode === 'PROVINCE_DETAIL'
+                ? '返回中国总览'
+                : '返回世界视角'
+            }
+          >
+            {regionNav.mode === 'PROVINCE_DETAIL'
+              ? '← 返回中国'
+              : '← 返回世界'}
+          </button>
+          <span className={styles.regionNavDivider} aria-hidden="true" />
+          <ol className={styles.regionCrumbs}>
+            <li>
+              <button
+                type="button"
+                className={styles.regionCrumbBtn}
+                onClick={handleReturnToWorld}
+              >
+                世界
+              </button>
+            </li>
+            {regionNav.breadcrumb.map((crumb, idx) => {
+              const isLast = idx === regionNav.breadcrumb.length - 1;
+              return (
+                <li key={crumb.id} className={styles.regionCrumbItem}>
+                  <span className={styles.regionCrumbSep} aria-hidden="true">
+                    ›
+                  </span>
+                  <button
+                    type="button"
+                    className={`${styles.regionCrumbBtn} ${
+                      isLast ? styles.regionCrumbActive : ''
+                    }`}
+                    aria-current={isLast ? 'location' : undefined}
+                    onClick={() => {
+                      if (!isLast) {
+                        mapRef.current?.navigateToRegion(crumb.id);
+                      }
+                    }}
+                  >
+                    {crumb.label}
+                    {isLast ? ` (${crumb.locationCount} 处)` : ''}
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
+      ) : null}
+
       {archiveNotice ? (
         <div className={styles.tileNotice} role="alert">
           <span>{archiveNotice}</span>
+          <button
+            type="button"
+            className={styles.tileNoticeRetry}
+            disabled={archiveRetrying}
+            onClick={() => setArchiveReloadSeq((seq) => seq + 1)}
+            aria-label="重新加载公开档案馆数据"
+          >
+            {archiveRetrying ? '重试中…' : '重新加载'}
+          </button>
           <button
             type="button"
             className={styles.tileNoticeClose}
@@ -849,8 +993,14 @@ export function MapPage() {
           .join(' ')}
       >
         <div className={styles.statChip} aria-live="polite">
-          已收录 <strong>{allLocations.length}</strong> 处地点 ·{' '}
-          <strong>{allJournals.length}</strong> 篇手记
+          {archiveNotice && allLocations.length === 0 ? (
+            <span>公开档案暂未加载（请点击上方重试）</span>
+          ) : (
+            <>
+              已收录 <strong>{allLocations.length}</strong> 处地点 ·{' '}
+              <strong>{allJournals.length}</strong> 篇手记
+            </>
+          )}
         </div>
 
         <div className={styles.controls} aria-label="地图视角控制">
@@ -890,7 +1040,7 @@ export function MapPage() {
             className={`${styles.controlBtn} ${styles.controlBtnText}`}
             title="以当前位置拉远至全球视角 (Z2.55)"
             aria-label="回到默认全球视角"
-            onClick={() => mapRef.current?.resetGlobeView()}
+            onClick={handleReturnToWorld}
           >
             地球
           </button>
@@ -1001,7 +1151,13 @@ export function MapPage() {
                     </span>
                     <span className={styles.clusterPickerSubRow}>
                       <span className={styles.clusterPickerRegion}>
-                        {[loc.region, loc.country].filter(Boolean).join(' · ') || '旅途坐标'}
+                        {Array.from(
+                          new Set(
+                            [loc.province, loc.city, loc.region, loc.country]
+                              .map((s) => (s ?? '').trim())
+                              .filter(Boolean)
+                          )
+                        ).join(' · ') || '旅途坐标'}
                       </span>
                       <span className={styles.clusterPickerCount}>
                         {loc.publishedJournalCount} 篇手记

@@ -1,6 +1,6 @@
-/* 严格遵守 TD-03 四层 Marker DOM 契约（样式严格对齐 v3_2_2.html 纯白实体相纸挂卡）：
+/* 严格遵守 TD-03 四层 Marker DOM 契约，像素级保留正式版（origin/main）118px 纯白实体相纸挂卡视觉：
  * Marker Root 为裸 div，绝不为其添加修改 position 或 transform 的样式规则；
- * 所有位移、扇形展开、遮挡柔化、抬起、景深虚化均作用于 Inner Wrapper 及子元素。
+ * 地理锚点严格固定在真实经纬度投影坐标上，仅允许照片挂卡本体在局部屏幕空间内做有限竖直避让（--fan-x / --fan-y，无旋转）。
  */
 
 .maplibregl-marker {
@@ -8,23 +8,27 @@
   z-index: 3;
 }
 
-.maplibregl-marker:not(:has(.tja-is-occluded)):not(:has(.tja-is-farside)):hover,
-.maplibregl-marker:has(.tja-photo-marker:not(.tja-is-occluded):not(.tja-is-farside):hover),
-.maplibregl-marker:has(.tja-minimal-pin:not(.tja-is-occluded):not(.tja-is-farside):hover) {
+.maplibregl-marker:not(:has(.tja-is-occluded)):not(:has(.tja-is-farside)):not(:has(.tja-is-temp-hidden)):hover,
+.maplibregl-marker:has(.tja-photo-marker:not(.tja-is-occluded):not(.tja-is-farside):not(.tja-is-temp-hidden):hover),
+.maplibregl-marker:has(.tja-minimal-pin:not(.tja-is-occluded):not(.tja-is-farside):not(.tja-is-temp-hidden):hover) {
   z-index: 80 !important;
 }
 
-/* 拖动/缩放地图期间锁死纯 GPU 合成，暂停所有卡片过渡，彻底消除掉帧与拖影 */
+/* 拖动与缩放期间锁死纯 GPU 合成，暂停所有卡片过渡，确保严格紧随地理锚点零滞后 */
 .tja-is-dragging .tja-polaroid-frame,
-.tja-is-dragging .tja-polaroid-stem,
+.tja-is-dragging .tja-polaroid-connector,
 .tja-is-dragging .tja-polaroid-anchor,
-.tja-is-dragging .tja-pin-dot {
+.tja-is-dragging .tja-pin-dot,
+.tja-is-zooming .tja-polaroid-frame,
+.tja-is-zooming .tja-polaroid-connector,
+.tja-is-zooming .tja-polaroid-anchor,
+.tja-is-zooming .tja-pin-dot {
   transition: none !important;
 }
 
-
 .tja-photo-marker {
   position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -37,7 +41,7 @@
   -webkit-backface-visibility: hidden;
 }
 
-/* 对齐 v3_2_2.html：纯白实体相纸画廊卡片（width 118px, 6:5 照片, 左城市右篇数同行） */
+/* 正式版纯白实体相纸画廊卡片（width 118px, 6:5 照片, 左城市/区域名右篇数/处数同行） */
 .tja-polaroid-frame {
   position: relative;
   z-index: 2;
@@ -51,48 +55,61 @@
     0 12px 28px rgba(0, 0, 0, 0.48),
     0 0 0 1px rgba(255, 255, 255, 0.82);
   transform-origin: bottom center;
-  transform:
-    translate3d(var(--tja-offset-x, 0px), var(--tja-offset-y, 0px), 0)
+  transform: translate3d(var(--fan-x, 0px), var(--fan-y, 0px), 0)
     scale(var(--tja-depth-scale, 1));
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   transition:
-    transform 0.22s ease,
+    transform 0.22s cubic-bezier(0.22, 0.61, 0.36, 1),
     box-shadow 0.22s ease,
     opacity 0.22s ease,
     filter 0.22s ease;
 }
 
+/* 低干扰细连接线：仅当卡片因密集避让离开锚点时渐显，明确对应真实地理锚点 */
+.tja-polaroid-connector {
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  width: 1.5px;
+  height: var(--connector-len, 0px);
+  transform-origin: 50% 100%;
+  transform: translateX(-50%) rotate(var(--connector-angle, 0deg));
+  background: linear-gradient(
+    to top,
+    rgba(217, 78, 59, 0.72),
+    rgba(255, 255, 255, 0.52)
+  );
+  border-radius: 1px;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: opacity 0.2s ease, height 0.22s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.tja-photo-marker.tja-has-offset .tja-polaroid-connector {
+  opacity: 0.78;
+}
+
 .tja-photo-marker:hover .tja-polaroid-frame,
 .tja-photo-marker:focus-visible .tja-polaroid-frame {
-  transform:
-    translate3d(
-      var(--tja-offset-x, 0px),
-      calc(var(--tja-offset-y, 0px) - 4px),
-      0
-    )
+  transform: translate3d(var(--fan-x, 0px), calc(var(--fan-y, 0px) - 5px), 0)
     scale(var(--tja-depth-scale, 1))
-    scale(1.04);
+    scale(1.06);
   box-shadow:
     0 18px 36px rgba(0, 0, 0, 0.62),
     0 0 0 2px var(--vermilion, #d94e3b);
 }
 
 .tja-photo-marker.tja-is-selected .tja-polaroid-frame {
-  transform:
-    translate3d(
-      var(--tja-offset-x, 0px),
-      calc(var(--tja-offset-y, 0px) - 5px),
-      0
-    )
+  transform: translate3d(var(--fan-x, 0px), calc(var(--fan-y, 0px) - 6px), 0)
     scale(var(--tja-depth-scale, 1))
-    scale(1.06);
+    scale(1.08);
   box-shadow:
     0 18px 38px rgba(217, 78, 59, 0.44),
     0 0 0 2px var(--vermilion, #d94e3b);
 }
 
-/* 画廊照片点击揭晓地点时的克制涟漪光环（遵守 prefers-reduced-motion） */
 @keyframes tjaRevealRipple {
   0% {
     box-shadow:
@@ -128,6 +145,7 @@
   }
 }
 
+/* 1) 地球背面：严格不可见、不可点击、不可聚焦、不穿透地球 */
 .tja-photo-marker.tja-is-farside,
 .tja-minimal-pin.tja-is-farside {
   visibility: hidden !important;
@@ -135,45 +153,43 @@
   pointer-events: none !important;
 }
 
-/* 被菜单、画廊或地点抽屉重度覆盖的挂卡：整体均衡降亮保留完整照片卡结构，不抢占面板点击，面板关闭后自动恢复 */
+/* 2) 地球轮廓边缘外溢暂隐：仅用于地平线边缘，绝不因碰撞隐藏；保留锚点与成员关系 */
+.tja-photo-marker.tja-is-temp-hidden .tja-polaroid-frame,
+.tja-photo-marker.tja-is-temp-hidden .tja-polaroid-connector {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.tja-photo-marker.tja-is-temp-hidden {
+  pointer-events: none !important;
+}
+
+/* 3) UI 面板遮挡：柔化作用于子元素，与父级球面正反面内联透明度正交相乘，不抢占面板点击 */
 .tja-photo-marker.tja-is-occluded,
 .tja-minimal-pin.tja-is-occluded {
   pointer-events: none !important;
 }
 
-.tja-photo-marker.tja-is-occluded {
-  opacity: 0.28;
-  filter: saturate(0.78);
+.tja-photo-marker.tja-is-occluded .tja-polaroid-frame {
+  opacity: 0.22;
+  filter: saturate(0.72);
 }
 
-/* 卡片局部避让时的细连接线：锚点固定在真实经纬度，仅在发生明显偏移时显现 */
-.tja-polaroid-stem {
-  position: absolute;
-  left: 50%;
-  bottom: 6px;
-  z-index: 1;
-  width: 1.5px;
-  height: var(--tja-stem-len, 0px);
-  margin-left: -0.75px;
-  border-radius: 999px;
-  background: linear-gradient(
-    to top,
-    rgba(217, 78, 59, 0.85) 0%,
-    rgba(255, 255, 255, 0.72) 100%
-  );
-  box-shadow: 0 0 4px rgba(0, 0, 0, 0.45);
-  transform-origin: 50% 100%;
-  transform: rotate(var(--tja-stem-angle, 0deg));
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.2s ease, height 0.22s ease, transform 0.22s ease;
+.tja-photo-marker.tja-is-occluded .tja-polaroid-connector {
+  opacity: 0.22;
 }
 
-.tja-photo-marker.tja-has-offset .tja-polaroid-stem {
-  opacity: 0.88;
+.tja-photo-marker.tja-is-occluded .tja-polaroid-anchor {
+  opacity: 0.45;
 }
 
-/* 聚合或多篇手记叠层 + 近景自动扇形展开 */
+.tja-minimal-pin.tja-is-occluded .tja-pin-dot,
+.tja-minimal-pin.tja-is-occluded .tja-pin-label {
+  opacity: 0.22;
+}
+
+/* 正式版合并挂卡 / 多手记叠层 + 近景自动扇形展开 */
 .tja-polaroid-stack::before,
 .tja-polaroid-stack::after {
   content: '';
@@ -203,6 +219,7 @@
   transform: rotate(9deg) translate(8px, 3px);
 }
 
+/* 固定 6:5 占位底色：卡片框架齐出时绝不因图片异步加载导致尺寸变化或全局重排 */
 .tja-polaroid-photo-wrap {
   position: relative;
   width: 100%;
@@ -218,6 +235,18 @@
   height: 100%;
   object-fit: cover;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.28s ease;
+}
+
+.tja-polaroid-img.tja-img-loaded {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tja-polaroid-img {
+    transition: none;
+  }
 }
 
 .tja-polaroid-top-badge {
@@ -272,7 +301,7 @@
   flex-shrink: 0;
 }
 
-/* 对齐 v3_2_2.html：无杆悬停式朱红双环锚点（特殊/聚合）与 45° 朱红菱形锚点（常规地点） */
+/* 正式版无杆悬停式朱红双环锚点（特殊/合并卡）与 45° 朱红菱形锚点（常规地点） */
 .tja-polaroid-anchor {
   position: relative;
   z-index: 3;
@@ -310,7 +339,6 @@
   transform: rotate(45deg) scale(1.22);
 }
 
-
 /* 极简点模式 */
 .tja-minimal-pin {
   position: relative;
@@ -322,10 +350,6 @@
   user-select: none;
   outline: none;
   transition: opacity 0.2s ease;
-}
-
-.tja-minimal-pin.tja-is-occluded {
-  opacity: 0.22;
 }
 
 .tja-pin-dot {
@@ -375,7 +399,7 @@
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
 }
 
-/* 手机端收小相纸卡，给地图视野和相邻挂卡让出空间；尺寸与 markerCollision 的紧凑档保持一致。 */
+/* 移动端 92px 紧凑相纸卡（与 markerCollision COMPACT_CARD_METRICS 严格同步） */
 @media (max-width: 768px) {
   .tja-polaroid-frame {
     width: 92px;

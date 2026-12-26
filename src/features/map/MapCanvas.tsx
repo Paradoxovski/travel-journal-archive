@@ -6,6 +6,7 @@ import type {
   MapInteractionState,
   MapLifecycleStatus,
   MapPreloadProgress,
+  MapRegionNavigationState,
   MapTileErrorInfo,
 } from '../../types/map';
 import type { MapBrowsingSnapshot } from '../../types/snapshot';
@@ -30,6 +31,7 @@ interface MapCanvasProps {
   onPreloadProgress?: (info: MapPreloadProgress) => void;
   onLocationSelect?: (location: LocationMapCard | null) => void;
   onClusterSelect?: (cluster: ClusterMarkerItem) => void;
+  onRegionStateChange?: (state: MapRegionNavigationState) => void;
   onCoverGlobeClick?: (lnglat: [number, number]) => void;
   onRequestReturnToCover?: () => void;
 }
@@ -58,6 +60,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
       onPreloadProgress,
       onLocationSelect,
       onClusterSelect,
+      onRegionStateChange,
       onCoverGlobeClick,
       onRequestReturnToCover,
     },
@@ -71,6 +74,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
     const preloadCallbackRef = useRef(onPreloadProgress);
     const locationSelectCallbackRef = useRef(onLocationSelect);
     const clusterSelectCallbackRef = useRef(onClusterSelect);
+    const regionStateCallbackRef = useRef(onRegionStateChange);
     const coverClickCallbackRef = useRef(onCoverGlobeClick);
     const returnCoverCallbackRef = useRef(onRequestReturnToCover);
     const initialSnapshotRef = useRef<MapBrowsingSnapshot | null>(initialSnapshot);
@@ -93,6 +97,7 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
     preloadCallbackRef.current = onPreloadProgress;
     locationSelectCallbackRef.current = onLocationSelect;
     clusterSelectCallbackRef.current = onClusterSelect;
+    regionStateCallbackRef.current = onRegionStateChange;
     coverClickCallbackRef.current = onCoverGlobeClick;
     returnCoverCallbackRef.current = onRequestReturnToCover;
     latestDataRef.current = { locations, trips, selectedTripId };
@@ -147,6 +152,18 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
         },
         focusLocationById(locationId, options) {
           return controllerRef.current?.focusLocationById(locationId, options) ?? false;
+        },
+        navigateToRegion(regionId) {
+          controllerRef.current?.navigateToRegion(regionId);
+        },
+        returnToWorldPreservingCamera() {
+          controllerRef.current?.returnToWorldPreservingCamera();
+        },
+        stepBackRegion() {
+          controllerRef.current?.stepBackRegion();
+        },
+        getGeoConflicts() {
+          return controllerRef.current?.getGeoConflicts() ?? [];
         },
         flyToTrip(trip) {
           controllerRef.current?.flyToTrip(trip);
@@ -210,6 +227,9 @@ export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(
           },
           onClusterSelect: (cluster) => {
             clusterSelectCallbackRef.current?.(cluster);
+          },
+          onRegionStateChange: (state) => {
+            regionStateCallbackRef.current?.(state);
           },
           onCameraTelemetry: (telemetry) => {
             cameraTelemetryRef.current = telemetry;

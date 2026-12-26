@@ -250,6 +250,8 @@ export interface LocationUpsertInput {
   slug: string;
   country: string;
   region: string | null;
+  province?: string | null;
+  city?: string | null;
   lng: number;
   lat: number;
   stamp_code: string | null;
@@ -257,24 +259,58 @@ export interface LocationUpsertInput {
   cover_media_id: string | null;
 }
 
+function isMissingProvinceCityColumnError(
+  error: { code?: string; message?: string } | null
+): boolean {
+  if (!error) return false;
+  return (
+    error.code === '42703' ||
+    error.code === 'PGRST204' ||
+    /\b(province|city)\b/i.test(error.message ?? '')
+  );
+}
+
 export async function createLocation(input: LocationUpsertInput): Promise<LocationRow> {
   const client = getSupabaseClient();
+  const baseRow: LocationUpsertInput = {
+    name: input.name.trim(),
+    slug: input.slug.trim(),
+    country: input.country.trim(),
+    region: input.region?.trim() || null,
+    lng: input.lng,
+    lat: input.lat,
+    stamp_code: input.stamp_code?.trim() || null,
+    description: input.description?.trim() || null,
+    cover_media_id: input.cover_media_id || null,
+  };
+  const insertRow: LocationUpsertInput = { ...baseRow };
+  if (input.province !== undefined) {
+    insertRow.province = input.province?.trim() || null;
+  }
+  if (input.city !== undefined) {
+    insertRow.city = input.city?.trim() || null;
+  }
   const { data, error } = await client
     .from('locations')
-    .insert({
-      name: input.name.trim(),
-      slug: input.slug.trim(),
-      country: input.country.trim(),
-      region: input.region?.trim() || null,
-      lng: input.lng,
-      lat: input.lat,
-      stamp_code: input.stamp_code?.trim() || null,
-      description: input.description?.trim() || null,
-      cover_media_id: input.cover_media_id || null,
-    })
+    .insert(insertRow)
     .select('*')
     .single();
-  if (error) throw error;
+  if (error) {
+    // 向后兼容：若云端数据库尚未应用 0011 迁移，去掉 province/city 自动降级保存，不阻断后台新建地点
+    if (
+      (insertRow.province !== undefined || insertRow.city !== undefined) &&
+      isMissingProvinceCityColumnError(error)
+    ) {
+      const retry = await client
+        .from('locations')
+        .insert(baseRow)
+        .select('*')
+        .single();
+      if (retry.error) throw retry.error;
+      return retry.data;
+    }
+    throw error;
+  }
   return data;
 }
 
@@ -283,16 +319,40 @@ export async function updateLocation(
   input: Partial<LocationUpsertInput>
 ): Promise<LocationRow> {
   const client = getSupabaseClient();
+  const patch: Partial<LocationUpsertInput> & { updated_at: string } = {
+    ...input,
+    updated_at: new Date().toISOString(),
+  };
+  if (patch.province !== undefined) {
+    patch.province = patch.province?.trim() || null;
+  }
+  if (patch.city !== undefined) {
+    patch.city = patch.city?.trim() || null;
+  }
   const { data, error } = await client
     .from('locations')
-    .update({
-      ...input,
-      updated_at: new Date().toISOString(),
-    })
+    .update(patch)
     .eq('id', id)
     .select('*')
     .single();
-  if (error) throw error;
+  if (error) {
+    // 向后兼容：若云端数据库尚未应用 0011 迁移，去掉 province/city 自动降级保存，不阻断后台编辑地点
+    if (
+      (patch.province !== undefined || patch.city !== undefined) &&
+      isMissingProvinceCityColumnError(error)
+    ) {
+      const { province: _p, city: _c, ...legacyPatch } = patch;
+      const retry = await client
+        .from('locations')
+        .update(legacyPatch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (retry.error) throw retry.error;
+      return retry.data;
+    }
+    throw error;
+  }
   return data;
 }
 

@@ -29,6 +29,8 @@ export function AdminLocationsPage() {
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [country, setCountry] = useState('');
+  const [province, setProvince] = useState('');
+  const [city, setCity] = useState('');
   const [region, setRegion] = useState('');
   const [lng, setLng] = useState('');
   const [lat, setLat] = useState('');
@@ -78,6 +80,8 @@ export function AdminLocationsPage() {
       if (guessed) setSlug(guessed);
     }
     if (candidate.country) setCountry(candidate.country);
+    setProvince(candidate.province ?? '');
+    setCity(candidate.city ?? '');
     if (candidate.region) setRegion(candidate.region);
     setLng(String(candidate.lng));
     setLat(String(candidate.lat));
@@ -115,6 +119,8 @@ export function AdminLocationsPage() {
     setName('');
     setSlug('');
     setCountry('');
+    setProvince('');
+    setCity('');
     setRegion('');
     setLng('');
     setLat('');
@@ -128,6 +134,8 @@ export function AdminLocationsPage() {
     setName(loc.name);
     setSlug(loc.slug);
     setCountry(loc.country);
+    setProvince(loc.province ?? '');
+    setCity(loc.city ?? '');
     setRegion(loc.region ?? '');
     setLng(String(loc.lng));
     setLat(String(loc.lat));
@@ -170,6 +178,8 @@ export function AdminLocationsPage() {
         name: name.trim(),
         slug: cleanSlug,
         country: country.trim(),
+        province: province.trim() || null,
+        city: city.trim() || null,
         region: region.trim() || null,
         lng: parsedLng,
         lat: parsedLat,
@@ -343,19 +353,46 @@ export function AdminLocationsPage() {
                   value={country}
                   onChange={(e) => setCountry(e.target.value)}
                   required
-                  placeholder="日本"
+                  placeholder="例如：中国、日本"
+                />
+              </div>
+              <div className={styles.field}>
+                <label className={styles.label} htmlFor="loc-province">
+                  省 / 一级行政区（可选）
+                </label>
+                <input
+                  id="loc-province"
+                  className={styles.input}
+                  value={province}
+                  onChange={(e) => setProvince(e.target.value)}
+                  placeholder="例如：江苏省、新疆维吾尔自治区、京都府"
+                />
+              </div>
+            </div>
+
+            <div className={styles.formRow2}>
+              <div className={styles.field}>
+                <label className={styles.label} htmlFor="loc-city">
+                  城市 / 二级行政区（可选）
+                </label>
+                <input
+                  id="loc-city"
+                  className={styles.input}
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  placeholder="例如：南京市、伊犁哈萨克自治州、京都市"
                 />
               </div>
               <div className={styles.field}>
                 <label className={styles.label} htmlFor="loc-region">
-                  地区 / 区域（可选）
+                  地区 / 区域备注（兼容旧字段，可选）
                 </label>
                 <input
                   id="loc-region"
                   className={styles.input}
                   value={region}
                   onChange={(e) => setRegion(e.target.value)}
-                  placeholder="例如：四川省、京都府、关西"
+                  placeholder="例如：关西、安达卢西亚"
                 />
               </div>
             </div>

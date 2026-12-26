@@ -62,6 +62,8 @@ interface RawMockLocation {
   name: string;
   country: string;
   region: string | null;
+  province?: string | null;
+  city?: string | null;
   lng: number;
   lat: number;
   stampCode: string | null;
@@ -701,6 +703,8 @@ export class MockArchiveRepository implements PublicArchiveRepository {
         name: loc.name,
         country: loc.country,
         region: loc.region,
+        province: loc.province ?? null,
+        city: loc.city ?? null,
         lng: loc.lng,
         lat: loc.lat,
         stampCode: loc.stampCode,

@@ -10,8 +10,12 @@ export interface GeocodingCandidate {
   name: string;
   displayLabel: string;
   country: string;
-  /** 行政区划 / 地区 / 区域（如 四川省、京都府、关西） */
+  /** 兼容保留字段：既有大区/地区展示文本 */
   region: string | null;
+  /** 一级行政区（省 / 自治区 / 直辖市 / 特别行政区 / 州 / 府 / 道等，仅来自结构化返回） */
+  province: string | null;
+  /** 二级行政区 / 城市（地级市 / 自治州 / 地区 / 城市，仅来自结构化返回） */
+  city: string | null;
   lng: number;
   lat: number;
   provider: 'arcgis' | 'photon' | 'nominatim';
@@ -54,6 +58,9 @@ interface NominatimItem {
     country?: string;
     state?: string;
     city?: string;
+    town?: string;
+    municipality?: string;
+    county?: string;
     province?: string;
     region?: string;
   };
@@ -142,11 +149,23 @@ export function parseArcGisCandidates(
     const name = attr?.ShortLabel?.trim() || item.address?.trim() || fallbackQuery;
     const country = normalizeArcGisCountry(attr?.Country, attr?.CntryName);
 
-    // 优先选取汉字省/府/区划名（如 四川省、京都），避开纯平假名（きょうと）
-    const regionCandidates = [attr?.Region, attr?.Subregion, attr?.City]
-      .map((s) => s?.trim() ?? '')
-      .filter((s) => s.length > 0 && s !== name && !isMostlyKana(s));
-    const region = regionCandidates[0] ?? null;
+    // 分别保留一级行政区（Region）与二级行政区/城市（Subregion / City），不再压扁为单一字段
+    const cleanField = (val?: string): string | null => {
+      const trimmed = val?.trim() ?? '';
+      if (!trimmed || isMostlyKana(trimmed)) return null;
+      return trimmed;
+    };
+    const province = cleanField(attr?.Region);
+    const rawSubregion = cleanField(attr?.Subregion);
+    const rawCity = cleanField(attr?.City);
+    const city =
+      (rawCity && rawCity !== province ? rawCity : null) ??
+      (rawSubregion && rawSubregion !== province ? rawSubregion : null);
+
+    // 兼容既有 region 展示字段
+    const region =
+      (province && province !== name ? province : null) ??
+      (city && city !== name ? city : null);
 
     const lng = Number(x.toFixed(5));
     const lat = Number(y.toFixed(5));
@@ -158,7 +177,8 @@ export function parseArcGisCandidates(
 
     const displayLabel = [
       attr?.Match_addr?.trim() || name,
-      region && !(attr?.Match_addr ?? '').includes(region) ? region : null,
+      city && !(attr?.Match_addr ?? '').includes(city) ? city : null,
+      province && !(attr?.Match_addr ?? '').includes(province) ? province : null,
       country && !(attr?.Match_addr ?? '').includes(country) ? country : null,
     ]
       .filter(Boolean)
@@ -170,6 +190,8 @@ export function parseArcGisCandidates(
       displayLabel: displayLabel || name,
       country,
       region,
+      province,
+      city,
       lng,
       lat,
       provider: 'arcgis',
@@ -247,8 +269,16 @@ async function searchPhoton(
     }
     const name = props?.name?.trim() || props?.city?.trim() || query;
     const country = props?.country?.trim() || '';
-    const region = props?.state?.trim() || props?.city?.trim() || props?.county?.trim() || null;
-    const displayLabel = [name, region && region !== name ? region : null, country]
+    const province = props?.state?.trim() || null;
+    const rawCity = props?.city?.trim() || props?.county?.trim() || null;
+    const city = rawCity && rawCity !== province ? rawCity : null;
+    const region = (province && province !== name ? province : null) ?? (city && city !== name ? city : null);
+    const displayLabel = [
+      name,
+      city && city !== name ? city : null,
+      province && province !== name ? province : null,
+      country,
+    ]
       .filter(Boolean)
       .join(' · ');
 
@@ -257,7 +287,9 @@ async function searchPhoton(
       name,
       displayLabel: displayLabel || name,
       country,
-      region: region && region !== name ? region : null,
+      region,
+      province,
+      city,
       lng: Number(coords[0].toFixed(5)),
       lat: Number(coords[1].toFixed(5)),
       provider: 'photon',
@@ -291,19 +323,30 @@ async function searchNominatim(
       row.display_name?.split(',')[0]?.trim() ||
       query;
     const country = row.address?.country?.trim() || '';
-    const region =
+    const province =
       row.address?.state?.trim() ||
       row.address?.province?.trim() ||
-      row.address?.city?.trim() ||
       row.address?.region?.trim() ||
       null;
+    const rawCity =
+      row.address?.city?.trim() ||
+      row.address?.town?.trim() ||
+      row.address?.municipality?.trim() ||
+      row.address?.county?.trim() ||
+      null;
+    const city = rawCity && rawCity !== province ? rawCity : null;
+    const region = (province && province !== name ? province : null) ?? (city && city !== name ? city : null);
 
     results.push({
       id: `nom-${row.place_id ?? i}`,
       name,
-      displayLabel: row.display_name?.trim() || [name, region, country].filter(Boolean).join(' · '),
+      displayLabel:
+        row.display_name?.trim() ||
+        [name, city, province, country].filter(Boolean).join(' · '),
       country,
-      region: region && region !== name ? region : null,
+      region,
+      province,
+      city,
       lng: Number(lng.toFixed(5)),
       lat: Number(lat.toFixed(5)),
       provider: 'nominatim',

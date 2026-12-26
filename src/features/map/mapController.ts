@@ -15,6 +15,7 @@ import type {
   MapLifecycleStatus,
   MapPreloadProgress,
   MapProjectionType,
+  MapRegionNavigationState,
   MapTileErrorInfo,
   ScreenObstacleRect,
 } from '../../types/map';
@@ -50,6 +51,13 @@ import {
   prewarmMapLibreWorkerForMapEntry,
 } from './globalMapPrewarm';
 import {
+  getCachedChinaBoundaries,
+  getCachedWorldBoundaries,
+  loadChinaProvinceBoundaries,
+  loadWorldCountryBoundaries,
+  type CompactBoundaryDataset,
+} from './geoBoundaries';
+import {
   computeHemisphereDepthScale,
   HemisphereDepthController,
 } from './hemisphereDepth';
@@ -69,6 +77,31 @@ import {
   type ProjectedMarkerCandidate,
 } from './markerCollision';
 import { MarkerManager } from './markerManager';
+import {
+  buildAdministrativeHierarchy,
+  CHINA_GROUP_ID,
+  computeRegionCameraTarget,
+  type AdministrativeHierarchyIndex,
+  type GeoAttributionConflict,
+  type RegionGroupNode,
+} from './regionHierarchy';
+import {
+  AUTO_ZOOM_STABLE_DELAY_MS,
+  buildNavStateForGroup,
+  buildScopedRenderItemsForNavState,
+  buildUiRegionNavigationState,
+  computeAutoZoomThresholds,
+  createWorldNavState,
+  evaluateAutoEnterTarget,
+  evaluateAutoExitSteps,
+  getParentNavState,
+  isSameNavState,
+  reconcileNavStateWithIndex,
+  resolveTargetNavStateForLocation,
+  type CameraStackEntry,
+  type RegionCameraSnapshot,
+  type RegionNavState,
+} from './regionNavigation';
 import { syncRouteLayer } from './routeLayer';
 import {
   computeCoverCameraPose,
@@ -111,8 +144,8 @@ const MAX_PIXEL_RATIO_MOBILE = 1.5;
 const AUTO_ROTATE_MAX_ZOOM = 4.5;
 const AUTO_ROTATE_RESUME_DELAY_MS = 1100;
 const AUTO_ROTATE_RESUME_RETRY_MS = 180;
-/** 自转期间刷新局部避让与面板遮挡状态的节流间隔（复用既有自转 rAF） */
-const AUTO_ROTATE_LAYOUT_REFRESH_MS = 280;
+/** WORLD 态自转期间刷新面板遮挡（panelOcclusion）的节流间隔（零位移、零跳动） */
+const AUTO_ROTATE_OCCLUSION_REFRESH_MS = 250;
 const CAMERA_ZOOM_EPSILON = 1e-4;
 const CAMERA_ANGLE_EPSILON = 1e-3;
 /** 封面就绪协调器硬超时（与 IntroPreloader HARD_TIMEOUT_MS = 5800 保持一致） */
@@ -126,6 +159,7 @@ export interface MapControllerCallbacks {
   onInteractionStateChange?: (state: MapInteractionState) => void;
   onLocationSelect?: (location: LocationMapCard | null) => void;
   onClusterSelect?: (cluster: ClusterMarkerItem) => void;
+  onRegionStateChange?: (state: MapRegionNavigationState) => void;
   onCameraTelemetry?: (telemetry: MapCameraTelemetry) => void;
   onPreloadProgress?: (progress: MapPreloadProgress) => void;
   onCoverGlobeClick?: (lnglat: [number, number]) => void;
@@ -246,10 +280,27 @@ export class MapController {
   private currentLocations: LocationMapCard[] = [];
   private currentTrips: TripWithStops[] = [];
   private currentSelectedTripId: string | null = null;
+  private hierarchyIndex: AdministrativeHierarchyIndex =
+    buildAdministrativeHierarchy(
+      [],
+      getCachedWorldBoundaries(),
+      getCachedChinaBoundaries()
+    );
+  private regionNavState: RegionNavState = createWorldNavState();
+  private readonly regionCameraStack: CameraStackEntry[] = [];
+  private worldBoundaries: CompactBoundaryDataset | null = getCachedWorldBoundaries();
+  private chinaBoundaries: CompactBoundaryDataset | null = getCachedChinaBoundaries();
+  private boundariesLoadingStarted = false;
+  private autoZoomTimerId: ReturnType<typeof setTimeout> | null = null;
+  private isProgrammaticRegionTransition = false;
+  private lastCameraZoomForAutoNav: number | null = null;
+  private suppressAutoNavUntilMs = 0;
   private pendingSnapshot: MapBrowsingSnapshot | null = null;
   private obstacleRects: ScreenObstacleRect[] = [];
   private readonly previousOffsets = new Map<string, { x: number; y: number }>();
-  private lastAutoRotateLayoutAt = 0;
+  private readonly previousHiddenIds = new Set<string>();
+  private isUserMovingCamera = false;
+  private lastAutoRotateOcclusionAt = 0;
   private minZoomOutWheelHits = 0;
   private lastMinZoomWheelAt = 0;
   private pointerDownPos: { x: number; y: number } | null = null;
@@ -301,14 +352,24 @@ export class MapController {
       onPrewarmCancel: () => this.cancelPrewarm(),
     });
 
-    this.hemisphereDepth = new HemisphereDepthController(() => ({
-      items: this.markerManager.getTrackedItems(),
-      center: this.map
-        ? [this.map.getCenter().lng, this.map.getCenter().lat]
-        : null,
-      isGlobe: this.projection === 'globe',
-      selectedLocationId: this.selectedLocationId,
-    }));
+    this.hemisphereDepth = new HemisphereDepthController(
+      () => ({
+        items: this.markerManager.getTrackedItems(),
+        center: this.map
+          ? [this.map.getCenter().lng, this.map.getCenter().lat]
+          : null,
+        isGlobe: this.projection === 'globe',
+        selectedLocationId: this.selectedLocationId,
+        // 仅在未进入内部浏览的全球 3D 地球态启用：刚被地球弧面遮挡一点即平滑变为半透明（不直接消失）
+        earlyHorizonTranslucent:
+          this.projection === 'globe' &&
+          !this.isCoverMode &&
+          this.regionNavState.mode === 'WORLD',
+      }),
+      {
+        onFarsideFlip: () => this.scheduleCollisionLayout(),
+      }
+    );
 
     if (!parallelRequestsConfigured) {
       setMaxParallelImageRequests(computeMaxParallelImageRequests());
@@ -500,7 +561,81 @@ export class MapController {
       },
       clouds: cloudStats,
       globalPrewarm: getGlobalMapPrewarmStats(),
+      regionNav: {
+        mode: this.regionNavState.mode,
+        stackDepth: this.regionCameraStack.length,
+        worldBoundariesLoaded: Boolean(this.worldBoundaries),
+        chinaBoundariesLoaded: Boolean(this.chinaBoundaries),
+        chinaProvinceGroupCount: this.hierarchyIndex.chinaProvinceGroupIds.length,
+        chinaDirectLocationCount: this.hierarchyIndex.chinaDirectLocationIds.length,
+        geoConflictCount: this.hierarchyIndex.geoConflicts.length,
+        geoConflicts: this.hierarchyIndex.geoConflicts,
+      },
     };
+  }
+
+  /** 只读获取数据库归属与坐标多边形的冲突诊断列表 */
+  getGeoConflicts(): readonly GeoAttributionConflict[] {
+    return this.hierarchyIndex.geoConflicts;
+  }
+
+  /** 懒加载离线国家与省级边界（首屏非阻塞，完成后自动重算层级索引与冲突诊断） */
+  private scheduleBoundaryPreload(): void {
+    if (this.destroyed || this.boundariesLoadingStarted) {
+      return;
+    }
+    if (this.worldBoundaries && this.chinaBoundaries) {
+      return;
+    }
+    this.boundariesLoadingStarted = true;
+    void Promise.all([
+      loadWorldCountryBoundaries(),
+      loadChinaProvinceBoundaries(),
+    ]).then(([world, china]) => {
+      if (this.destroyed) return;
+      let changed = false;
+      if (world && !this.worldBoundaries) {
+        this.worldBoundaries = world;
+        changed = true;
+      }
+      if (china && !this.chinaBoundaries) {
+        this.chinaBoundaries = china;
+        changed = true;
+      }
+      if (changed) {
+        this.rebuildHierarchyAndReconcile();
+        this.syncMarkersToMap(false);
+        this.emitRegionState();
+        this.publishRuntimeDiag();
+      }
+    });
+  }
+
+  private rebuildHierarchyAndReconcile(): void {
+    this.hierarchyIndex = buildAdministrativeHierarchy(
+      this.currentLocations,
+      this.worldBoundaries,
+      this.chinaBoundaries
+    );
+    const reconciled = reconcileNavStateWithIndex(
+      this.regionNavState,
+      this.hierarchyIndex
+    );
+    if (!isSameNavState(reconciled, this.regionNavState)) {
+      this.regionNavState = reconciled;
+      this.regionCameraStack.length = 0;
+    }
+    // 清理栈中已失效的来源状态，避免回退到不存在的分组
+    for (let i = this.regionCameraStack.length - 1; i >= 0; i -= 1) {
+      const entry = this.regionCameraStack[i];
+      const validFrom = reconcileNavStateWithIndex(
+        entry.fromState,
+        this.hierarchyIndex
+      );
+      if (!isSameNavState(validFrom, entry.fromState)) {
+        this.regionCameraStack.splice(i, 1);
+      }
+    }
   }
 
   getInteractionState(): MapInteractionState {
@@ -585,6 +720,9 @@ export class MapController {
     }
     // 启动 Phase 2 交错分级预加载管线与封面就绪协调器
     this.startStartupPreload();
+    if (!this.isCoverMode) {
+      this.scheduleBoundaryPreload();
+    }
   };
 
   private readonly handleMapSourceDataLoading = (event: unknown): void => {
@@ -982,6 +1120,9 @@ export class MapController {
       // P3：通过独立 Web Worker 后台预生成 Z1–Z2 云层（零主线程阻塞）
       this.enqueueCloudTiles(3);
 
+      // P4 轻量离线边界预热（封面就绪后空闲期懒加载，零阻塞首屏）
+      this.scheduleBoundaryPreload();
+
       // P5：如果有延后登记的画廊照片 URL，在封面就绪后空闲期温和预解码
       this.flushLowPriorityImages();
     };
@@ -1097,6 +1238,7 @@ export class MapController {
     if (this.destroyed || this.isProgrammaticSpinJump) {
       return;
     }
+    this.isUserMovingCamera = true;
     this.containerEl.classList.add('tja-is-dragging');
     // 交互让位红线：开始拖动/缩放时立刻暂停低优先级后台预加载，把全部网络与 CPU 让给当前视口
     if (this.map) {
@@ -1125,7 +1267,9 @@ export class MapController {
     if (this.destroyed || this.isProgrammaticSpinJump) {
       return;
     }
+    this.isUserMovingCamera = false;
     this.containerEl.classList.remove('tja-is-dragging', 'tja-is-zooming');
+    this.syncMarkersToMap(false);
     this.hemisphereDepth.updateNow();
     this.scheduleCollisionLayout();
     this.refreshProtectedViewportKeys();
@@ -1176,24 +1320,37 @@ export class MapController {
     if (this.isCoverMode && this.coverReadyMs !== null) {
       this.preloadScheduler.transitionTo('COVER_READY');
     }
+    if (this.map && !this.isCameraAnimating) {
+      const z = this.map.getZoom();
+      this.scheduleAutoZoomEvaluation(z);
+      this.lastCameraZoomForAutoNav = z;
+    }
   };
 
   private readonly handleMapZoomStart = (): void => {
     if (this.destroyed) {
       return;
     }
+    this.isUserMovingCamera = true;
     this.containerEl.classList.add('tja-is-zooming');
+    this.clearAutoZoomTimer();
   };
 
   private readonly handleMapZoomEnd = (): void => {
     if (this.destroyed) {
       return;
     }
+    this.isUserMovingCamera = false;
     this.syncMarkersToMap(false);
     this.syncTerrainToMap();
     this.hemisphereDepth.scheduleUpdate();
     this.scheduleCollisionLayout();
     this.emitInteractionState();
+    if (this.map && !this.isCameraAnimating) {
+      const z = this.map.getZoom();
+      this.scheduleAutoZoomEvaluation(z);
+      this.lastCameraZoomForAutoNav = z;
+    }
   };
 
   private readonly handlePointerDown = (event: MapMouseEvent): void => {
@@ -1318,13 +1475,23 @@ export class MapController {
       this.stopAutoRotateLoop();
       this.emitInteractionState();
     }
+    if (cluster.regionGroup) {
+      this.enterRegionGroup(cluster.regionGroup, 'click');
+      return;
+    }
     const currentZoom = this.map.getZoom();
     const atMaxZoom = currentZoom >= MAP_ZOOM_LIMITS.maxZoom - 0.15;
     if (!cluster.canExpandByZoom || atMaxZoom) {
+      const focusZoom = Math.min(Math.max(currentZoom, 6.2), MAP_ZOOM_LIMITS.maxZoom);
+      this.boostExplorationTargetTiles(
+        cluster.lnglat[0],
+        cluster.lnglat[1],
+        focusZoom
+      );
       this.runCameraTransition(
         {
           center: cluster.lnglat,
-          zoom: currentZoom,
+          zoom: focusZoom,
           pitch: this.projection === 'globe' ? Math.min(this.map.getPitch(), 34) : 0,
           bearing: this.projection === 'globe' ? this.map.getBearing() : 0,
         },
@@ -1334,6 +1501,11 @@ export class MapController {
       return;
     }
     const targetZoom = Math.min(cluster.expandZoom, MAP_ZOOM_LIMITS.maxZoom);
+    this.boostExplorationTargetTiles(
+      cluster.lnglat[0],
+      cluster.lnglat[1],
+      targetZoom
+    );
     this.runCameraTransition(
       {
         center: cluster.lnglat,
@@ -1343,6 +1515,344 @@ export class MapController {
       },
       650
     );
+  }
+
+  private clearAutoZoomTimer(): void {
+    if (this.autoZoomTimerId !== null) {
+      clearTimeout(this.autoZoomTimerId);
+      this.autoZoomTimerId = null;
+    }
+  }
+
+  private captureRegionCameraSnapshot(): RegionCameraSnapshot | null {
+    if (!this.map) return null;
+    const center = this.map.getCenter();
+    return {
+      center: [center.lng, center.lat],
+      zoom: this.map.getZoom(),
+      pitch: this.map.getPitch(),
+      bearing: this.map.getBearing(),
+      isGlobe: this.projection === 'globe',
+      isAutoRotateEnabled: this.isAutoRotateEnabled,
+    };
+  }
+
+  private emitRegionState(): void {
+    this.callbacks.onRegionStateChange?.(
+      buildUiRegionNavigationState(this.regionNavState, this.hierarchyIndex)
+    );
+  }
+
+  /** 进入目标区域浏览态，严格隔离其他国家/省份地点并记录相机快照栈 */
+  private enterRegionGroup(
+    group: RegionGroupNode,
+    trigger: 'click' | 'auto-zoom'
+  ): void {
+    if (this.destroyed || !this.map) {
+      return;
+    }
+    const nextState = buildNavStateForGroup(group);
+    if (isSameNavState(this.regionNavState, nextState)) {
+      return;
+    }
+    this.clearAutoZoomTimer();
+
+    if (this.isAutoRotateEnabled) {
+      this.isAutoRotateEnabled = false;
+      this.stopAutoRotateLoop();
+      this.emitInteractionState();
+    }
+
+    const currentSnapshot = this.captureRegionCameraSnapshot();
+    const isGlobe = this.projection === 'globe';
+    const currentZoom = this.map.getZoom();
+    const thresholds = computeAutoZoomThresholds(group, isGlobe, currentZoom);
+
+    if (currentSnapshot) {
+      this.regionCameraStack.push({
+        fromState: this.regionNavState,
+        snapshot: currentSnapshot,
+        enteredAtZoom: currentZoom,
+        enterThresholdZoom: thresholds.enterZoom,
+        exitThresholdZoom: thresholds.exitZoom,
+      });
+    }
+
+    // 切换区域时先清理旧偏移记忆与跨区选中态
+    this.previousOffsets.clear();
+    this.previousHiddenIds.clear();
+    if (
+      this.selectedLocationId &&
+      !group.memberLocationIds.includes(this.selectedLocationId)
+    ) {
+      this.selectedLocationId = null;
+      this.callbacks.onLocationSelect?.(null);
+    }
+
+    this.regionNavState = nextState;
+    this.syncMarkersToMap(false);
+    this.emitRegionState();
+    this.publishRuntimeDiag();
+
+    if (trigger === 'click') {
+      const target = computeRegionCameraTarget(
+        group,
+        isGlobe,
+        MAP_ZOOM_LIMITS.maxZoom
+      );
+      this.boostExplorationTargetTiles(
+        target.center[0],
+        target.center[1],
+        target.zoom
+      );
+      this.isProgrammaticRegionTransition = true;
+      this.runCameraTransition(
+        {
+          center: target.center,
+          zoom: target.zoom,
+          pitch: target.pitch,
+          bearing: isGlobe ? this.map.getBearing() : 0,
+          padding: ZERO_CAMERA_PADDING,
+        },
+        740
+      );
+    }
+  }
+
+  /**
+   * 相机稳定后评估自动缩放进入/退出（带 320ms 滞回防抖，防止边界抖动）：
+   * - WORLD 仅允许自动进入中国总览 / 欧洲 / 非欧多地点国家（台湾与新疆恒归中国 CN）
+   * - CHINA_OVERVIEW 允许自动进入任意 >= 1 处地点的中国省份
+   * - REGION_DETAIL 与 PROVINCE_DETAIL 永久禁止自动继续下钻
+   */
+  private scheduleAutoZoomEvaluation(currentZoom: number): void {
+    this.clearAutoZoomTimer();
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (
+      this.destroyed ||
+      !this.map ||
+      this.isCoverMode ||
+      !this.styleLoaded ||
+      this.isCameraAnimating ||
+      this.isProgrammaticRegionTransition ||
+      now < this.suppressAutoNavUntilMs ||
+      (this.regionNavState.mode === 'WORLD' && !this.worldBoundaries)
+    ) {
+      return;
+    }
+
+    const prevZoom = this.lastCameraZoomForAutoNav;
+    const isZoomingOut = prevZoom !== null && currentZoom < prevZoom - 0.04;
+    const isZoomingIn = prevZoom !== null && currentZoom > prevZoom + 0.04;
+    if (!isZoomingOut && !isZoomingIn) {
+      return;
+    }
+
+    this.autoZoomTimerId = setTimeout(() => {
+      this.autoZoomTimerId = null;
+      if (
+        this.destroyed ||
+        !this.map ||
+        this.isCoverMode ||
+        this.isCameraAnimating ||
+        this.isProgrammaticRegionTransition
+      ) {
+        return;
+      }
+      const zoomNow = this.map.getZoom();
+      const center = this.map.getCenter();
+      const isGlobe = this.projection === 'globe';
+
+      if (isZoomingOut && this.regionNavState.mode !== 'WORLD') {
+        const exitEval = evaluateAutoExitSteps({
+          state: this.regionNavState,
+          index: this.hierarchyIndex,
+          zoom: zoomNow,
+          isGlobe,
+          cameraStack: this.regionCameraStack,
+        });
+        if (exitEval) {
+          for (let i = 0; i < exitEval.popCount; i += 1) {
+            this.regionCameraStack.pop();
+          }
+          this.previousOffsets.clear();
+          this.previousHiddenIds.clear();
+          this.regionNavState = exitEval.nextState;
+          this.syncMarkersToMap(false);
+          this.emitRegionState();
+          this.publishRuntimeDiag();
+        }
+        return;
+      }
+
+      if (isZoomingIn) {
+        const enterEval = evaluateAutoEnterTarget({
+          state: this.regionNavState,
+          index: this.hierarchyIndex,
+          centerLngLat: [center.lng, center.lat],
+          zoom: zoomNow,
+          isGlobe,
+          worldBoundaries: this.worldBoundaries,
+          chinaBoundaries: this.chinaBoundaries,
+        });
+        if (enterEval) {
+          this.enterRegionGroup(enterEval.group, 'auto-zoom');
+        }
+      }
+    }, AUTO_ZOOM_STABLE_DELAY_MS);
+  }
+
+  /** 打断在途区域/相机动画并锁定当前镜头，避免返回层级时被旧动画或自动缩放拉走 */
+  private freezeCameraAtCurrentPoseForLayerReturn(): void {
+    this.clearAutoZoomTimer();
+    this.clearCameraAnimationListener();
+    this.stopAutoRotateLoop();
+    this.isCameraAnimating = false;
+    this.isProgrammaticRegionTransition = false;
+    this.isUserMovingCamera = false;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.suppressAutoNavUntilMs = now + 700;
+    if (this.map) {
+      this.lastCameraZoomForAutoNav = this.map.getZoom();
+      if (this.map.isMoving()) {
+        this.map.stop();
+      }
+      this.lastCameraZoomForAutoNav = this.map.getZoom();
+    }
+    this.containerEl.classList.remove('tja-is-dragging', 'tja-is-zooming');
+  }
+
+  /**
+   * 仅切换数据层级至 WORLD（清理区域过滤与栈，供 resetGlobeView / 需要保留视角时复用）
+   */
+  returnToWorldPreservingCamera(): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.freezeCameraAtCurrentPoseForLayerReturn();
+    if (
+      this.regionNavState.mode === 'WORLD' &&
+      this.regionCameraStack.length === 0
+    ) {
+      return;
+    }
+    this.regionCameraStack.length = 0;
+    this.previousOffsets.clear();
+    this.previousHiddenIds.clear();
+    this.regionNavState = createWorldNavState();
+    this.syncMarkersToMap(false);
+    // 立即同步清零复用挂卡的局部偏移与连接线，避免在随后飞行动画期间残留旧偏移
+    this.flushCollisionLayoutNow();
+    this.emitRegionState();
+    this.publishRuntimeDiag();
+  }
+
+  /**
+   * 严格四态区域导航入口：
+   * - regionId 为 null：与左下角「地球」按钮一致，返回 WORLD 并平滑拉远至全球视角 (Z 2.55)
+   * - regionId 为当前激活区域：安全空操作（不重复导航、不抖动镜头）
+   * - regionId 为父级区域（如从江苏省点击中国）：回到中国总览并平滑拉远至中国总览视角
+   * - regionId 为下级/其他区域：平滑飞入目标区域
+   */
+  navigateToRegion(regionId: string | null): void {
+    if (this.destroyed || !this.map) {
+      return;
+    }
+    if (regionId === null) {
+      this.resetGlobeView();
+      return;
+    }
+
+    const group = this.hierarchyIndex.groupsById.get(regionId);
+    if (!group) {
+      return;
+    }
+
+    const targetState = buildNavStateForGroup(group);
+    if (isSameNavState(this.regionNavState, targetState)) {
+      return;
+    }
+
+    // 从省级面包屑点击返回中国总览：与「← 返回中国」按钮共用 stepBackRegion()，平滑拉远回中国总览视角
+    if (
+      regionId === CHINA_GROUP_ID &&
+      this.regionNavState.mode === 'PROVINCE_DETAIL'
+    ) {
+      this.stepBackRegion();
+      return;
+    }
+
+    this.clearAutoZoomTimer();
+    if (this.isAutoRotateEnabled) {
+      this.isAutoRotateEnabled = false;
+      this.stopAutoRotateLoop();
+      this.emitInteractionState();
+    }
+    this.enterRegionGroup(group, 'click');
+  }
+
+  /**
+   * 返回上一级浏览态（带对应层级的动态拉远过程）：
+   * - 返回 WORLD（点击「← 返回世界」）时直接委托 resetGlobeView()，与左下角「地球」按钮保持一致拉远至 Z 2.55
+   * - 从 PROVINCE_DETAIL 返回 CHINA_OVERVIEW（点击「← 返回中国」或面包屑「中国」）时，平滑拉远回中国总览视角
+   */
+  stepBackRegion(): void {
+    if (this.destroyed || this.regionNavState.mode === 'WORLD') {
+      return;
+    }
+    const nextState = reconcileNavStateWithIndex(
+      getParentNavState(this.regionNavState),
+      this.hierarchyIndex
+    );
+
+    if (nextState.mode === 'WORLD') {
+      this.resetGlobeView();
+      return;
+    }
+
+    this.freezeCameraAtCurrentPoseForLayerReturn();
+    while (
+      this.regionCameraStack.length > 0 &&
+      this.regionCameraStack[this.regionCameraStack.length - 1].fromState.mode !==
+        'WORLD'
+    ) {
+      this.regionCameraStack.pop();
+    }
+    this.previousOffsets.clear();
+    this.previousHiddenIds.clear();
+    this.regionNavState = nextState;
+    this.syncMarkersToMap(false);
+    this.flushCollisionLayoutNow();
+    this.emitRegionState();
+    this.publishRuntimeDiag();
+
+    if (nextState.mode === 'CHINA_OVERVIEW' && this.map) {
+      const cnGroup = this.hierarchyIndex.groupsById.get(CHINA_GROUP_ID);
+      if (cnGroup) {
+        const isGlobe = this.projection === 'globe';
+        const target = computeRegionCameraTarget(
+          cnGroup,
+          isGlobe,
+          MAP_ZOOM_LIMITS.maxZoom
+        );
+        this.boostExplorationTargetTiles(
+          target.center[0],
+          target.center[1],
+          target.zoom
+        );
+        this.isProgrammaticRegionTransition = true;
+        this.runCameraTransition(
+          {
+            center: target.center,
+            zoom: target.zoom,
+            pitch: target.pitch,
+            bearing: isGlobe ? this.map.getBearing() : 0,
+            padding: ZERO_CAMERA_PADDING,
+          },
+          700
+        );
+      }
+    }
   }
 
   private syncRoutesToMap(): void {
@@ -1361,28 +1871,52 @@ export class MapController {
     if (this.destroyed || !this.map || !this.styleLoaded) {
       return;
     }
+    const map = this.map;
     const compact = window.innerWidth <= 768;
-    const updated = this.markerManager.sync(this.map, this.currentLocations, {
-      zoom: this.map.getZoom(),
+    const zoom = map.getZoom();
+
+    // 严格区域过滤：先依据四态 RegionNavState 过滤数据集，绝不把其他国家/省份地点传入 MarkerManager
+    const { renderItems } = buildScopedRenderItemsForNavState(
+      this.hierarchyIndex,
+      this.regionNavState
+    );
+
+    const updated = this.markerManager.sync(map, this.currentLocations, {
+      zoom,
       showPhotos: this.showPhotos,
       selectedLocationId: this.selectedLocationId,
+      renderItems,
       compact,
       maxZoom: MAP_ZOOM_LIMITS.maxZoom,
       force,
     });
     if (updated || force) {
       this.hemisphereDepth.updateNow();
-      this.scheduleCollisionLayout();
     }
+    this.scheduleCollisionLayout();
+  }
+
+  private flushCollisionLayoutNow(): void {
+    if (this.collisionRafId !== null) {
+      window.cancelAnimationFrame(this.collisionRafId);
+      this.collisionRafId = null;
+    }
+    this.updateCollisionLayoutNow();
   }
 
   private scheduleCollisionLayout(): void {
-    if (this.destroyed || this.collisionRafId !== null) {
+    if (
+      this.destroyed ||
+      this.collisionRafId !== null ||
+      this.isUserMovingCamera
+    ) {
       return;
     }
     this.collisionRafId = window.requestAnimationFrame(() => {
       this.collisionRafId = null;
-      this.updateCollisionLayoutNow();
+      if (!this.isUserMovingCamera) {
+        this.updateCollisionLayoutNow();
+      }
     });
   }
 
@@ -1392,12 +1926,14 @@ export class MapController {
     }
     if (this.isCoverMode) {
       this.previousOffsets.clear();
+      this.previousHiddenIds.clear();
       this.markerManager.applyCollisionLayout(new Map());
       return;
     }
     const tracked = this.markerManager.getTrackedItems();
     if (tracked.length === 0) {
       this.previousOffsets.clear();
+      this.previousHiddenIds.clear();
       return;
     }
 
@@ -1415,12 +1951,18 @@ export class MapController {
           (item.locationId === this.selectedLocationId ||
             item.memberLocationIds.includes(this.selectedLocationId))
       );
+      const rawHemi = item.inner.dataset.hemisphereVisibility;
+      const hemi =
+        rawHemi === 'back' || rawHemi === 'horizon' || rawHemi === 'front'
+          ? rawHemi
+          : undefined;
       candidates.push({
         id: item.id,
         kind: item.kind,
         x: pt.x,
         y: pt.y,
         isFarside: item.inner.classList.contains('tja-is-farside'),
+        hemisphereVisibility: hemi,
         isSelected,
         isInteracting: item.id === interactingId,
         hasSpecial: item.hasSpecial,
@@ -1429,16 +1971,28 @@ export class MapController {
       });
     }
 
+    const zoom = this.map.getZoom();
+    const isWorldLevel = this.regionNavState.mode === 'WORLD';
     const adjustments = computeMarkerCollisionLayout(candidates, this.obstacleRects, {
+      zoom,
       showPhotos: this.showPhotos,
       viewportOffset: { left: containerRect.left, top: containerRect.top },
+      viewportWidth: containerRect.width,
+      viewportHeight: containerRect.height,
       compact: window.innerWidth <= 768,
-      previousOffsets: this.previousOffsets,
+      disableLocalAvoidance: isWorldLevel,
+      previousOffsets: isWorldLevel ? undefined : this.previousOffsets,
+      previousHiddenIds: this.previousHiddenIds,
+      isPointOnGlobeSurface:
+        isGlobe && zoom <= 4.6
+          ? (localX, localY) => this.isLocalPointOnGlobeSurface(localX, localY)
+          : undefined,
     });
 
+    this.previousHiddenIds.clear();
     this.previousOffsets.clear();
     for (const [id, adj] of adjustments) {
-      if (adj.fanX !== 0 || adj.fanY !== 0) {
+      if (adj.hemisphereVisibility !== 'back') {
         this.previousOffsets.set(id, { x: adj.fanX, y: adj.fanY });
       }
     }
@@ -1583,6 +2137,7 @@ export class MapController {
         if (this.coverReadinessCoordinator.getState() === 'PRELOADING') {
           this.rebuildCoverReadinessForViewportChange();
         }
+        this.syncMarkersToMap(false);
         this.scheduleCollisionLayout();
       }
     });
@@ -1719,9 +2274,19 @@ export class MapController {
 
   private readonly handleCameraMoveEnd = (): void => {
     this.clearCameraAnimationListener();
+    const wasProgrammaticRegion = this.isProgrammaticRegionTransition;
     this.isCameraAnimating = false;
+    this.isProgrammaticRegionTransition = false;
+    this.isUserMovingCamera = false;
     if (this.destroyed) {
       return;
+    }
+    if (this.map) {
+      const z = this.map.getZoom();
+      if (!wasProgrammaticRegion) {
+        this.scheduleAutoZoomEvaluation(z);
+      }
+      this.lastCameraZoomForAutoNav = z;
     }
     this.syncTerrainToMap();
     this.scheduleCollisionLayout();
@@ -1812,7 +2377,9 @@ export class MapController {
             : 1.7;
         const center = this.map.getCenter();
         const nextLng = ((center.lng + dt * degPerSec + 180) % 360) - 180;
-        // 标记为程序自转步进，避免反复触发 movestart/moveend 导致挂卡抖动与误暂停后台预加载
+        // 标记为程序自转步进，避免反复触发 movestart/moveend 导致挂卡抖动与误暂停后台预加载；
+        // WORLD 态已启用 disableLocalAvoidance=true（零位移），自转期间定时刷新仅实时更新面板遮挡态，
+        // 避免挂卡转离右侧画廊预览窗后残留 tja-is-occluded 导致无法点击
         try {
           this.isProgrammaticSpinJump = true;
           this.map.jumpTo({ center: [nextLng, center.lat] });
@@ -1821,9 +2388,10 @@ export class MapController {
         }
         if (
           !this.isCoverMode &&
-          now - this.lastAutoRotateLayoutAt >= AUTO_ROTATE_LAYOUT_REFRESH_MS
+          this.regionNavState.mode === 'WORLD' &&
+          now - this.lastAutoRotateOcclusionAt >= AUTO_ROTATE_OCCLUSION_REFRESH_MS
         ) {
-          this.lastAutoRotateLayoutAt = now;
+          this.lastAutoRotateOcclusionAt = now;
           this.scheduleCollisionLayout();
         }
       }
@@ -1865,6 +2433,7 @@ export class MapController {
     this.syncRoutesToMap();
     this.syncTerrainToMap();
     if (!isCover) {
+      this.scheduleBoundaryPreload();
       this.hemisphereDepth.updateNow();
     }
     this.scheduleCollisionLayout();
@@ -1913,7 +2482,13 @@ export class MapController {
       return;
     }
     this.selectedLocationId = null;
+    this.regionCameraStack.length = 0;
+    this.regionNavState = createWorldNavState();
+    this.previousOffsets.clear();
+    this.previousHiddenIds.clear();
+    this.clearAutoZoomTimer();
     this.markerManager.syncSelection(null);
+    this.emitRegionState();
     if (this.projection !== 'globe') {
       this.projection = 'globe';
       this.applyProjectionToMap();
@@ -2048,6 +2623,7 @@ export class MapController {
       this.projection = 'mercator';
       this.applyProjectionToMap();
       this.syncTerrainToMap();
+      this.syncMarkersToMap(false);
       this.hemisphereDepth.updateNow();
       this.scheduleCollisionLayout();
       this.emitInteractionState();
@@ -2062,6 +2638,7 @@ export class MapController {
     if (!this.reducedMotion && this.savedGlobeAutoRotate && !this.selectedLocationId) {
       this.isAutoRotateEnabled = true;
     }
+    this.syncMarkersToMap(false);
     this.hemisphereDepth.updateNow();
     this.scheduleCollisionLayout();
     this.emitInteractionState();
@@ -2103,6 +2680,7 @@ export class MapController {
     this.currentLocations = locations.slice();
     this.currentTrips = trips.slice();
     this.currentSelectedTripId = selectedTripId;
+    this.rebuildHierarchyAndReconcile();
 
     if (
       this.currentLocations.length > 0 &&
@@ -2114,6 +2692,7 @@ export class MapController {
       this.emitInteractionState();
     }
 
+    this.emitRegionState();
     this.syncRoutesToMap();
     this.syncMarkersToMap(false);
   }
@@ -2151,6 +2730,15 @@ export class MapController {
     this.showTerrainLayer = snapshot.activeMapLayers.showTerrain ?? false;
     this.currentSelectedTripId = snapshot.selectedTripId;
     this.selectedLocationId = snapshot.selectedLocationId;
+    this.regionCameraStack.length = 0;
+    this.previousOffsets.clear();
+    this.previousHiddenIds.clear();
+    this.regionNavState = this.selectedLocationId
+      ? resolveTargetNavStateForLocation(
+          this.hierarchyIndex,
+          this.selectedLocationId
+        )
+      : createWorldNavState();
     this.isAutoRotateEnabled =
       !this.reducedMotion &&
       this.projection === 'globe' &&
@@ -2169,6 +2757,7 @@ export class MapController {
     this.syncTerrainToMap();
     this.syncRoutesToMap();
     this.syncMarkersToMap(true);
+    this.emitRegionState();
     this.hemisphereDepth.updateNow();
     this.scheduleCollisionLayout();
     this.syncAutoRotateLoop();
@@ -2198,6 +2787,28 @@ export class MapController {
     if (!target) {
       return false;
     }
+    const targetState = resolveTargetNavStateForLocation(
+      this.hierarchyIndex,
+      locationId
+    );
+    if (!isSameNavState(targetState, this.regionNavState)) {
+      const snapshot = this.captureRegionCameraSnapshot();
+      if (snapshot) {
+        this.regionCameraStack.push({
+          fromState: this.regionNavState,
+          snapshot,
+          enteredAtZoom: snapshot.zoom,
+          enterThresholdZoom: 3.6,
+          exitThresholdZoom: 2.9,
+        });
+      }
+      this.previousOffsets.clear();
+      this.previousHiddenIds.clear();
+      this.regionNavState = targetState;
+      this.syncMarkersToMap(false);
+      this.emitRegionState();
+      this.publishRuntimeDiag();
+    }
     this.handleMarkerLocationClick(target);
     if (options?.revealPulse) {
       this.markerManager.pulseReveal(locationId);
@@ -2212,6 +2823,21 @@ export class MapController {
     if (!trip || trip.stops.length === 0) {
       this.resetGlobeView();
       return;
+    }
+
+    // 若当前处于子区域过滤态且该旅程包含跨区站点，先解除不兼容的区域过滤，避免旅程部分站点不可见
+    if (this.regionNavState.mode !== 'WORLD') {
+      const scoped = buildScopedRenderItemsForNavState(
+        this.hierarchyIndex,
+        this.regionNavState
+      );
+      const scopedSet = new Set(scoped.expectedLocationIds);
+      const hasOutOfScopeStop = trip.stops.some(
+        (stop) => !scopedSet.has(stop.locationId)
+      );
+      if (hasOutOfScopeStop) {
+        this.returnToWorldPreservingCamera();
+      }
     }
 
     if (this.isAutoRotateEnabled) {
@@ -2248,6 +2874,7 @@ export class MapController {
       maxSpan > 60 ? 2.4 : maxSpan > 20 ? 3.3 : maxSpan > 6 ? 4.8 : 6.0;
 
     this.boostExplorationTargetTiles(centerLng, centerLat, targetZoom);
+    this.isProgrammaticRegionTransition = true;
     this.runCameraTransition(
       {
         center: [centerLng, centerLat],
@@ -2371,13 +2998,14 @@ export class MapController {
   }
 
   /**
-   * 视角复位：严格保持用户当前经纬度中心，平滑拉远至全球观察视角 zoom: 2.55（保留立体斜角），
-   * 绝不把用户强行送回固定国家或写死坐标。
+   * 全球视角复位（左上角「世界」/「← 返回世界」、左下角「地球」与左侧菜单共用）：
+   * 解除区域过滤回到 WORLD，同时保持用户当前经纬度中心平滑拉远至全球观察视角 zoom: 2.55。
    */
   resetGlobeView(): void {
     if (this.destroyed || !this.map) {
       return;
     }
+    this.returnToWorldPreservingCamera();
     const center = this.map.getCenter();
     const targetPitch = this.projection === 'globe' ? GLOBAL_RESET_VIEW.pitch : 0;
     const targetBearing = this.projection === 'globe' ? GLOBAL_RESET_VIEW.bearing : 0;
@@ -2397,6 +3025,7 @@ export class MapController {
       return;
     }
 
+    this.isProgrammaticRegionTransition = true;
     this.runCameraTransition(
       {
         center: [center.lng, center.lat],
@@ -2441,6 +3070,10 @@ export class MapController {
     this.hemisphereDepth.destroy();
     this.markerManager.destroy();
     this.previousOffsets.clear();
+    this.previousHiddenIds.clear();
+    this.clearAutoZoomTimer();
+    this.regionCameraStack.length = 0;
+    this.regionNavState = createWorldNavState();
     this.clearCameraAnimationListener();
     this.stopAutoRotateLoop();
 
